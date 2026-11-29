@@ -123,3 +123,24 @@ export async function savePreview(d1: D1Database, v: { branch?: string; dir?: st
   }
   if (moved) await db.delete(publishState).where(eq(publishState.target, "preview"));
 }
+
+/** The build hook URL of a channel (it carries a secret, so it is stored encrypted like the token). Null when none is set. */
+export async function loadHook(d1: D1Database, env: Env, channel: "live" | "preview") {
+  const [r] = await drizzle(d1).select().from(settings).where(eq(settings.key, `hook.${channel}`));
+  if (!r) return null;
+  if (!isSealed(r.value)) return r.value;
+  if (!env.SETTINGS_KEY) throw new Error("The saved build hook is encrypted but SETTINGS_KEY isn't set on the server.");
+  return unseal(r.value, env.SETTINGS_KEY, `hook.${channel}`);
+}
+
+export const hasHook = async (d1: D1Database, channel: "live" | "preview") => !!(await drizzle(d1).select().from(settings).where(eq(settings.key, `hook.${channel}`)))[0];
+
+/** Empty string clears; undefined leaves it alone. */
+export async function saveHook(d1: D1Database, env: Env, channel: "live" | "preview", url: string | undefined) {
+  if (url === undefined) return;
+  const db = drizzle(d1), key = `hook.${channel}`;
+  if (url === "") return void (await db.delete(settings).where(eq(settings.key, key)));
+  if (!env.SETTINGS_KEY) throw new Error("Can't store the build hook: SETTINGS_KEY isn't set on the server (openssl rand -base64 32).");
+  const value = await seal(url, env.SETTINGS_KEY, key);
+  await db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
+}

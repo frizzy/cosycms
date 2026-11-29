@@ -5,8 +5,10 @@ import { docImageIds, docLinkIds, resolveDoc, resolveLinks, toMarkdown, type Ima
 import type { BlockDef } from "./blocks.ts";
 import type { Change } from "./targets.ts";
 import { STAT_KEYS, entryStats } from "./stats.ts";
+import { fillLocale } from "./locales.ts";
 
-export type PublishedEntry = { id: string; collection: string; slug: string; data: Record<string, unknown> };
+// locale is "" (or absent) on a site without languages; group is what its translations share.
+export type PublishedEntry = { id: string; collection: string; slug: string; data: Record<string, unknown>; locale?: string; group?: string };
 export type State = { entryId: string; path: string; hash: string };
 
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
@@ -26,13 +28,13 @@ const safeName = (name: string) =>
 
 /** Where an uploaded image is published. With a folder set: `<folder>/<name>`, where {slug} and {collection} fill in and the name is
  *  the uploaded file's own (if kept) or the entry's slug. Without one: next to its entry. With several image fields, the field key keeps them apart. */
-export function filePath(e: { collection: string; slug: string }, fields: Field[], f: Field, file: { key: string; name: string }) {
+export function filePath(e: { collection: string; slug: string; locale?: string }, fields: Field[], f: Field, file: { key: string; name: string }) {
   const single = fields.filter((x) => x.type === "file").length === 1, tail = ext(file.key);
   if (f.type === "file" && f.folder) {
     const dir = f.folder.replace(/\{slug\}/g, e.slug).replace(/\{collection\}/g, e.collection);
-    return `${dir}/${f.keepName ? safeName(file.name) : e.slug + (single ? "" : "." + f.key)}.${tail}`;
+    return fillLocale(`${dir}/${f.keepName ? safeName(file.name) : e.slug + (single ? "" : "." + f.key)}.${tail}`, e.locale);
   }
-  return `${e.collection}/${e.slug}${single ? "" : "." + f.key}.${tail}`;
+  return `${e.collection}/${e.locale ? e.locale + "/" : ""}${e.slug}${single ? "" : "." + f.key}.${tail}`;
 }
 
 /** A relative link from one published file to another ("./a.webp", "../images/a.webp"). */
@@ -44,7 +46,8 @@ export function relative(from: string, to: string) {
 }
 
 const isMd = (col?: CollectionInfo) => col?.format === "markdown" || col?.format === "mdx";
-const outPath = (e: { collection: string; slug: string }, col?: CollectionInfo) => `${col?.folder || e.collection}/${e.slug}.${col?.format === "mdx" ? "mdx" : col?.format === "markdown" ? "md" : "json"}`;
+// With languages and no folder set, files go in <collection>/<locale>/; a folder can say where the language goes with {locale}.
+const outPath = (e: { collection: string; slug: string; locale?: string }, col?: CollectionInfo) => fillLocale(`${col?.folder || (e.locale ? `${e.collection}/{locale}` : e.collection)}/${e.slug}.${col?.format === "mdx" ? "mdx" : col?.format === "markdown" ? "md" : "json"}`, e.locale);
 
 // ---- rendering -------------------------------------------------------------------------------------------------------
 /** A reference to an image-library entry, resolved to what a site needs: slug, file path, size, and the entry's own fields. */
@@ -63,6 +66,8 @@ const imageTag = (f?: Field) => (f?.type === "richtext" ? f.imageComponent : und
 // The two dates a collection with publish dates adds to what it publishes.
 const STAT_FIELDS = STAT_KEYS.map((key) => ({ key, label: key, type: "number" as const })) as unknown as Field[];
 const DATE_FIELDS = (["publishedAt", "revisedAt", "scheduledFor"] as const).map((key) => ({ key, label: key, type: "datetime" as const })) as unknown as Field[];
+// What a file in a language says about itself, so a site can find the same page in the other languages (translationKey is shared by them).
+const LOCALE_FIELDS = (["locale", "translationKey"] as const).map((key) => ({ key, label: key, type: "text" as const })) as unknown as Field[];
 
 export function render(e: PublishedEntry, ctx?: RenderCtx) {
   const col = ctx?.collections.get(e.collection), path = outPath(e, col);
@@ -74,10 +79,13 @@ export function render(e: PublishedEntry, ctx?: RenderCtx) {
   };
   const blocks = ctx?.blocks;
   // A link to another entry becomes that entry's page address (its collection's urlTemplate with the slug filled in).
-  const href = (id: string) => { const t = ctx?.entries.get(id), tc = t && ctx!.collections.get(t.collection); return t && tc?.urlTemplate ? tc.urlTemplate.replace("{slug}", t.slug) : undefined; };
+  const href = (id: string) => { const t = ctx?.entries.get(id), tc = t && ctx!.collections.get(t.collection); return t && tc?.urlTemplate ? fillLocale(tc.urlTemplate.replace("{slug}", t.slug), t.locale) : undefined; };
   // Counted from the entry as written, before links and images are turned into paths.
+  // shortcut: a field of the collection's own called locale or translationKey wins over these, until a collection needs both.
+  const own = new Set((col?.fields ?? []).map((f) => f.key)), lang = e.locale ? LOCALE_FIELDS.filter((f) => !own.has(f.key)) : [];
   let data = col?.stats ? { ...e.data, ...entryStats(col.fields, e.data, col.bodyField) } : e.data;
-  const fields = [...(col?.fields ?? []), ...(col?.dates ? DATE_FIELDS : []), ...(col?.stats ? STAT_FIELDS : [])];
+  if (lang.length) data = { ...data, locale: e.locale, translationKey: e.group ?? e.id };
+  const fields = [...(col?.fields ?? []), ...(col?.dates ? DATE_FIELDS : []), ...(col?.stats ? STAT_FIELDS : []), ...lang];
   for (const f of fields) {
     const v = data[f.key];
     if (v == null) continue;

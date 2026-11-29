@@ -228,3 +228,92 @@ test("content API: tokens are owner-only and shown once; live and preview tokens
   assert.equal((await call("DELETE", `/settings/content-tokens/${live.id}`)).status, 204);
   assert.equal((await bearer("/api/content", live.secret)).status, 401);
 });
+
+test("a build hook replaces GitHub for a channel: deploying pings it, and what it announced is remembered", async () => {
+  const { call, id } = await setup();
+  await call("POST", `/entries/${id}/publish`);
+  assert.equal((await call("PUT", "/settings", { liveHook: "http://insecure.test/x" })).status, 400, "https only");
+  assert.equal((await call("POST", "/publish")).status, 400, "nowhere to deploy yet");
+  assert.equal((await call("PUT", "/settings", { liveHook: "https://hook.test/build?token=secret" })).status, 204);
+  const s = (await call("GET", "/settings")).body;
+  assert.equal(s.hasLiveHook, true); assert.ok(!JSON.stringify(s).includes("secret"), "the address is never sent back");
+  const pings: { url: string; body: string }[] = [], real = globalThis.fetch;
+  globalThis.fetch = (async (u: string, init: RequestInit) => { pings.push({ url: String(u), body: String(init.body) }); return new Response("ok"); }) as never;
+  try {
+    assert.equal((await call("POST", "/build")).body.pages, 1);
+    const r = await call("POST", "/publish");
+    assert.equal(r.status, 200); assert.equal(r.body.hook, true); assert.equal(r.body.changed, 1);
+    assert.equal(pings.length, 1); assert.equal(pings[0].url, "https://hook.test/build?token=secret"); assert.equal(JSON.parse(pings[0].body).changes, 1);
+    assert.equal((await call("POST", "/build")).body.pages, 0, "nothing new to announce");
+    assert.equal((await call("POST", "/publish")).body.changed, 0);
+    assert.equal(pings.length, 1, "no change, no ping");
+    assert.equal((await call("PUT", "/settings", { previewHook: "https://hook.test/preview" })).status, 204);
+    assert.equal((await call("GET", "/settings/site")).body.preview, true, "a preview hook is enough to have a preview");
+    globalThis.fetch = (async () => new Response("no", { status: 500 })) as never;
+    await call("PUT", `/entries/${id}`, { collection: "posts", slug: "hello", data: { title: "Changed" } }); await call("POST", `/entries/${id}/publish`);
+    assert.equal((await call("POST", "/publish")).status, 424, "a failing hook is reported, and nothing is marked as announced");
+    assert.equal((await call("POST", "/build")).body.pages, 1);
+  } finally { globalThis.fetch = real; }
+});
+
+test("languages: turning them on files what exists under the default; a translation is its own entry with its own slug per language", async () => {
+  const { call, id, member } = await setup();
+  assert.equal((await call("GET", "/locales")).body, null);
+  assert.equal((await call("PUT", "/settings/languages", { default: "en", list: ["en", "fr"] }, member)).status, 403);
+  assert.equal((await call("PUT", "/settings/languages", { default: "de", list: ["en", "fr"] })).status, 400, "the default must be one of them");
+  assert.equal((await call("POST", "/entries", { collection: "posts", slug: "x", locale: "fr", data: { title: "X" } })).status, 400, "no languages yet");
+  assert.equal((await call("PUT", "/settings/languages", { default: "en", list: ["en", "fr"] })).status, 200);
+  assert.equal((await call("GET", `/entries/${id}`)).body.locale, "en", "what existed is now in the default language");
+
+  const fr = await call("POST", `/entries/${id}/translate`, { locale: "fr" });
+  assert.equal(fr.status, 201, JSON.stringify(fr.body));
+  assert.equal(fr.body.locale, "fr"); assert.equal(fr.body.slug, "hello"); assert.equal(fr.body.published, false);
+  assert.equal(fr.body.group, id, "the group is the original's id");
+  assert.equal((await call("POST", `/entries/${id}/translate`, { locale: "fr" })).status, 409, "one version per language");
+  assert.equal((await call("POST", `/entries/${id}/translate`, { locale: "de" })).status, 400);
+  const sibs = (await call("GET", `/entries/${fr.body.id}/translations`)).body;
+  assert.deepEqual(sibs.map((s: { locale: string }) => s.locale).sort(), ["en", "fr"]);
+
+  // The same slug is fine in another language, and not twice in one.
+  assert.equal((await call("PUT", `/entries/${fr.body.id}`, { collection: "posts", slug: "bonjour", data: { title: "Bonjour" } })).status, 200);
+  assert.equal((await call("GET", "/slug-available?collection=posts&slug=hello&locale=fr")).body.available, true);
+  assert.equal((await call("GET", "/slug-available?collection=posts&slug=hello&locale=en")).body.available, false);
+  assert.equal((await call("POST", "/entries", { collection: "posts", slug: "hello", data: { title: "Again" } })).status, 409);
+  assert.equal((await call("POST", "/entries", { collection: "posts", slug: "hello", locale: "fr", data: { title: "Salut" } })).status, 201);
+
+  // A list can be narrowed to one language.
+  const list = async (l: string) => (await call("GET", `/entries/search?collection=posts&locale=${l}`)).body.total;
+  assert.equal(await list("en"), 1); assert.equal(await list("fr"), 2);
+  assert.equal((await call("GET", "/entries?collection=posts&slug=hello&locale=fr")).body.length, 1);
+
+  // A language can't be dropped while entries are in it, and a deleted translation comes back in its language and group.
+  assert.equal((await call("PUT", "/settings/languages", { default: "en", list: ["en"] })).status, 409);
+  assert.equal((await call("PUT", "/settings/languages", null)).status, 409, "turning them off would strand the French");
+  assert.equal((await call("DELETE", `/entries/${fr.body.id}`)).status, 204);
+  const trash = (await call("GET", "/trash")).body.items;
+  assert.equal((await call("POST", `/activity/${trash[0].id}/undo`)).status, 200);
+  const back = (await call("GET", `/entries/${fr.body.id}`)).body;
+  assert.equal(back.locale, "fr"); assert.equal(back.group, id);
+});
+
+test("languages: published files carry the language, go in <folder>/<locale>/, and the content API can be narrowed to one", async () => {
+  const { call, bearer, id } = await setup();
+  assert.equal((await call("POST", `/entries/${id}/publish`)).status, 200);
+  const token = (await call("POST", "/settings/content-tokens", { label: "Site", channel: "live" })).body.secret;
+  const paths = async (q = "") => (await bearer(`/api/content${q}`, token)).body.files.map((f: { path: string }) => f.path);
+  assert.deepEqual(await paths(), ["posts/hello.json"], "no languages: nothing changes");
+
+  await call("PUT", "/settings/languages", { default: "en", list: ["en", "fr"] });
+  const fr = (await call("POST", `/entries/${id}/translate`, { locale: "fr" })).body;
+  await call("PUT", `/entries/${fr.id}`, { collection: "posts", slug: "bonjour", data: { title: "Bonjour" } });
+  await call("POST", `/entries/${fr.id}/publish`);
+  assert.deepEqual((await paths()).sort(), ["posts/en/hello.json", "posts/fr/bonjour.json"]);
+  assert.deepEqual(await paths("?locale=fr"), ["posts/fr/bonjour.json"]);
+  const file = JSON.parse((await bearer("/api/content?locale=fr", token)).body.files[0].content);
+  assert.equal(file.locale, "fr"); assert.equal(file.translationKey, id); assert.equal(file.title, "Bonjour");
+  assert.equal(JSON.parse((await bearer("/api/content?locale=en", token)).body.files[0].content).translationKey, id, "both languages share the key");
+
+  // {locale} in a folder says where the language goes.
+  assert.equal((await call("PUT", "/collections/posts", { key: "posts", label: "Posts", dates: true, titleField: "title", slugSource: "title", folder: "{locale}/blog", fields: [{ key: "title", label: "Title", type: "text" }] })).status, 200);
+  assert.deepEqual((await paths()).sort(), ["en/blog/hello.json", "fr/blog/bonjour.json"]);
+});

@@ -3,12 +3,12 @@
   import { toast } from "./toast.svelte";
   import { saveShortcut } from "./keys";
   import { refreshCollections } from "./store.svelte";
-  let repo = $state(""), branch = $state(""), dir = $state(""), token = $state(""), previewBranch = $state(""), previewDir = $state("");
+  let repo = $state(""), branch = $state(""), dir = $state(""), token = $state(""), previewBranch = $state(""), previewDir = $state(""), liveHook = $state(""), previewHook = $state(""), hasLiveHook = $state(false), hasPreviewHook = $state(false);
   let hasToken = $state(false), tokenError = $state(""), loading = $state(true), error = $state("");
   let checks = $state<Awaited<ReturnType<typeof api.checkAccess>>["checks"]>(), checking = $state(false);
 
   const load = () => api.settings().then((s) => {
-    ({ repo = "", branch = "", dir = "", previewBranch = "", previewDir = "", hasToken, tokenError = "" } = s); token = ""; loading = false;
+    ({ repo = "", branch = "", dir = "", previewBranch = "", previewDir = "", hasToken, tokenError = "", hasLiveHook = false, hasPreviewHook = false } = s); token = ""; liveHook = ""; previewHook = ""; loading = false;
   }, (e) => { error = e.message; loading = false; });
   $effect(() => { load(); });
 
@@ -29,7 +29,7 @@
   }
   async function save(ev: SubmitEvent) {
     ev.preventDefault(); error = "";
-    try { await api.saveSettings({ repo, branch, dir, previewBranch: previewBranch.trim(), previewDir: previewDir.trim(), token: token || undefined }); toast("Saved"); await load(); await refreshCollections(); }
+    try { await api.saveSettings({ repo, branch, dir, previewBranch: previewBranch.trim(), previewDir: previewDir.trim(), liveHook: liveHook.trim() || undefined, previewHook: previewHook.trim() || undefined, token: token || undefined }); toast("Saved"); await load(); await refreshCollections(); }
     catch (e) { error = (e as Error).message; }
   }
 </script>
@@ -42,7 +42,7 @@
       <small class="muted">Used for "View on site" on published entries, together with each collection's page address.</small>
     </label>
     <label>Preview site address <input type="url" bind:value={previewUrl} placeholder="https://preview.example.com" />
-      <small class="muted">Where the preview branch is built, for "View on preview". Only needed if you use a preview branch.</small>
+      <small class="muted">Where the preview branch is built, for "View on preview". Only needed if you use a preview branch or build hook.</small>
     </label>
     <div class="actions"><button type="submit">Save</button></div>
   </form>
@@ -60,6 +60,16 @@
         placeholder={hasToken ? "•••••••• saved — leave blank to keep" : "github_pat_…"} />
       <small class="muted">Needs Contents: read &amp; write on the repo, and Actions: read to show the site build after a deploy. Stored encrypted and never shown again.</small>
       {#if tokenError}<small class="error">{tokenError}</small>{/if}
+    </label>
+    <h2>Or let your site pull its content</h2>
+    <p class="muted">Instead of sending files to GitHub, deploying can ping a build hook (from Netlify, Vercel, Cloudflare Pages…), and the site's build fetches its content from the <a href="#/settings/content-api">Content API</a> with <code>scripts/pull-content.mjs</code>. A hook replaces GitHub for that channel. It's stored encrypted and never shown again.</p>
+    <label>Live build hook
+      <input type="password" bind:value={liveHook} autocomplete="off" placeholder={hasLiveHook ? "•••••••• saved — leave blank to keep" : "https://api.netlify.com/build_hooks/…"} />
+      {#if hasLiveHook}<small><button type="button" class="link" onclick={async () => { await api.saveSettings({ repo, branch, dir, previewBranch, previewDir, liveHook: "" }); toast("Removed"); await load(); await refreshCollections(); }}>Remove it</button></small>{/if}
+    </label>
+    <label>Preview build hook
+      <input type="password" bind:value={previewHook} autocomplete="off" placeholder={hasPreviewHook ? "•••••••• saved — leave blank to keep" : "https://…"} />
+      {#if hasPreviewHook}<small><button type="button" class="link" onclick={async () => { await api.saveSettings({ repo, branch, dir, previewBranch, previewDir, previewHook: "" }); toast("Removed"); await load(); await refreshCollections(); }}>Remove it</button></small>{/if}
     </label>
     <div class="actions">
       <button type="submit">Save</button>

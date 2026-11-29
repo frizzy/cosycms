@@ -20,7 +20,11 @@ export const entries = sqliteTable("entries", {
   revisedAt: integer({ mode: "timestamp_ms" }),   // the latest publish
   unpublishAt: integer({ mode: "timestamp_ms" }), // when a published entry takes itself off the site (collections with `dates`); a job in `schedule` carries it out
   keepCase: text({ mode: "json" }).$type<Record<string, string[]> | null>(), // per field, the text pieces the person opted out of automatic capitalisation for (matched by their text as typed)
-}, (t) => [uniqueIndex("entries_path").on(t.collection, t.slug), index("entries_status").on(t.status)]);
+  // Languages (see src/locales.ts). locale is "" until the site sets languages up. Translations of one thing share a translationGroup;
+  // null means the entry has none yet, and its own id stands in for it (so nothing is backfilled and a new entry needs nothing).
+  locale: text().notNull().default(""),
+  translationGroup: text(),
+}, (t) => [uniqueIndex("entries_path").on(t.collection, t.locale, t.slug), index("entries_status").on(t.status), index("entries_group").on(t.translationGroup)]);
 
 // Per-target publish state: lets publishes be incremental and detects out-of-band edits later.
 export const publishState = sqliteTable("publish_state", {
@@ -113,7 +117,7 @@ export const activity = sqliteTable("activity", {
   entryId: text(),
   label: text(),             // what it was called at the time (an entry's title, a collection's name, ...)
   detail: text(),
-  before: text({ mode: "json" }).$type<{ slug: string; data: Record<string, unknown> } | null>(), // an entry's draft just before the change, so it can be undone (see /activity/:id/undo)
+  before: text({ mode: "json" }).$type<{ slug: string; data: Record<string, unknown>; locale?: string; group?: string | null } | null>(), // an entry's draft just before the change, so it can be undone (see /activity/:id/undo); a delete also keeps its language and group so a restore puts it back in them
 }, (t) => [index("activity_at").on(t.at), index("activity_entry").on(t.entryId, t.at)]);
 
 // Things to do later, one row per job. A tick every minute runs what is due (see src/schedule.ts); the row is the "wait".

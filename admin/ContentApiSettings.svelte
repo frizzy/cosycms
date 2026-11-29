@@ -17,6 +17,7 @@
     try { await api.revokeContentToken(t.id); toast("Revoked"); await load(); } catch (e) { error = (e as Error).message; }
   }
   const copy = (s: string) => navigator.clipboard.writeText(s).then(() => toast("Copied"), () => {});
+  const pull = $derived(`COSY_URL=${location.origin} COSY_TOKEN=${made || "cosy_c_…"} node pull-content.mjs --out .`);
   const sample = $derived(`curl -H "Authorization: Bearer ${made || "cosy_c_…"}" ${location.origin}/api/content`);
 </script>
 
@@ -40,6 +41,8 @@
   <h2>Using it</h2>
   <p class="muted">The response lists every file with its text, and images with a download address that needs the same token. Add <code>?prefix=posts/</code> to fetch one folder.</p>
   <pre class="sample">{sample}</pre>
+  <p class="muted">To lay the files out in your site's folder before each build, copy <code>scripts/pull-content.mjs</code> from the cosycms repository into the site and run it as a build step. It writes the same layout a GitHub deploy would, skips images it already has, and removes files you've deleted here. Pair it with a build hook (Settings &gt; Deploy) to rebuild when you deploy.</p>
+  <pre class="sample">{pull}</pre>
 </section>
 
 <style>

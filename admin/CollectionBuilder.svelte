@@ -199,12 +199,12 @@
       <small class="muted">{isMd ? `Fields become YAML frontmatter; the body field becomes the ${format === "mdx" ? "MDX" : "Markdown"} text.` : "Each entry is published as a .json file of its fields."}</small>
     </label>
     <label>Publish into folder
-      <input bind:value={folder} placeholder={key || "same as the key"} pattern="[A-Za-z0-9._\-]+(/[A-Za-z0-9._\-]+)*" title="Letters, numbers, dashes, dots and slashes, like content/posts" />
-      <small class="muted">Where this collection's files go, inside the publish target's folder. Moving it moves the published files on the next publish.</small>
+      <input bind:value={folder} placeholder={key || "same as the key"} pattern={FILE_FOLDER} title="Letters, numbers, dashes, dots and slashes, like content/posts" />
+      <small class="muted">Where this collection's files go, inside the publish target's folder. Moving it moves the published files on the next publish.{#if store.locales} With languages, files go in a folder per language inside it, or wherever you put {"{locale}"}, like content/{"{locale}"}/posts. Each language needs its own folder, or two entries with the same slug would publish to one file.{/if}</small>
     </label>
     <label>Page address on the site
       <input bind:value={urlTemplate} placeholder="/blog/{'{slug}'}" pattern={"(/|https?://)\\S*\\{slug\\}\\S*"} title={"Start with / or https:// and include {slug}"} />
-      <small class="muted">Where an entry of this collection lives on your site, like <code>/blog/{"{slug}"}</code>. It lets links in text point at these entries, and the address is filled in when you publish. "View on site" uses it too, with the site address from Settings > Publishing. Leave empty if they have no pages.</small>
+      <small class="muted">Where an entry of this collection lives on your site, like <code>/blog/{"{slug}"}</code>{#if store.locales} or <code>/{"{locale}"}/blog/{"{slug}"}</code>{/if}. It lets links in text point at these entries, and the address is filled in when you publish. "View on site" uses it too, with the site address from Settings > Publishing. Leave empty if they have no pages.</small>
     </label>
     {#if isMd}
       <label>Body field

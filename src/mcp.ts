@@ -30,7 +30,7 @@ const TOOLS: Tool[] = [
       return { ok: true, body: { total: r.body.total, items: r.body.items.map((e: any) => ({ collection: e.collection, id: e.id, slug: e.slug, title: plain(e.match.title), state: !e.published ? "draft" : e.pending ? "edited" : "published", excerpt: e.match.snippet ? bold(e.match.snippet) : undefined })) } };
     } },
   { name: "get_entry", hint: "read", description: "Get one entry. Give its id, or its collection and slug (easier than copying an id; ids are long and must be exact).",
-    properties: { id: { type: "string" }, collection: { type: "string" }, slug: { type: "string" } },
+    properties: { id: { type: "string" }, collection: { type: "string" }, slug: { type: "string" }, locale: { type: "string", description: "Language code, when the same slug exists in several languages" } },
     async run(a, call) {
       const r = await fetchEntry(a, call);
       if (!r.ok) return r;
@@ -59,7 +59,7 @@ const TOOLS: Tool[] = [
       const r = await call("GET", "/api/templates");
       return r.ok ? { ok: true, body: r.body.map((t: any) => ({ key: t.key, label: t.label, prompt: t.prompt, ...(t.body ? { body: toMarkdown(t.body, undefined, { mdx: true }).trimEnd() } : {}) })) } : r;
     } },
-  { name: "create_entry", hint: "write", description: "Create an entry as a draft. Drafts never go live by themselves: a person reviews and publishes them in the admin. Give `template` (see list_templates) to start each rich text field that allows it, and that you leave out of data, from the template's content.", properties: { ...entryProps, template: { type: "string", description: "Template key; its content fills the entry's empty rich text fields that allow it" } }, required: ["collection", "slug", "data"],
+  { name: "create_entry", hint: "write", description: "Create an entry as a draft. Drafts never go live by themselves: a person reviews and publishes them in the admin. Give `template` (see list_templates) to start each rich text field that allows it, and that you leave out of data, from the template's content.", properties: { ...entryProps, locale: { type: "string", description: "Language code (e.g. fr) when the site has languages; default: the site's default language" }, template: { type: "string", description: "Template key; its content fills the entry's empty rich text fields that allow it" } }, required: ["collection", "slug", "data"],
     async run({ template, ...a }, call) {
       const data = await markdown(call, a.collection, a.data);
       if (template) {
@@ -113,10 +113,10 @@ async function markdown(call: Call, collection: string, data: Record<string, unk
 }
 
 /** The entry as the API has it, found by id or by collection and slug. */
-async function fetchEntry(a: { id?: string; collection?: string; slug?: string }, call: Call) {
+async function fetchEntry(a: { id?: string; collection?: string; slug?: string; locale?: string }, call: Call) {
   if (a.id) return call("GET", `/api/entries/${encodeURIComponent(a.id)}`);
   if (!a.collection || !a.slug) return { ok: false, body: { error: "Give an id, or both collection and slug." } };
-  const r = await call("GET", `/api/entries?collection=${encodeURIComponent(a.collection)}&slug=${encodeURIComponent(a.slug)}`);
+  const r = await call("GET", `/api/entries?collection=${encodeURIComponent(a.collection)}&slug=${encodeURIComponent(a.slug)}${a.locale ? `&locale=${encodeURIComponent(a.locale)}` : ""}`);
   return r.ok && !r.body?.length ? { ok: false, body: { error: `There is no entry with slug "${a.slug}" in "${a.collection}". Try search_entries.` } } : r.ok ? { ok: true, body: r.body[0] } : r;
 }
 

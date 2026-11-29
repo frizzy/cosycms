@@ -183,6 +183,13 @@
       "when": 1795798140091,
       "tag": "0026_profile_and_stats",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "6",
+      "when": 1795934023958,
+      "tag": "0027_languages",
+      "breakpoints": true
     }
   ]
 }

@@ -36,7 +36,7 @@ async function channelOf(d1: D1Database, req: Request): Promise<Channel | null> 
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
-/** GET /api/content[?prefix=posts/] lists files with their text; GET /api/content/blob/<file> is an image. Both need a content token. */
+/** GET /api/content[?prefix=posts/][&locale=fr] lists files with their text; GET /api/content/blob/<file> is an image. Both need a content token. */
 export async function contentResponse(env: { DB: D1Database; BLOBS: R2Bucket }, req: Request): Promise<Response> {
   const channel = await channelOf(env.DB, req);
   if (!channel) return json({ error: "A content token is needed: Authorization: Bearer cosy_c_…" }, 401);
@@ -45,7 +45,7 @@ export async function contentResponse(env: { DB: D1Database; BLOBS: R2Bucket }, 
     const key = `media/${blob[1]}`, o = KEY_RE.test(key) ? await r2Store(env.BLOBS).get(key) : null;
     return o ? new Response(o.body, { headers: { "content-type": o.contentType, "content-length": String(o.size), "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff" } }) : json({ error: "not found" }, 404);
   }
-  const prefix = url.searchParams.get("prefix") ?? "", files = (await snapshot(env.DB, channel)).filter((c) => c.path.startsWith(prefix));
+  const prefix = url.searchParams.get("prefix") ?? "", locale = url.searchParams.get("locale") || undefined, files = (await snapshot(env.DB, channel, locale)).filter((c) => c.path.startsWith(prefix));
   return json({
     channel, generatedAt: new Date().toISOString(),
     files: files.flatMap((c) => ("content" in c ? [{ path: c.path, content: c.content }] : [])),

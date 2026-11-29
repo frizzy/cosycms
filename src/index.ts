@@ -24,7 +24,10 @@ import { docBlockNames, docImageIds, docLinkIds, fillPictures } from "./markdown
 import { sha256 } from "./plan.ts";
 import { contentResponse, createToken, listTokens, revokeToken } from "./content.ts";
 import { build, publish } from "./publish.ts";
-import { loadGithub, loadPreview, saveGithub, savePreview } from "./settings.ts";
+import { hasHook, loadGithub, loadHook, loadPreview, saveGithub, saveHook, savePreview } from "./settings.ts";
+import { hookTarget } from "./hook.ts";
+import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts";
+import type { Target } from "./targets.ts";
 import { accountRoutes, authRoutes, humanOnly, ownerOnly, requireAuth } from "./auth.ts";
 import { mcpHandler } from "./mcp.ts";
 
@@ -35,6 +38,7 @@ const Input = z.object({
   collection: z.string(),
   slug: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase letters, numbers and dashes"),
   data: z.record(z.string(), z.unknown()),
+  locale: LocaleCode.optional(), // when creating, which language the entry is in (default: the site's default); never changed afterwards
   publishAt: z.iso.datetime().nullish(), // go-live time (collections with dates); absent = leave as is, null = clear
   unpublishAt: z.iso.datetime().nullish(), // the time it comes off the site again; same rules
   keepCase: z.record(z.string(), z.array(z.string())).optional(), // per field, text the person chose to leave as typed (see casing.ts); absent = use what is remembered
@@ -45,7 +49,7 @@ const db = (c: { env: Env["Bindings"] }) => drizzle(c.env.DB);
 const isConflict = (e: unknown) => /UNIQUE/.test(String(e) + String((e as Error).cause));
 // What the admin sees of an entry: the working draft, plus whether a published version exists and whether the draft has moved on from it.
 type Row = typeof entries.$inferSelect;
-const shape = ({ live, ...e }: Row) => ({ ...e, published: !!live, liveSlug: live?.slug }); // liveSlug: the address the site has it at (the draft slug may have changed since)
+const shape = ({ live, ...e }: Row) => ({ ...e, group: e.translationGroup ?? e.id, published: !!live, liveSlug: live?.slug }); // liveSlug: the address the site has it at (the draft slug may have changed since)
 const differs = (live: Row["live"], slug: string, data: Record<string, unknown>) => !!live && (live.slug !== slug || JSON.stringify(live.data) !== JSON.stringify(data));
 const log = (c: { env: Env["Bindings"]; get(k: "user"): Env["Variables"]["user"] }, e: Event) => logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, e);
 /** What an entry is called in the history: its title if the collection has one, else its slug. */
@@ -264,8 +268,8 @@ app.delete("/collections/:key", ownerOnly, async (c) => {
 });
 
 app.get("/entries", async (c) => {
-  const collection = c.req.query("collection"), slug = c.req.query("slug"); // slug is unique within a collection, so the pair finds one entry
-  return c.json((await db(c).select().from(entries).where(and(collection ? eq(entries.collection, collection) : undefined, slug ? eq(entries.slug, slug) : undefined))).map(shape));
+  const collection = c.req.query("collection"), slug = c.req.query("slug"), locale = c.req.query("locale"); // slug is unique within a collection and language, so with a language the pair finds one entry
+  return c.json((await db(c).select().from(entries).where(and(collection ? eq(entries.collection, collection) : undefined, slug ? eq(entries.slug, slug) : undefined, locale ? eq(entries.locale, locale) : undefined))).map(shape));
 });
 
 // What is scheduled for each entry, so lists and the editor can show it: when it goes live, and whether the attempt failed.
@@ -318,7 +322,7 @@ async function thumbsOf(c: { env: Env["Bindings"] }, col: { fields: Field[]; thu
 // The admin's list: search, sort and one page at a time, so a collection can grow without the list slowing down.
 // Search uses the full-text index (slug, tags, text fields and bodies; whole words and word beginnings); sorting by title uses the collection's title field (falling back to the slug), and `relevance` ranks the matches.
 // What a list's search box and filter select, shared by the list itself and by "select all matching".
-async function listWhere(c: { env: Env["Bindings"] }, col: { key: string; fields: Field[] }, q: string, filter: string) {
+async function listWhere(c: { env: Env["Bindings"] }, col: { key: string; fields: Field[] }, q: string, filter: string, locale = "") {
   const collection = col.key;
   const path = (k: string) => sql`json_extract(${entries.data}, ${`$.${k}`})`; // field keys are validated as letters and digits only
   const fts = ftsQuery(q);
@@ -328,7 +332,7 @@ async function listWhere(c: { env: Env["Bindings"] }, col: { key: string; fields
   const filtered = filter === "draft" ? eq(entries.status, "draft") : filter === "edited" ? eq(entries.pending, true) : filter === "attention" ? or(eq(entries.status, "draft"), eq(entries.pending, true))
     : filter === "scheduled" ? sql`${entries.id} in (select ref from schedule where kind in ('entry.publish', 'entry.unpublish') and status != 'done')`
     : emptyKey && col.fields.some((f) => f.key === emptyKey) ? sql`coalesce(trim(cast(${path(emptyKey)} as text)), '') in ('', '[]')` : undefined;
-  const where = and(eq(entries.collection, collection), filtered, q.trim()
+  const where = and(eq(entries.collection, collection), locale ? eq(entries.locale, locale) : undefined, filtered, q.trim()
     ? (fts ? sql`${entries.id} in (select d.entry from search join search_doc d on d.id = search.rowid where search match ${fts} and d.collection = ${collection})` : sql`0`) // only punctuation: nothing to match
     : undefined);
   return { where, fts, path };
@@ -337,21 +341,21 @@ async function listWhere(c: { env: Env["Bindings"] }, col: { key: string; fields
 // The ids of everything a list's search and filter match (up to a cap), for "select all N matching": the admin then runs the bulk action over them in batches.
 const SELECT_ALL_MAX = 2000;
 app.get("/entries/matching", async (c) => {
-  const { collection = "", q = "", filter = "" } = c.req.query();
+  const { collection = "", q = "", filter = "", locale = "" } = c.req.query();
   const [col] = await db(c).select().from(collections).where(eq(collections.key, collection));
   if (!col) return c.json({ error: "unknown collection" }, 400);
-  const { where } = await listWhere(c, col, q, filter);
+  const { where } = await listWhere(c, col, q, filter, locale);
   const [{ total }] = await db(c).select({ total: count() }).from(entries).where(where);
   const ids = (await db(c).select({ id: entries.id }).from(entries).where(where).orderBy(desc(entries.updatedAt), entries.id).limit(SELECT_ALL_MAX)).map((r) => r.id);
   return c.json({ ids, total });
 });
 
 app.get("/entries/search", async (c) => {
-  const { collection = "", q = "", sort = "updated", dir = "desc", filter = "" } = c.req.query();
+  const { collection = "", q = "", sort = "updated", dir = "desc", filter = "", locale = "" } = c.req.query();
   const limit = Math.min(Math.max(parseInt(c.req.query("limit") ?? "") || 25, 1), 100), offset = Math.max(parseInt(c.req.query("offset") ?? "") || 0, 0);
   const [col] = await db(c).select().from(collections).where(eq(collections.key, collection));
   if (!col) return c.json({ error: "unknown collection" }, 400);
-  const { where, fts, path } = await listWhere(c, col, q, filter);
+  const { where, fts, path } = await listWhere(c, col, q, filter, locale);
   const rank = fts ? sql`(select bm25(search, 10.0, 6.0, 1.0, 3.0) from search join search_doc d on d.id = search.rowid where search match ${fts} and d.entry = ${entries.id})` : sql`${entries.updatedAt}`;
   const key = sort === "relevance" ? rank : sort === "slug" ? sql`${entries.slug}` : sort === "status" ? sql`${entries.status}`
     : sort === "title" ? (col.titleField ? sql`lower(coalesce(nullif(trim(${path(col.titleField)}), ''), ${entries.slug}))` : sql`${entries.slug}`)
@@ -443,7 +447,7 @@ app.post("/activity/:id/undo", async (c) => {
   try {
     const [res] = cur
       ? await db(c).update(entries).set({ slug: ok.value.slug, data: ok.value.data, pending: differs(cur.live, ok.value.slug, ok.value.data), updatedAt: new Date() }).where(eq(entries.id, cur.id)).returning()
-      : await db(c).insert(entries).values({ id: a.entryId, collection: a.collection, slug: ok.value.slug, data: ok.value.data, updatedAt: new Date() }).returning();
+      : await db(c).insert(entries).values({ id: a.entryId, collection: a.collection, slug: ok.value.slug, data: ok.value.data, locale: a.before.locale ?? "", translationGroup: a.before.group ?? null, updatedAt: new Date() }).returning();
     await indexEntry(c, res);
     await log(c, { action: "entry.restore", collection: res.collection, entryId: res.id, label: await labelOf(c, res), detail: cur ? "undid a change" : "brought it back", before: cur && { slug: cur.slug, data: cur.data } });
     return c.json(shape(res));
@@ -452,12 +456,12 @@ app.post("/activity/:id/undo", async (c) => {
 
 // Live check for the editor. The unique index still has the final say at save time.
 app.get("/slug-available", async (c) => {
-  const { collection = "", slug = "", except } = c.req.query();
-  const [row] = await db(c).select({ id: entries.id }).from(entries).where(and(eq(entries.collection, collection), eq(entries.slug, slug)));
+  const { collection = "", slug = "", except, locale = "" } = c.req.query();
+  const [row] = await db(c).select({ id: entries.id }).from(entries).where(and(eq(entries.collection, collection), eq(entries.locale, locale), eq(entries.slug, slug)));
   if (!row || row.id === except) return c.json({ available: true });
   // Slugs only contain [a-z0-9-], so the base is safe to use in LIKE.
   const near = await db(c).select({ slug: entries.slug }).from(entries)
-    .where(and(eq(entries.collection, collection), like(entries.slug, `${slugBase(slug)}-%`)));
+    .where(and(eq(entries.collection, collection), eq(entries.locale, locale), like(entries.slug, `${slugBase(slug)}-%`)));
   return c.json({ available: false, suggestion: nextFreeSlug(slug, near.map((r) => r.slug)) });
 });
 
@@ -471,14 +475,16 @@ app.post("/entries", async (c) => {
   const input = await parseEntry(c, await c.req.json(), true);
   if (!input.value) return c.json(input.error, 400);
   const [col] = await db(c).select({ single: collections.single, dates: collections.dates }).from(collections).where(eq(collections.key, input.value.collection));
-  const row = { ...input.value, id: crypto.randomUUID(), updatedAt: new Date(), publishAt: col?.dates && input.value.publishAt ? new Date(input.value.publishAt) : null, unpublishAt: col?.dates && input.value.unpublishAt ? new Date(input.value.unpublishAt) : null };
-  if (col?.single && (await db(c).select({ n: count() }).from(entries).where(eq(entries.collection, row.collection)))[0].n) return c.json({ error: "This collection holds a single entry. Edit that one instead." }, 409);
+  const langs = await loadLocales(c.env.DB), locale = langs ? input.value.locale ?? langs.default : "";
+  if (langs ? !langs.list.includes(locale) : input.value.locale) return c.json({ error: langs ? `${locale} isn't one of the site's languages.` : "The site has no languages set up." }, 400);
+  const row = { ...input.value, locale, id: crypto.randomUUID(), updatedAt: new Date(), publishAt: col?.dates && input.value.publishAt ? new Date(input.value.publishAt) : null, unpublishAt: col?.dates && input.value.unpublishAt ? new Date(input.value.unpublishAt) : null };
+  if (col?.single && (await db(c).select({ n: count() }).from(entries).where(and(eq(entries.collection, row.collection), eq(entries.locale, locale))))[0].n) return c.json({ error: `This collection holds a single entry${locale ? ` per language` : ""}. Edit that one instead.` }, 409);
   try { await db(c).insert(entries).values(row); }
-  catch (e) { if (isConflict(e)) return c.json({ error: "slug already exists in this collection" }, 409); throw e; }
+  catch (e) { if (isConflict(e)) return c.json({ error: `slug already exists in this collection${locale ? ` in ${locale}` : ""}` }, 409); throw e; }
   await log(c, { action: "entry.create", collection: row.collection, entryId: row.id, label: await labelOf(c, row) });
   await syncSchedule(c, { ...row, live: null });
   await indexEntry(c, { ...row, live: null });
-  return c.json((await attach(c, [shape({ ...row, status: "draft", live: null, pending: false, publishedAt: null, revisedAt: null })]))[0], 201);
+  return c.json((await attach(c, [shape({ ...row, status: "draft", live: null, pending: false, publishedAt: null, revisedAt: null, translationGroup: null })]))[0], 201);
 });
 
 app.put("/entries/:id", async (c) => {
@@ -491,7 +497,8 @@ app.put("/entries/:id", async (c) => {
   if (old.live && publishAt?.getTime() !== old.publishAt?.getTime()) return c.json({ error: "The go-live time is locked while the entry is published. Unpublish it first to change it." }, 409);
   const givenOff = input.value.unpublishAt, unpublishAt = !col?.dates ? null : givenOff === undefined ? old.unpublishAt : givenOff ? new Date(givenOff) : null;
   if (publishAt && unpublishAt && unpublishAt <= publishAt) return c.json({ error: "The take-down time must be after the go-live time." }, 400);
-  const row = { ...input.value, publishAt, unpublishAt, updatedAt: new Date(), pending: differs(old.live, input.value.slug, input.value.data) };
+  const { locale: _, ...given_ } = input.value; // the language is set when the entry is made
+  const row = { ...given_, publishAt, unpublishAt, updatedAt: new Date(), pending: differs(old.live, input.value.slug, input.value.data) };
   try {
     const [res] = await db(c).update(entries).set(row).where(eq(entries.id, old.id)).returning();
     const changed = [...(old.slug !== res.slug ? ["slug"] : []), ...changedKeys(old.data, res.data)];
@@ -499,7 +506,43 @@ app.put("/entries/:id", async (c) => {
     await syncSchedule(c, res);
     await indexEntry(c, res);
     return c.json((await attach(c, [shape(res)]))[0]);
-  } catch (e) { if (isConflict(e)) return c.json({ error: "slug already exists in this collection" }, 409); throw e; }
+  } catch (e) { if (isConflict(e)) return c.json({ error: `slug already exists in this collection${old.locale ? ` in ${old.locale}` : ""}` }, 409); throw e; }
+});
+
+// Languages. The entries of one thing in each language share a translationGroup (its own id until it has a translation).
+app.get("/locales", async (c) => c.json(await loadLocales(c.env.DB)));
+app.put("/settings/languages", ownerOnly, async (c) => {
+  const body = await c.req.json().catch(() => undefined);
+  const next = body === null ? null : LocalesInput.safeParse(body);
+  if (next && !next.success) return c.json({ error: next.error.issues[0].message }, 400);
+  const why = await saveLocales(c.env.DB, next ? next.data : null);
+  if (why) return c.json({ error: why }, 409);
+  await log(c, { action: "settings.save", label: "Languages" });
+  return c.json(await loadLocales(c.env.DB));
+});
+
+app.get("/entries/:id/translations", async (c) => {
+  const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
+  if (!row) return c.json({ error: "not found" }, 404);
+  const group = row.translationGroup ?? row.id;
+  return c.json(await db(c).select({ id: entries.id, locale: entries.locale, slug: entries.slug, status: entries.status, pending: entries.pending }).from(entries).where(or(eq(entries.translationGroup, group), eq(entries.id, group))));
+});
+
+// A new version in another language: a draft that starts as a copy, to be rewritten. Its slug is the same if that is free in the language.
+app.post("/entries/:id/translate", async (c) => {
+  const [src] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
+  if (!src) return c.json({ error: "not found" }, 404);
+  const langs = await loadLocales(c.env.DB), locale = z.object({ locale: LocaleCode }).safeParse(await c.req.json().catch(() => null));
+  if (!langs || !locale.success || !langs.list.includes(locale.data.locale)) return c.json({ error: "Pick one of the site's languages." }, 400);
+  const group = src.translationGroup ?? src.id, to = locale.data.locale;
+  const have = await db(c).select({ slug: entries.slug, id: entries.id, locale: entries.locale, group: entries.translationGroup }).from(entries).where(and(eq(entries.collection, src.collection), or(eq(entries.locale, to), eq(entries.translationGroup, group))));
+  if (have.some((e) => e.locale === to && (e.group ?? e.id) === group)) return c.json({ error: `This already has a version in ${to}.` }, 409);
+  const slug = have.some((e) => e.locale === to && e.slug === src.slug) ? nextFreeSlug(src.slug, have.filter((e) => e.locale === to).map((e) => e.slug)) : src.slug;
+  const row = { id: crypto.randomUUID(), collection: src.collection, slug, data: src.data, keepCase: src.keepCase, locale: to, translationGroup: group, updatedAt: new Date() };
+  await db(c).batch([db(c).update(entries).set({ translationGroup: group }).where(eq(entries.id, src.id)), db(c).insert(entries).values(row)]);
+  await log(c, { action: "entry.create", collection: row.collection, entryId: row.id, label: await labelOf(c, row), detail: `${to} version of ${src.slug}` });
+  await indexEntry(c, { ...row, live: null } as never);
+  return c.json((await attach(c, [shape({ ...row, status: "draft", live: null, pending: false, publishAt: null, publishedAt: null, revisedAt: null, unpublishAt: null } as Row)]))[0], 201);
 });
 
 // Publishing is a separate step from saving: it copies the working draft to `live`, which is what the site gets. Both re-check the draft
@@ -689,7 +732,7 @@ async function deleteRow(c: Ctx, row: Row): Promise<string | null> {
   await db(c).delete(entries).where(eq(entries.id, row.id));
   await db(c).delete(schedule).where(eq(schedule.ref, row.id));
   await unindex(c.env.DB, row.id);
-  await log(c, { action: "entry.delete", collection: row.collection, entryId: row.id, label: await labelOf(c, row), before: { slug: row.slug, data: row.data } });
+  await log(c, { action: "entry.delete", collection: row.collection, entryId: row.id, label: await labelOf(c, row), before: { slug: row.slug, data: row.data, locale: row.locale, group: row.translationGroup } });
   return null;
 }
 
@@ -736,13 +779,15 @@ const Settings = z.object({
   token: z.string().optional(), // omit to keep the stored token
   previewBranch: z.string().regex(/^[\w./-]*$/, "a branch name, like cms-preview").optional(), // empty = no preview
   previewDir: z.string().optional(),
+  liveHook: z.url({ protocol: /^https$/ }).or(z.literal("")).optional(), // a build hook address: it replaces GitHub for that channel
+  previewHook: z.url({ protocol: /^https$/ }).or(z.literal("")).optional(),
 });
 
 // The token is write-only: it is never sent back to the browser.
 app.get("/settings", async (c) => {
   const { token, tokenError, ...rest } = await loadGithub(c.env.DB, c.env);
   const p = Object.fromEntries((await db(c).select().from(settings).where(inArray(settings.key, ["preview.branch", "preview.dir"]))).map((r) => [r.key, r.value]));
-  return c.json({ ...rest, previewBranch: p["preview.branch"] ?? "", previewDir: p["preview.dir"] ?? "", hasToken: !!token || !!tokenError, tokenError });
+  return c.json({ ...rest, previewBranch: p["preview.branch"] ?? "", previewDir: p["preview.dir"] ?? "", hasLiveHook: await hasHook(c.env.DB, "live"), hasPreviewHook: await hasHook(c.env.DB, "preview"), hasToken: !!token || !!tokenError, tokenError });
 });
 
 // Tries the saved token and repo, or whatever is typed in the form but not saved yet.
@@ -759,7 +804,7 @@ app.post("/settings/check", ownerOnly, async (c) => {
 // The site's address (https://example.com), so "View on site" can turn a collection's page address into a link.
 app.get("/settings/site", async (c) => {
   const s = Object.fromEntries((await db(c).select().from(settings).where(inArray(settings.key, ["site.url", "site.preview"]))).map((r) => [r.key, r.value]));
-  return c.json({ url: s["site.url"] ?? "", previewUrl: s["site.preview"] ?? "", preview: !!(await loadPreview(c.env.DB, c.env)) });
+  return c.json({ url: s["site.url"] ?? "", previewUrl: s["site.preview"] ?? "", preview: !!(await loadPreview(c.env.DB, c.env)) || (await hasHook(c.env.DB, "preview")) });
 });
 app.put("/settings/site", ownerOnly, async (c) => {
   const addr = z.url({ protocol: /^https?$/ }).or(z.literal(""));
@@ -792,26 +837,43 @@ app.delete("/settings/content-tokens/:id", humanOnly, ownerOnly, async (c) => {
 app.put("/settings", ownerOnly, async (c) => {
   const input = Settings.safeParse(await c.req.json());
   if (!input.success) return c.json(input.error.flatten(), 400);
-  const { previewBranch, previewDir, ...github } = input.data;
-  try { await saveGithub(c.env.DB, github, c.env); await savePreview(c.env.DB, { branch: previewBranch, dir: previewDir }); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
+  const { previewBranch, previewDir, liveHook, previewHook, ...github } = input.data;
+  try { await saveGithub(c.env.DB, github, c.env); await savePreview(c.env.DB, { branch: previewBranch, dir: previewDir }); await saveHook(c.env.DB, c.env, "live", liveHook); await saveHook(c.env.DB, c.env, "preview", previewHook); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
   await log(c, { action: "settings.save", label: "Deploy target" });
   return c.body(null, 204);
 });
 
 // Two channels: live (the default) and, when a preview branch is set, preview (what is published plus what is scheduled).
-const channelName = (c: { req: { query(k: string): string | undefined } }) => (c.req.query("channel") === "preview" ? "preview" : "github");
-app.post("/build", humanOnly, async (c) => c.json(await build(c.env.DB, channelName(c))));
+const channelOf = (c: { req: { query(k: string): string | undefined } }) => (c.req.query("channel") === "preview" ? "preview" : "live") as "live" | "preview";
+const channelName = (c: { req: { query(k: string): string | undefined } }) => (channelOf(c) === "preview" ? "preview" : "github"); // which channel's GitHub target, for /ci
+/** Where a channel's deploy goes: its build hook if it has one, else its GitHub branch. A string is the reason there's nowhere to send it. */
+async function deliver(env: Env["Bindings"], channel: "live" | "preview"): Promise<{ target: Target; hook: boolean } | string> {
+  try {
+    const hook = await loadHook(env.DB, env, channel);
+    if (hook) return { target: hookTarget(hook, channel), hook: true };
+    if (channel === "preview") {
+      const p = await loadPreview(env.DB, env);
+      return p ? { target: githubTarget({ token: p.token, repo: p.repo, branch: p.branch, dir: p.dir, name: "preview", from: p.from }, fetch, r2Store(env.BLOBS)), hook: false } : "Preview isn't set up: add a preview branch or a build hook in Settings";
+    }
+    const { token, tokenError, repo, branch, dir } = await loadGithub(env.DB, env);
+    if (tokenError) return tokenError;
+    if (!token || !repo) return "Nowhere to deploy to: add a GitHub repository and token, or a build hook, in Settings";
+    return { target: githubTarget({ token, repo, branch, dir }, fetch, r2Store(env.BLOBS)), hook: false };
+  } catch (e) { return (e as Error).message; }
+}
+app.post("/build", humanOnly, async (c) => {
+  const ch = channelOf(c);
+  return c.json(await build(c.env.DB, (await hasHook(c.env.DB, ch)) ? (ch === "preview" ? "hook-preview" : "hook") : channelName(c)));
+});
 
 app.post("/publish", humanOnly, async (c) => {
-  const preview = channelName(c) === "preview";
-  const { token, tokenError, repo, branch, dir, ...rest } = preview ? ((await loadPreview(c.env.DB, c.env)) ?? {} as Partial<NonNullable<Awaited<ReturnType<typeof loadPreview>>>>) : await loadGithub(c.env.DB, c.env);
-  if (tokenError) return c.json({ error: tokenError }, 500);
-  if (!token || !repo || !branch && preview) return c.json({ error: preview ? "Preview isn't set up: add a preview branch in Settings" : "GitHub target not configured — add a repo and token in Settings" }, 400);
+  const ch = channelOf(c), d = await deliver(c.env, ch);
+  if (typeof d === "string") return c.json({ error: d }, 400);
   try {
-    const r = await publish(c.env.DB, githubTarget({ token, repo, branch, dir, ...(preview ? { name: "preview", from: (rest as { from?: string }).from } : {}) }, fetch, r2Store(c.env.BLOBS)));
-    await log(c, { action: "deploy", detail: `${preview ? "preview: " : ""}${r.changed ? `${r.changed} file${r.changed === 1 ? "" : "s"}` : "nothing new"}` });
-    if (r.ref) await watchBuild(c.env.DB, r.ref, preview ? "preview" : undefined);
-    return c.json(r);
+    const r = await publish(c.env.DB, d.target);
+    await log(c, { action: "deploy", detail: `${ch === "preview" ? "preview: " : ""}${d.hook ? "build hook, " : ""}${r.changed ? `${r.changed} change${r.changed === 1 ? "" : "s"}` : "nothing new"}` });
+    if (r.ref && !d.hook) await watchBuild(c.env.DB, r.ref, ch === "preview" ? "preview" : undefined);
+    return c.json({ ...r, hook: d.hook });
   }
   catch (e) { return c.json({ error: (e as Error).message }, 424); }
 });
@@ -872,11 +934,11 @@ const handlers = (env: Env["Bindings"]) => ({
     await db({ env }).update(entries).set({ unpublishAt: null }).where(eq(entries.id, row.id)); // done; the time is spent
   },
   "deploy.run": async (job: Job) => {
-    const { token, tokenError, repo, branch, dir } = await loadGithub(env.DB, env);
-    if (tokenError || !token || !repo) throw new Error(tokenError ?? "GitHub target not configured");
-    const r = await publish(env.DB, githubTarget({ token, repo, branch, dir }, fetch, r2Store(env.BLOBS)), job.payload ?? []);
-    await logActivity(env.DB, SCHEDULER, { action: "deploy", detail: r.changed ? `${r.changed} file${r.changed === 1 ? "" : "s"} (scheduled)` : "nothing new" });
-    if (r.ref) await watchBuild(env.DB, r.ref);
+    const d = await deliver(env, "live");
+    if (typeof d === "string") throw new Error(d);
+    const r = await publish(env.DB, d.target, job.payload ?? []);
+    await logActivity(env.DB, SCHEDULER, { action: "deploy", detail: r.changed ? `${r.changed} change${r.changed === 1 ? "" : "s"} (scheduled)` : "nothing new" });
+    if (r.ref && !d.hook) await watchBuild(env.DB, r.ref);
   },
   // Reports come from the server's cron job; if none arrives for a day and a half, that is worth knowing. Runs every few hours once a report has been seen.
   "backup.check": async (job: Job) => {

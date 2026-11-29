@@ -4,6 +4,7 @@
   import { entryLabel, fileFieldOf, slugify } from "../src/fields";
   import { blobUrl, type FileValue } from "../src/images";
   import { isEmpty } from "./util";
+  import { onePerGroup } from "./locales";
   import FieldInput from "./FieldInput.svelte";
 
   // A modal for choosing entries from a collection (thumbnails for an image library), or creating one on the spot.
@@ -26,7 +27,7 @@
   const load = () => api.list(collection).then((e) => { entries = e; loaded = true; }, () => { loaded = true; });
   const thumb = (e: Entry) => { const v = fileField && (e.data[fileField.key] as FileValue | undefined); return v ? blobUrl(v.key) : undefined; };
   const labelOf = (e: Entry) => (target ? entryLabel(target.fields, e.data, e.slug, target.titleField) : e.slug);
-  const filtered = $derived(entries.filter((e) => !q.trim() || `${labelOf(e)} ${e.slug}`.toLowerCase().includes(q.trim().toLowerCase())));
+  const filtered = $derived(onePerGroup(entries, store.locales?.default).filter((e) => !q.trim() || `${labelOf(e)} ${e.slug}`.toLowerCase().includes(q.trim().toLowerCase())));
 
   // The dialog lives on <body> so it is never inside the entry's own <form> (which would submit it on Enter).
   function portal(node: HTMLElement) { document.body.appendChild(node); return { destroy: () => node.remove() }; }

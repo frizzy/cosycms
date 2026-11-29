@@ -22,12 +22,13 @@ async function prepare(d1: D1Database, targetName: string, fresh = false) {
   const dated = new Set(cols.filter((c) => c.dates).map((c) => c.key)), now = new Date();
   const dates = (e: (typeof all)[number]) => (dated.has(e.collection) ? { ...(e.publishedAt ? { publishedAt: e.publishedAt.toISOString() } : {}), ...(e.revisedAt ? { revisedAt: e.revisedAt.toISOString() } : {}) } : {});
   // The preview also gets entries scheduled for later, marked with scheduledFor, so they can be seen before they go live.
+  const lang = (e: (typeof all)[number]) => ({ locale: e.locale, group: e.translationGroup ?? e.id });
   const rows = all.flatMap((e) => {
     const held = dated.has(e.collection) && e.publishAt && e.publishAt > now;
-    if (held && targetName === "preview") return [{ ...e, slug: e.live?.slug ?? e.slug, data: { ...(e.live?.data ?? e.data), ...dates(e), scheduledFor: e.publishAt!.toISOString() } }];
-    return e.live && !held ? [{ ...e, slug: e.live.slug, data: { ...e.live.data, ...dates(e) } }] : [];
+    if (held && targetName.endsWith("preview")) return [{ ...e, ...lang(e), slug: e.live?.slug ?? e.slug, data: { ...(e.live?.data ?? e.data), ...dates(e), scheduledFor: e.publishAt!.toISOString() } }];
+    return e.live && !held ? [{ ...e, ...lang(e), slug: e.live.slug, data: { ...e.live.data, ...dates(e) } }] : [];
   });
-  const ctx: RenderCtx = { collections: new Map(cols.map((c) => [c.key, { fields: c.fields, format: c.format, bodyField: c.bodyField, folder: c.folder, urlTemplate: c.urlTemplate, dates: c.dates, stats: c.stats }])), entries: new Map(all.map((e) => [e.id, { collection: e.collection, slug: e.live?.slug ?? e.slug, data: e.live?.data ?? e.data }])), blocks: new Map(defs.map((d) => [d.key, d])) };
+  const ctx: RenderCtx = { collections: new Map(cols.map((c) => [c.key, { fields: c.fields, format: c.format, bodyField: c.bodyField, folder: c.folder, urlTemplate: c.urlTemplate, dates: c.dates, stats: c.stats }])), entries: new Map(all.map((e) => [e.id, { collection: e.collection, slug: e.live?.slug ?? e.slug, data: e.live?.data ?? e.data, locale: e.locale }])), blocks: new Map(defs.map((d) => [d.key, d])) };
   const planned = await plan(rows, state, ctx);
   return { db, planned, warnings: draftWarnings(rows, new Map(all.map((e) => [e.id, e])), ctx) };
 }
@@ -55,7 +56,7 @@ export async function publish(d1: D1Database, target: Target, only?: string[]) {
   if (!planned.changes.length) return { changed: 0, warnings };
 
   // Send everything except the images beyond this batch; those stay unrecorded and go out next time.
-  const images = planned.changes.filter(isImage), later = new Set(images.slice(MAX_IMAGES_PER_PUBLISH));
+  const images = planned.changes.filter(isImage), later = new Set(target.all ? [] : images.slice(MAX_IMAGES_PER_PUBLISH));
   const changes = planned.changes.filter((c) => !(isImage(c) && later.has(c)));
   const laterIds = new Set([...later].map((c) => c.id));
   const upserts = planned.upserts.filter((u) => !laterIds.has(u.entryId)), removed = planned.removed;
@@ -72,8 +73,11 @@ export async function publish(d1: D1Database, target: Target, only?: string[]) {
   return { changed: changes.length, ref, warnings, remaining: later.size };
 }
 
-/** Every file a channel would have, whatever it was last sent: for the read-only content API. Text files carry their content; images the key of the stored file. */
-export async function snapshot(d1: D1Database, channel: "live" | "preview") {
+/** Every file a channel would have, whatever it was last sent: for the read-only content API. Text files carry their content; images the key of the stored file. With `locale`, only that language's. */
+export async function snapshot(d1: D1Database, channel: "live" | "preview", locale?: string) {
   const { planned } = await prepare(d1, channel === "preview" ? "preview" : "github", true);
-  return planned.changes.flatMap((c) => (c.type === "upsert" ? [c] : []));
+  const files = planned.changes.flatMap((c) => (c.type === "upsert" ? [c] : []));
+  if (!locale) return files;
+  const of = new Map((await drizzle(d1).select({ id: entries.id, locale: entries.locale }).from(entries)).map((e) => [e.id, e.locale])); // a file's id is "<entry id>" or "<entry id>#<field>"
+  return files.filter((c) => of.get(c.id.split("#")[0]) === locale);
 }

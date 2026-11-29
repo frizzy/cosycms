@@ -5,8 +5,11 @@ import type { BlockDef } from "../src/blocks";
 import type { AccessCheck } from "../src/github";
 import type { TemplateDef } from "../src/templates";
 
+export type Locales = { default: string; list: string[] } | null; // the site's languages; null = none set up
+export type Translation = { id: string; locale: string; slug: string; status: "draft" | "published"; pending: boolean };
 export type Entry = {
   id: string; collection: string; slug: string;
+  locale: string; group: string; // language code ("" on a site without languages); what the translations of one thing share
   liveSlug?: string; published: boolean; pending: boolean; // has a published version; the draft differs from it
   data: Record<string, unknown>; updatedAt: string;
   keepCase?: Record<string, string[]> | null; // text the person chose not to auto-capitalise (see src/casing.ts)
@@ -16,7 +19,7 @@ export type Entry = {
   takeDown?: { at: string; failed: boolean; error?: string }; // comes off the site at `at`
   thumb?: string; // list view only: storage key of the thumbnail image, when the collection has a thumbnail field
 };
-export type EntryInput = Pick<Entry, "collection" | "slug" | "data" | "publishAt" | "unpublishAt"> & { keepCase?: Record<string, string[]> };
+export type EntryInput = Pick<Entry, "collection" | "slug" | "data" | "publishAt" | "unpublishAt"> & { keepCase?: Record<string, string[]>; locale?: string };
 
 // The store sets this so a signed-out API call sends the user to the login screen.
 export const hooks = { unauthorized: () => {} };
@@ -31,8 +34,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
-export type Settings = { repo?: string; branch?: string; dir?: string; previewBranch?: string; previewDir?: string; hasToken: boolean; tokenError?: string };
-export type SettingsInput = { repo: string; branch: string; dir: string; previewBranch: string; previewDir: string; token?: string };
+export type Settings = { repo?: string; branch?: string; dir?: string; previewBranch?: string; previewDir?: string; hasLiveHook?: boolean; hasPreviewHook?: boolean; hasToken: boolean; tokenError?: string };
+export type SettingsInput = { repo: string; branch: string; dir: string; previewBranch: string; previewDir: string; liveHook?: string; previewHook?: string; token?: string };
 
 export type CollectionInput = { key?: string; label: string; slugSource?: string | null; titleField?: string | null; thumbField?: string | null; format?: "json" | "markdown" | "mdx" | null; folder?: string | null; bodyField?: string | null; urlTemplate?: string | null; single?: boolean; dates?: boolean; fields: Field[] };
 
@@ -102,9 +105,13 @@ export const api = {
   saveSiteUrl: (url: string, previewUrl: string) => call<void>("/settings/site", { method: "PUT", body: JSON.stringify({ url, previewUrl }) }),
   settings: () => call<Settings>("/settings"),
   saveSettings: (s: SettingsInput) => call<void>("/settings", { method: "PUT", body: JSON.stringify(s) }),
-  search: (collection: string, o: { q: string; sort: string; dir: "asc" | "desc"; limit: number; offset: number; filter?: string }) =>
-    call<{ items: Entry[]; total: number }>(`/entries/search?${new URLSearchParams({ collection, q: o.q, sort: o.sort, dir: o.dir, limit: String(o.limit), offset: String(o.offset), filter: o.filter ?? "" })}`),
-  matching: (collection: string, q: string, filter: string) => call<{ ids: string[]; total: number }>(`/entries/matching?${new URLSearchParams({ collection, q, filter })}`),
+  search: (collection: string, o: { q: string; sort: string; dir: "asc" | "desc"; limit: number; offset: number; filter?: string; locale?: string }) =>
+    call<{ items: Entry[]; total: number }>(`/entries/search?${new URLSearchParams({ collection, q: o.q, sort: o.sort, dir: o.dir, limit: String(o.limit), offset: String(o.offset), filter: o.filter ?? "", locale: o.locale ?? "" })}`),
+  matching: (collection: string, q: string, filter: string, locale = "") => call<{ ids: string[]; total: number }>(`/entries/matching?${new URLSearchParams({ collection, q, filter, locale })}`),
+  locales: () => call<Locales>("/locales"),
+  saveLocales: (l: Locales) => call<Locales>("/settings/languages", { method: "PUT", body: JSON.stringify(l) }),
+  translations: (id: string) => call<Translation[]>(`/entries/${id}/translations`),
+  translate: (id: string, locale: string) => call<Entry>(`/entries/${id}/translate`, { method: "POST", body: JSON.stringify({ locale }) }),
   list: (collection?: string) => call<Entry[]>("/entries" + (collection ? `?collection=${encodeURIComponent(collection)}` : "")),
   unused: (collection: string) => call<{ items: Entry[]; total: number; scanned: number }>(`/collections/${collection}/unused`, { method: "POST" }),
   usage: (id: string) => call<{ items: Used[]; links: Used[]; edited: { actor: string; at: string } | null }>(`/entries/${id}/usage`),
@@ -112,12 +119,12 @@ export const api = {
   get: (id: string) => call<Entry>(`/entries/${id}?live=1`),
   create: (e: EntryInput) => call<Entry>("/entries", { method: "POST", body: JSON.stringify(e) }),
   update: (id: string, e: EntryInput) => call<Entry>(`/entries/${id}`, { method: "PUT", body: JSON.stringify(e) }),
-  slugAvailable: (collection: string, slug: string, except?: string) =>
-    call<{ available: boolean; suggestion?: string }>(`/slug-available?${new URLSearchParams({ collection, slug, ...(except ? { except } : {}) })}`),
+  slugAvailable: (collection: string, slug: string, except?: string, locale = "") =>
+    call<{ available: boolean; suggestion?: string }>(`/slug-available?${new URLSearchParams({ collection, slug, locale, ...(except ? { except } : {}) })}`),
   build: (channel?: Channel) => call<{ pages: number; images: number; removed: number; paths: { type: "page" | "image" | "delete"; path: string }[]; more: number; warnings: string[]; conflicts: string[]; error?: string }>(`/build${channel === "preview" ? "?channel=preview" : ""}`, { method: "POST" }),
   checkAccess: (s: { repo?: string; branch?: string; token?: string }) => call<{ checks: AccessCheck[] }>("/settings/check", { method: "POST", body: JSON.stringify(s) }),
   ci: (sha: string, channel?: Channel) => call<{ state: "none" | "running" | "success" | "failed"; runs: { name: string; state: "running" | "success" | "failed"; url: string }[] }>(`/ci?sha=${sha}${channel === "preview" ? "&channel=preview" : ""}`),
-  publish: (channel?: Channel) => call<{ changed: number; ref?: string; warnings?: string[]; remaining?: number }>(`/publish${channel === "preview" ? "?channel=preview" : ""}`, { method: "POST" }),
+  publish: (channel?: Channel) => call<{ changed: number; ref?: string; hook?: boolean; warnings?: string[]; remaining?: number }>(`/publish${channel === "preview" ? "?channel=preview" : ""}`, { method: "POST" }),
   counts: () => call<Counts>("/entries/counts"),
   activity: (o: { entry?: string; offset?: number; scheduled?: boolean; limit?: number } = {}) => call<{ items: Activity[]; total: number }>(`/activity?limit=${o.limit ?? 50}&offset=${o.offset ?? 0}${o.scheduled ? "&scheduled=1" : ""}${o.entry ? `&entry=${encodeURIComponent(o.entry)}` : ""}`),
   trash: () => call<{ items: Trashed[]; days: number }>("/trash"),

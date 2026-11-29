@@ -2,7 +2,8 @@
   import { ask } from "./confirm.svelte";
   import { tick } from "svelte";
   import { capitalise, headingTexts, capitaliseHeadings } from "../src/casing";
-  import { api, type Entry, type LinkProblem, type Used } from "./api";
+  import { api, type Entry, type LinkProblem, type Translation, type Used } from "./api";
+  import { langName } from "./locales";
   import { person } from "./people";
   import ClockIcon from "./ClockIcon.svelte";
   import ChangeDialog, { type ChangeView } from "./ChangeDialog.svelte";
@@ -23,6 +24,8 @@
   const c = store.collections.find((x) => x.key === collection)!;
   const GO_LIVE = { key: "publishAt", label: "Go live", type: "datetime" } as Field, TAKE_DOWN = { key: "unpublishAt", label: "Take down", type: "datetime" } as Field;
   let slug = $state("");
+  // The language is chosen when an entry is made (the list's language filter is the starting point) and fixed after that; translations are separate entries.
+  let locale = $state(!id && store.listLocale && store.locales?.list.includes(store.listLocale) ? store.listLocale : store.locales?.default ?? ""), translations = $state<Translation[] | null>(null); // null until fetched, so the other languages aren't offered as missing meanwhile
   let published = $state(false), pending = $state(false), sched = $state<Entry["schedule"]>(), publishAt = $state<string | null | undefined>(), unpublishAt = $state<string | null | undefined>(), publishedAt = $state<string | null | undefined>(), revisedAt = $state<string | null | undefined>(); // has a published version; the draft has moved on from it
   let previewing = $state(false), data = $state<Record<string, unknown>>({}), tidied = $state<string[]>([]), kept = $state<Record<string, string[]>>({}), rev = $state(0); // tidied: fields the server capitalised on the last save; rev remounts the editors so they show it
   let loading = $state(!!id);
@@ -68,11 +71,11 @@
   let slugStatus = $state<"" | "ok" | "taken">("");
   let suggestion = $state("");
   $effect(() => {
-    const s = slug, skip = s === savedSlug || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(s);
+    const s = slug, l = locale, skip = (s === savedSlug && (!!id || !savedSlug)) || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(s);
     slugStatus = "";
     if (skip) return;
     let stale = false;
-    const t = setTimeout(() => api.slugAvailable(collection, s, id).then(
+    const t = setTimeout(() => api.slugAvailable(collection, s, id, l).then(
       (r) => { if (!stale) { slugStatus = r.available ? "ok" : "taken"; suggestion = r.suggestion ?? ""; } }, () => {}), 300);
     return () => { stale = true; clearTimeout(t); };
   });
@@ -122,7 +125,7 @@
     snap = { slug: e.slug, publishAt: e.publishAt ?? null, unpublishAt: e.unpublishAt ?? null, data: copy(e.data) };
     liveSnap = e.live ? { slug: e.live.slug, publishAt: null, data: copy(e.live.data) } : null;
     kept = e.keepCase ?? {}; seenAt = e.updatedAt; liveSlug = e.liveSlug;
-    savedSlug = e.slug; ({ slug, data, published, pending, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt } = e);
+    savedSlug = e.slug; locale = e.locale; ({ slug, data, published, pending, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt } = e);
   }
   $effect(() => {
     if (!id) return;
@@ -132,9 +135,17 @@
   // Where this entry is used (an image in a post, a link from another entry): shown below the form when there is anything.
   let usage = $state<Used[]>([]), links = $state<Used[]>([]), edited = $state<{ actor: string; at: string } | null>(null), broken = $state<LinkProblem[]>([]);
   $effect(() => { seenAt; if (id) { api.usage(id).then((r) => { usage = r.items; links = r.links; edited = r.edited; }, () => {}); api.linkCheck(id).then((r) => (broken = r), () => {}); } }); // seenAt changes on every save, so this refreshes then too
+  $effect(() => { seenAt; if (id && store.locales) api.translations(id).then((t) => (translations = t), () => {}); });
+  async function translate(to: string) {
+    if (!id) return;
+    if (dirty) { error = "Save your changes first, so the new version starts from them."; return; }
+    error = "";
+    try { const e = await api.translate(id, to); refreshCounts(); toast(`Added a ${langName(to)} draft`); location.hash = `#/${collection}/${e.id}`; }
+    catch (e) { error = (e as Error).message; }
+  }
   let liveSlug = $state<string | undefined>();
   const pageAt = (base: string | undefined, slug: string | undefined) => {
-    const t = slug && c.urlTemplate?.replace("{slug}", slug);
+    const t = slug && c.urlTemplate?.replace("{slug}", slug).replace(/\{locale\}/g, locale);
     return !t ? null : /^https?:/.test(t) ? t : base ? base + t : null;
   };
   const siteLink = $derived(published ? pageAt(store.siteUrl, liveSlug) : null);
@@ -144,11 +155,11 @@
   // Saving only ever changes the draft. Returns the entry's id when it saved.
   async function persist(keepCase: Record<string, string[]> = kept): Promise<string | null> {
     error = "";
-    if (slugStatus === "taken") { error = "That slug is already used by another entry in this collection."; return null; }
+    if (slugStatus === "taken") { error = `That slug is already used by another entry in this collection${locale ? ` in ${langName(locale)}` : ""}.`; return null; }
     const clean = cleanData();
     saving = true;
     try {
-      const body = { collection, slug, data: clean, ...(Object.keys(keepCase).length ? { keepCase } : {}), ...(c.dates ? { publishAt: publishAt || null, unpublishAt: unpublishAt || null } : {}) };
+      const body = { collection, slug, data: clean, ...(!id && store.locales ? { locale } : {}), ...(Object.keys(keepCase).length ? { keepCase } : {}), ...(c.dates ? { publishAt: publishAt || null, unpublishAt: unpublishAt || null } : {}) };
       let target = id, saved: Record<string, unknown> = {};
       if (id) { const e = await api.update(id, body); seenAt = e.updatedAt; liveSlug = e.liveSlug; saved = e.data; kept = e.keepCase ?? {}; ({ published, pending, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt } = e); }
       else { const e = await api.create(body); target = createdId = e.id; sched = e.schedule; saved = e.data; kept = e.keepCase ?? {}; }
@@ -264,9 +275,9 @@
       const src = await api.get(id), data = copy(src.data);
       if (c.titleField && typeof data[c.titleField] === "string") data[c.titleField] = `${data[c.titleField]} (copy)`;
       let s = `${src.slug}-copy`;
-      const free = await api.slugAvailable(collection, s);
+      const free = await api.slugAvailable(collection, s, undefined, src.locale);
       if (!free.available && free.suggestion) s = free.suggestion;
-      const e = await api.create({ collection, slug: s, data });
+      const e = await api.create({ collection, slug: s, data, ...(src.locale ? { locale: src.locale } : {}) });
       refreshCounts(); toast("Duplicated as a draft");
       location.hash = `#/${collection}/${e.id}`;
     } catch (e) { error = (e as Error).message; }
@@ -305,6 +316,20 @@
     <div class="notice recover">
       <p>Unsaved changes from {new Date(found.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} were found on this device{found.base !== seenAt ? ", but this entry has been saved since" : ""}.</p>
       <div class="inline"><button type="button" onclick={restoreDraft}>Restore them</button><button type="button" class="ghost" onclick={discardFound}>Discard</button></div>
+    </div>
+  {/if}
+  {#if store.locales}
+    <div class="langs" role="group" aria-label="Language">
+      {#if id}
+        {#each store.locales.list as l (l)}
+          {@const t = translations?.find((x) => x.locale === l)}
+          {#if l === locale}<span class="lang on" aria-current="true">{langName(l)}</span>
+          {:else if t}<a class="lang" href="#/{collection}/{t.id}">{langName(l)}{t.status === "draft" ? " (draft)" : ""}</a>
+          {:else if translations}<button type="button" class="lang add" onclick={() => translate(l)}>Add {langName(l)}</button>{/if}
+        {/each}
+      {:else}
+        <label class="inline">Language <select bind:value={locale}>{#each store.locales.list as l (l)}<option value={l}>{langName(l)}</option>{/each}</select></label>
+      {/if}
     </div>
   {/if}
   <form onsubmit={save} use:saveShortcut>
@@ -358,6 +383,11 @@
 {/if}
 
 <style>
+  .langs { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: 0 0 1rem; }
+  .lang { display: inline-flex; align-items: center; margin: 0; padding: .3rem .8rem; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; color: var(--ink); font: 600 .85rem var(--sans); text-decoration: none; }
+  a.lang:hover, button.lang:hover { border-color: var(--accent); }
+  .lang.on { background: var(--nav-on); border-color: var(--nav-on); color: var(--accent-text); }
+  .lang.add { border-style: dashed; color: var(--muted); font-weight: 500; }
   .usage { margin-top: 2rem; } .usage:last-of-type { margin-bottom: 3rem; }
   .usage h2 { font-size: 1rem; margin: 0 0 .5rem; }
   .usage ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; max-height: 14rem; overflow: auto; }

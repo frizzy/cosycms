@@ -2,6 +2,7 @@
   import { api, type Entry } from "./api";
   import { store } from "./store.svelte";
   import { entryLabel } from "../src/fields";
+  import { onePerGroup } from "./locales";
 
   // Sets a link in the rich text: to a web address, or to an entry of any collection that has a page address. An entry link is stored as
   // cosy:entry/<id>, so it follows the entry (its slug can change) and is turned into the real address when published.
@@ -26,7 +27,7 @@
   let seq = 0;
   async function find() {
     const mine = ++seq; searching = true;
-    const per = await Promise.all(targets.map((c) => api.search(c.key, { q, sort: q.trim() ? "title" : "updated", dir: q.trim() ? "asc" : "desc", limit: 6, offset: 0 }).then((r) => r.items.map(label), () => [])));
+    const per = await Promise.all(targets.map((c) => api.search(c.key, { q, sort: q.trim() ? "title" : "updated", dir: q.trim() ? "asc" : "desc", limit: 6, offset: 0 }).then((r) => onePerGroup(r.items, store.locales?.default).map(label), () => [])));
     if (mine === seq) { hits = per.flat(); searching = false; }
   }
   let timer: ReturnType<typeof setTimeout>;

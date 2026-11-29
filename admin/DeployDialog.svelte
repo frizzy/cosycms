@@ -38,16 +38,16 @@
   }
   async function send() {
     stage = "deploying"; error = ""; sent = 0; warnings = []; watchId++; ci = undefined; ciError = ""; ciWatch = false;
-    let sha = "";
+    let sha = "", viaHook = false;
     try {
       for (;;) {
         const r = await api.publish(channel);
-        sent += r.changed; warnings = r.warnings ?? warnings; sha = r.ref ?? sha;
+        sent += r.changed; warnings = r.warnings ?? warnings; sha = r.ref ?? sha; viaHook = !!r.hook;
         if (!r.remaining || !r.changed) break; // nothing left, or no progress (don't loop forever)
       }
       stage = "done";
-      toast(`${preview ? "Updated preview with" : "Deployed"} ${plural(sent, "change")}`);
-      if (sha) watch(sha);
+      toast(`${preview ? "Updated preview with" : "Deployed"} ${plural(sent, "change")}${viaHook ? ", build hook called" : ""}`);
+      if (sha && !viaHook) watch(sha); // a build hook has no commit to follow
     } catch (e) { error = (e as Error).message; stage = "failed"; }
   }
   const label = { page: "page", image: "image", delete: "removed" } as const;

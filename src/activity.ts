@@ -2,7 +2,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { activity } from "./schema.ts";
 
 export type Actor = { email: string; via?: string };
-export type Event = { action: string; collection?: string; entryId?: string; label?: string; detail?: string; before?: { slug: string; data: Record<string, unknown> } };
+export type Event = { action: string; collection?: string; entryId?: string; label?: string; detail?: string; before?: { slug: string; data: Record<string, unknown>; locale?: string; group?: string | null } };
 
 /** How much history to keep: versions per entry (what Undo and Restore can go back to), and days a deleted entry stays in the trash. Both are settings. */
 export const HISTORY_DEFAULTS = { keep: 20, trashDays: 30 };

@@ -9,9 +9,9 @@ const common = {
   required: z.boolean().optional(), // ignored for boolean and richtext
 };
 
-// Folders in published output are "a/b/c" with no empty or ".." parts. File folders may use {slug} and {collection}.
+// Folders in published output are "a/b/c" with no empty or ".." parts. Any may use {locale}; file folders also {slug} and {collection}.
 export function folderError(folder: string, placeholders: boolean) {
-  const parts = (placeholders ? folder.replace(/\{(slug|collection)\}/g, "x") : folder).split("/");
+  const parts = folder.replace(placeholders ? /\{(slug|collection|locale)\}/g : /\{locale\}/g, "x").split("/");
   return parts.every((s) => /^[A-Za-z0-9._-]+$/.test(s) && s !== "." && s !== "..") ? null : "Use letters, numbers, dashes, dots and slashes, with no leading or trailing slash and no '..'";
 }
 

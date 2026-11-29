@@ -11,6 +11,7 @@
   import LiveIcon from "./LiveIcon.svelte";
   import ClockIcon from "./ClockIcon.svelte";
   import { typing } from "./keys";
+  import { langName } from "./locales";
   let { collection }: { collection: string } = $props();
   const col = $derived(store.collections.find((c) => c.key === collection)!);
   const schema = $derived(dataSchema(col));
@@ -35,6 +36,9 @@
   const filter = $derived(filters.some((f) => f.value === chosenFilter) ? chosenFilter : "");
   function setFilter(v: string) { chosenFilter = v; try { v ? localStorage.setItem(FKEY, v) : localStorage.removeItem(FKEY); } catch {} }
 
+  // With languages, the list can be narrowed to one; the choice carries over to the next collection and to "New", which then starts in that language.
+  const locale = $derived(store.locales && store.listLocale && store.locales.list.includes(store.listLocale) ? store.listLocale : "");
+
   // Owner-only, run by hand: entries no other entry points at, shown in place of the list (the scan reads every entry, so it is never automatic).
   let unused = $state<Awaited<ReturnType<typeof api.unused>>>(), scanning = $state(false);
   $effect(() => { collection; unused = undefined; });
@@ -49,7 +53,7 @@
   let q = $state(""), sort = $state("updated"), dir = $state<"asc" | "desc">("desc");
   let rows = $state<Entry[] | undefined>(), total = $state(0), error = $state(""), busy = $state(false), loadingMore = $state(false);
   let gen = 0; // bumped whenever the list is reloaded, so a batch still in flight for the old list is dropped
-  const query = () => ({ q: q.trim(), sort, dir, limit: BATCH, filter });
+  const query = () => ({ q: q.trim(), sort, dir, limit: BATCH, filter, locale });
 
   /** Fetches batches until at least `until` rows are loaded (or just the next one). */
   async function loadMore(until = 0) {
@@ -70,7 +74,7 @@
 
   // Coming back from an entry puts the list where it was: how much was loaded and how far it was scrolled, kept for this tab only.
   const POS = $derived(`cosy.pos.${collection}`);
-  const sig = () => `${filter}|${q.trim()}|${sort}|${dir}`;
+  const sig = () => `${filter}|${locale}|${q.trim()}|${sort}|${dir}`;
   function remember() { try { sessionStorage.setItem(POS, JSON.stringify({ n: rows?.length ?? 0, y: scrollY, sig: sig(), at: Date.now() })); } catch {} }
   function recall(): { n: number; y: number } | null {
     try { const v = JSON.parse(sessionStorage.getItem(POS) ?? "null"); sessionStorage.removeItem(POS); return v && v.sig === sig() && Date.now() - v.at < 30 * 60_000 ? v : null; } catch { return null; }
@@ -129,13 +133,13 @@
   let progress = $state(""), pickedAll = $state(0); // pickedAll: how many the search matched when everything was selected (0 = not selecting everything)
   async function selectMatching() {
     working = true; error = "";
-    try { const r = await api.matching(collection, q.trim(), filter); sel = r.ids; pickedAll = r.total; } catch (e) { error = (e as Error).message; }
+    try { const r = await api.matching(collection, q.trim(), filter, locale); sel = r.ids; pickedAll = r.total; } catch (e) { error = (e as Error).message; }
     working = false;
   }
 
   let first = true; // the first load is immediate and may restore a position; typing is debounced
   $effect(() => {
-    query(); reload; filter; collection;
+    query(); reload; filter; locale; collection;
     const keep = reload ? untrack(() => rows?.length ?? 0) : 0, // untracked: this effect sets `rows`, so reading it here would make it rerun forever
       was = first ? recall() : null;
     sel = []; pickedAll = 0; if (!reload) failed = [];
@@ -216,6 +220,7 @@
 <div class="listbar">
   <input type="search" class="search" placeholder="Search {col.label.toLowerCase()}" aria-label="Search entries" bind:value={q} />
   <select aria-label="Filter" value={filter} onchange={(e) => setFilter(e.currentTarget.value)}>{#each filters as f (f.value)}<option value={f.value}>{f.text}</option>{/each}</select>
+  {#if store.locales}<select aria-label="Language" value={locale} onchange={(e) => (store.listLocale = e.currentTarget.value)}><option value="">All languages</option>{#each store.locales.list as l (l)}<option value={l}>{langName(l)}</option>{/each}</select>{/if}
   {#if col.thumbField}
     {#if grid}<select aria-label="Sort by" value={sort} onchange={(e) => { sort = e.currentTarget.value; dir = sort === "updated" ? "desc" : "asc"; }}><option value="updated">Updated</option><option value={nameCol}>{titled ? "Title" : "Slug"}</option><option value="status">Status</option></select>{/if}
     {#if store.me?.role === "owner"}<button type="button" class="ghost" aria-pressed={!!unused} onclick={scan} disabled={scanning} title="List entries that no other entry links to. Reads everything, so it runs only when you ask.">{scanning ? "Scanning…" : "Find unlinked"}</button>{/if}
@@ -283,6 +288,7 @@
           <td class="name"><div class="cell">
             {#if col.thumbField}{#if e.thumb}<img class="thumb" src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="thumb none" aria-hidden="true"></span>{/if}{/if}
             <a class="ell" href="#/{collection}/{e.id}" title={label(e)}>{label(e)}</a>
+            {#if store.locales && !locale}<span class="loc" title={langName(e.locale)}>{e.locale}</span>{/if}
             {#if e.schedule}<span class="sched" class:failed={e.schedule.failed} title={soon(e)}><ClockIcon />{e.schedule.failed ? "Schedule failed" : when(e.schedule.at)}</span>{/if}
             {#if e.takeDown}<span class="sched" class:failed={e.takeDown.failed} title={off(e)}><ClockIcon />{e.takeDown.failed ? "Take-down failed" : "Off " + when(e.takeDown.at)}</span>{/if}
             {#if !schema.safeParse(e.data).success}<span class="warn" title="Doesn't match the current fields — open and fix it">⚠ needs attention</span>{/if}

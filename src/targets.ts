@@ -7,5 +7,6 @@ export type Change =
 
 export interface Target {
   name: string;
+  all?: boolean; // takes everything at once (no image batching): the target only announces, it doesn't carry files
   publish(changes: Change[]): Promise<string>; // returns a ref (commit sha, request id, ...)
 }
