@@ -17,7 +17,14 @@ export const sha256 = async (d: string | BufferSource) =>
 
 // What rendering needs to know: every collection's definition, and every entry (to resolve references to paths and slugs).
 export type CollectionInfo = { fields: Field[]; format?: string | null; bodyField?: string | null; folder?: string | null; urlTemplate?: string | null; dates?: boolean; stats?: boolean };
-export type RenderCtx = { collections: Map<string, CollectionInfo>; entries: Map<string, Omit<PublishedEntry, "id">>; blocks?: Map<string, BlockDef> };
+// locales: with languages, the default one and, per translation group, which published entry there is in each language (see resolveId).
+export type RenderCtx = { collections: Map<string, CollectionInfo>; entries: Map<string, Omit<PublishedEntry, "id">>; blocks?: Map<string, BlockDef>; locales?: { default: string; siblings: Map<string, Map<string, string>> } };
+
+/** What a reference means in a language: the entry's published version in that language if it has one, else in the default language, else the entry as picked. */
+export function resolveId(id: string, locale: string | undefined, ctx?: RenderCtx) {
+  const group = locale ? ctx?.entries.get(id)?.group : undefined, m = group ? ctx?.locales?.siblings.get(group) : undefined;
+  return m?.get(locale!) ?? m?.get(ctx!.locales!.default) ?? id;
+}
 
 // ---- paths -----------------------------------------------------------------------------------------------------------
 const ext = (key: string) => key.slice(key.lastIndexOf(".") + 1);
@@ -70,8 +77,9 @@ const DATE_FIELDS = (["publishedAt", "revisedAt", "scheduledFor"] as const).map(
 const LOCALE_FIELDS = (["locale", "translationKey"] as const).map((key) => ({ key, label: key, type: "text" as const })) as unknown as Field[];
 
 export function render(e: PublishedEntry, ctx?: RenderCtx) {
-  const col = ctx?.collections.get(e.collection), path = outPath(e, col);
+  const col = ctx?.collections.get(e.collection), path = outPath(e, col), rid = (id: string) => resolveId(id, e.locale, ctx);
   const image: ImageResolver = (id) => {
+    id = rid(id);
     const m = ctx && media(id, path, ctx), t = ctx?.entries.get(id);
     if (!m || !t) return undefined;
     const tc = ctx!.collections.get(t.collection)!, ff = fileFieldOf(tc)!;
@@ -79,7 +87,7 @@ export function render(e: PublishedEntry, ctx?: RenderCtx) {
   };
   const blocks = ctx?.blocks;
   // A link to another entry becomes that entry's page address (its collection's urlTemplate with the slug filled in).
-  const href = (id: string) => { const t = ctx?.entries.get(id), tc = t && ctx!.collections.get(t.collection); return t && tc?.urlTemplate ? fillLocale(tc.urlTemplate.replace("{slug}", t.slug), t.locale) : undefined; };
+  const href = (id: string) => { const t = ctx?.entries.get(rid(id)), tc = t && ctx!.collections.get(t.collection); return t && tc?.urlTemplate ? fillLocale(tc.urlTemplate.replace("{slug}", t.slug), t.locale) : undefined; };
   // Counted from the entry as written, before links and images are turned into paths.
   // shortcut: a field of the collection's own called locale or translationKey wins over these, until a collection needs both.
   const own = new Set((col?.fields ?? []).map((f) => f.key)), lang = e.locale ? LOCALE_FIELDS.filter((f) => !own.has(f.key)) : [];
@@ -91,7 +99,7 @@ export function render(e: PublishedEntry, ctx?: RenderCtx) {
     if (v == null) continue;
     if (f.type === "reference") {
       // image libraries resolve to a file path and metadata; anything else to the target's slug
-      const one = (id: string) => (ctx && media(id, path, ctx)) ?? ctx?.entries.get(id)?.slug ?? id;
+      const one = (id: string) => { id = rid(id); return (ctx && media(id, path, ctx)) ?? ctx?.entries.get(id)?.slug ?? id; };
       data = { ...data, [f.key]: Array.isArray(v) ? v.map(one) : one(v as string) };
     } else if (f.type === "file") {
       const file = v as FileValue;
@@ -120,9 +128,10 @@ export function entryFiles(e: PublishedEntry, ctx?: RenderCtx) {
 /** A published entry that points at a draft would publish a link to something that isn't there. */
 export function draftWarnings(published: PublishedEntry[], all: Map<string, { collection: string; slug: string; status: string }>, ctx: RenderCtx) {
   return published.flatMap((e) => (ctx.collections.get(e.collection)?.fields ?? []).flatMap((f) => {
+    const to = (id: unknown) => all.get(resolveId(id as string, e.locale, ctx)); // what it will be in this entry's language
     const ids = f.type === "reference" ? [e.data[f.key]].flat().filter(Boolean) : f.type === "richtext" ? [...docImageIds(e.data[f.key] as never), ...docLinkIds(e.data[f.key] as never)] : [];
-    const links = f.type === "richtext" ? docLinkIds(e.data[f.key] as never).map((id) => all.get(id)).filter((t) => t && !ctx.collections.get(t.collection)?.urlTemplate) : [];
-    return [...ids.map((id) => all.get(id as string)).filter((t) => t && t.status !== "published")
+    const links = f.type === "richtext" ? docLinkIds(e.data[f.key] as never).map(to).filter((t) => t && !ctx.collections.get(t.collection)?.urlTemplate) : [];
+    return [...ids.map(to).filter((t) => t && t.status !== "published")
       .map((t) => `${e.collection}/${e.slug} uses ${t!.collection}/${t!.slug}, which is still a draft`),
       ...links.map((t) => `${e.collection}/${e.slug} links to ${t!.collection}/${t!.slug}, but ${t!.collection} has no page address, so the link is left as plain text`)];
   }));

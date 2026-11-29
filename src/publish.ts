@@ -3,6 +3,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { blocks, collections, entries, publishState } from "./schema.ts";
 import { draftWarnings, plan, type RenderCtx } from "./plan.ts";
 import type { Change, Target } from "./targets.ts";
+import { loadLocales } from "./locales.ts";
 
 // shortcut: Workers cap the work done per request, so images go in batches; the rest follow on the next publish.
 const MAX_IMAGES_PER_PUBLISH = 20;
@@ -28,7 +29,11 @@ async function prepare(d1: D1Database, targetName: string, fresh = false) {
     if (held && targetName.endsWith("preview")) return [{ ...e, ...lang(e), slug: e.live?.slug ?? e.slug, data: { ...(e.live?.data ?? e.data), ...dates(e), scheduledFor: e.publishAt!.toISOString() } }];
     return e.live && !held ? [{ ...e, ...lang(e), slug: e.live.slug, data: { ...e.live.data, ...dates(e) } }] : [];
   });
-  const ctx: RenderCtx = { collections: new Map(cols.map((c) => [c.key, { fields: c.fields, format: c.format, bodyField: c.bodyField, folder: c.folder, urlTemplate: c.urlTemplate, dates: c.dates, stats: c.stats }])), entries: new Map(all.map((e) => [e.id, { collection: e.collection, slug: e.live?.slug ?? e.slug, data: e.live?.data ?? e.data, locale: e.locale }])), blocks: new Map(defs.map((d) => [d.key, d])) };
+  const ctx: RenderCtx = { collections: new Map(cols.map((c) => [c.key, { fields: c.fields, format: c.format, bodyField: c.bodyField, folder: c.folder, urlTemplate: c.urlTemplate, dates: c.dates, stats: c.stats }])), entries: new Map(all.map((e) => [e.id, { collection: e.collection, slug: e.live?.slug ?? e.slug, data: e.live?.data ?? e.data, locale: e.locale, group: e.locale ? e.translationGroup ?? e.id : undefined }])), blocks: new Map(defs.map((d) => [d.key, d])) };
+  // With languages, a reference is resolved to the entry's version in the referring entry's language, among what this channel really has.
+  const langs = await loadLocales(d1), siblings = new Map<string, Map<string, string>>();
+  for (const r of rows) if (r.locale) siblings.set(r.group, (siblings.get(r.group) ?? new Map()).set(r.locale, r.id));
+  if (langs) ctx.locales = { default: langs.default, siblings };
   const planned = await plan(rows, state, ctx);
   return { db, planned, warnings: draftWarnings(rows, new Map(all.map((e) => [e.id, e])), ctx) };
 }

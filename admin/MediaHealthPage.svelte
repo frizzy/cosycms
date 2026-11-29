@@ -2,7 +2,8 @@
   import { api, type MediaHealth } from "./api";
   import { blobUrl } from "../src/images";
   import { toast } from "./toast.svelte";
-  import { refreshCounts } from "./store.svelte";
+  import { refreshCounts, store } from "./store.svelte";
+  import { langName } from "./locales";
 
   // Checks every image library for images nothing uses, files that are bigger than a web page needs, and alt text that says nothing.
   let health = $state<MediaHealth>(), loading = $state(true), error = $state("");
@@ -62,6 +63,16 @@
       {#if health.counts.weakAlt > health.weakAlt.length}<p class="tip muted">Showing {health.weakAlt.length}. Fix these and check again for the rest.</p>{/if}
     {:else}<p class="muted">All alt text looks fine. This only catches missing, file-name and placeholder text; it can't tell if the words describe the picture.</p>{/if}
   </section>
+
+  {#if store.locales}
+    <section class="hits-group">
+      <h2>Needs a version in another language <span class="muted">{health.counts.untranslated}</span></h2>
+      {#if health.untranslated.length}
+        <ul class="mh">{#each health.untranslated as r (r.id)}<li>{@render thumb(r)}<span class="mh-alt"><a href="#/{r.collection}/{r.id}">{r.label}</a><small class="muted">Shown on {r.languages.map(langName).join(", ")} pages with this {langName(r.locale)} alt text</small></span></li>{/each}</ul>
+        <p class="tip muted">Open the image and add a version in that language: the same file with its own alt text, or a different file if the picture has words in it.</p>
+      {:else}<p class="muted">Every image shown on a translated page has a version in that language.</p>{/if}
+    </section>
+  {/if}
 
   <section class="hits-group">
     <h2>Large files <span class="muted">{health.counts.large}</span></h2>

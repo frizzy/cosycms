@@ -317,3 +317,46 @@ test("languages: published files carry the language, go in <folder>/<locale>/, a
   assert.equal((await call("PUT", "/collections/posts", { key: "posts", label: "Posts", dates: true, titleField: "title", slugSource: "title", folder: "{locale}/blog", fields: [{ key: "title", label: "Title", type: "text" }] })).status, 200);
   assert.deepEqual((await paths()).sort(), ["en/blog/hello.json", "fr/blog/bonjour.json"]);
 });
+
+test("languages: references resolve to the version in the entry's own language, falling back to the default, and the gaps are reported", async () => {
+  const t = testEnv(), { call, bearer } = t;
+  await call("POST", "/collections", { key: "media", label: "Media", titleField: "alt", fields: [{ key: "image", label: "Image", type: "file" }, { key: "alt", label: "Alt text", type: "text" }] });
+  const key = `media/${"a".repeat(64)}.png`;
+  await t.env.BLOBS.put(key, new Uint8Array(10), { httpMetadata: { contentType: "image/png" } });
+  await call("POST", "/collections", { key: "posts", label: "Posts", titleField: "title", fields: [{ key: "title", label: "Title", type: "text" }, { key: "cover", label: "Cover", type: "reference", collection: "media" }, { key: "see", label: "See", type: "reference", collection: "posts" }] });
+  await call("PUT", "/settings/languages", { default: "en", list: ["en", "fr"] });
+  const make = async (collection: string, slug: string, data: object) => { const e = (await call("POST", "/entries", { collection, slug, data })).body; assert.ok(e.id, JSON.stringify(e)); await call("POST", `/entries/${e.id}/publish`); return e.id as string; };
+  const pic = await make("media", "pic", { image: { key, name: "pic.png", size: 10, mime: "image/png", width: 8, height: 8 }, alt: "Kitchen" });
+  const other = await make("posts", "other", { title: "Other" });
+  const hello = await make("posts", "hello", { title: "Hello", cover: pic, see: other });
+  const fr = (await call("POST", `/entries/${hello}/translate`, { locale: "fr" })).body;
+  await call("PUT", `/entries/${fr.id}`, { collection: "posts", slug: "bonjour", data: { title: "Bonjour", cover: pic, see: other } });
+  await call("POST", `/entries/${fr.id}/publish`);
+  const token = (await call("POST", "/settings/content-tokens", { label: "Site", channel: "live" })).body.secret;
+  const bonjour = async () => JSON.parse((await bearer("/api/content?locale=fr&prefix=posts/", token)).body.files.find((f: { path: string }) => f.path.endsWith("bonjour.json")).content);
+
+  // No French picture or post yet: the English ones are used, and both gaps show up.
+  let b = await bonjour();
+  assert.match(b.cover.src, /media\/en\/pic\.png$/); assert.equal(b.see, "other");
+  const gaps = (await call("GET", "/link-check")).body.filter((r: { kind: string }) => r.kind === "untranslated");
+  assert.equal(gaps.length, 1); assert.equal(gaps[0].target, other); assert.equal(gaps[0].locale, "fr");
+  const h = (await call("GET", "/media-health")).body;
+  assert.equal(h.counts.untranslated, 1); assert.deepEqual(h.untranslated[0].languages, ["fr"]);
+
+  // A draft French version doesn't count; a published one is used from then on.
+  const autre = (await call("POST", `/entries/${other}/translate`, { locale: "fr" })).body;
+  await call("PUT", `/entries/${autre.id}`, { collection: "posts", slug: "autre", data: { title: "Autre" } });
+  assert.equal((await bonjour()).see, "other", "still a draft");
+  await call("POST", `/entries/${autre.id}/publish`);
+  const pic2 = (await call("POST", `/entries/${pic}/translate`, { locale: "fr" })).body;
+  await call("PUT", `/entries/${pic2.id}`, { collection: "media", slug: "pic", data: { ...pic2.data, alt: "Cuisine" } });
+  await call("POST", `/entries/${pic2.id}/publish`);
+  b = await bonjour();
+  assert.equal(b.see, "autre"); assert.match(b.cover.src, /media\/fr\/pic\.png$/); assert.equal(b.cover.alt, "Cuisine");
+  assert.equal((await call("GET", "/link-check")).body.filter((r: { kind: string }) => r.kind === "untranslated").length, 0);
+  const h2 = (await call("GET", "/media-health")).body;
+  assert.equal(h2.counts.untranslated, 0); assert.equal(h2.counts.unused, 0, "every language version of a used image counts as used");
+  // The English page is untouched by any of it.
+  const en = JSON.parse((await bearer("/api/content?locale=en&prefix=posts/", token)).body.files.find((f: { path: string }) => f.path.endsWith("hello.json")).content);
+  assert.equal(en.see, "other"); assert.match(en.cover.src, /media\/en\/pic\.png$/);
+});

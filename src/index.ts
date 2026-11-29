@@ -651,9 +651,18 @@ const LARGE_BYTES = 1.5 * 1024 * 1024, LARGE_SIDE = 3000;
 app.get("/media-health", ownerOnly, async (c) => {
   await ensureIndex(c);
   const libs = (await db(c).select().from(collections)).flatMap((col) => { const ff = fileFieldOf(col); return ff ? [{ col, ff, alt: col.fields.find((f) => (f.type === "text" || f.type === "textarea") && /alt/i.test(f.key + f.label)) }] : []; });
-  const used = new Set((await c.env.DB.prepare("select distinct dst from refs").all<{ dst: string }>()).results.map((r) => r.dst));
-  const out = { total: 0, unused: [] as unknown[], large: [] as unknown[], weakAlt: [] as unknown[], counts: { unused: 0, large: 0, weakAlt: 0 } };
-  const add = (kind: "unused" | "large" | "weakAlt", row: Record<string, unknown>) => { out.counts[kind]++; if (out[kind].length < 200) out[kind].push(row); };
+  const everyone = await db(c).select().from(entries), groupOf = (e: Row) => e.translationGroup ?? e.id;
+  // An image is used if any of its language versions is: entries point at one, and publish the version in their own language.
+  const usedIds = new Set((await c.env.DB.prepare("select distinct dst from refs").all<{ dst: string }>()).results.map((r) => r.dst));
+  const byId = new Map(everyone.map((e) => [e.id, e])), usedGroups = new Set(everyone.filter((e) => usedIds.has(e.id)).map(groupOf)), used = { has: (id: string) => usedIds.has(id) || usedGroups.has(groupOf(byId.get(id)!)) };
+  // Published entries in a language that show an image with no version in that language get the default language's (and its alt text).
+  const have = publishedIn(everyone), need = new Map<string, Set<string>>();
+  for (const r of (await c.env.DB.prepare("select r.src, r.dst from refs r").all<{ src: string; dst: string }>()).results) {
+    const s = byId.get(r.src), t = byId.get(r.dst);
+    if (s?.live && s.locale && t && t.locale !== s.locale && !have.get(groupOf(t))?.has(s.locale)) need.set(t.id, (need.get(t.id) ?? new Set()).add(s.locale));
+  }
+  const out = { total: 0, unused: [] as unknown[], large: [] as unknown[], weakAlt: [] as unknown[], untranslated: [] as unknown[], counts: { unused: 0, large: 0, weakAlt: 0, untranslated: 0 } };
+  const add = (kind: "unused" | "large" | "weakAlt" | "untranslated", row: Record<string, unknown>) => { out.counts[kind]++; if (out[kind].length < 200) out[kind].push(row); };
   for (const { col, ff, alt } of libs) {
     for (const e of await db(c).select().from(entries).where(eq(entries.collection, col.key)).orderBy(desc(entries.updatedAt))) {
       const file = e.data[ff.key] as FileValue | undefined;
@@ -661,6 +670,7 @@ app.get("/media-health", ownerOnly, async (c) => {
       out.total++;
       const base = { id: e.id, collection: col.key, label: entryLabel(col.fields, e.data, e.slug, col.titleField), file: { key: file.key, size: file.size, width: file.width, height: file.height } };
       if (!used.has(e.id)) add("unused", base);
+      if (need.has(e.id)) add("untranslated", { ...base, locale: e.locale, languages: [...need.get(e.id)!] });
       if (file.size > LARGE_BYTES || Math.max(file.width ?? 0, file.height ?? 0) > LARGE_SIDE) add("large", base);
       if (alt) { const text = String(e.data[alt.key] ?? ""); const why = weakAlt(text, file.name, e.slug); if (why) add("weakAlt", { ...base, alt: text, altKey: alt.key, why }); }
     }
@@ -675,11 +685,18 @@ const targetsOf = (fields: Field[], data: Record<string, unknown>) => new Set([
   ...[...JSON.stringify(data).matchAll(ENTRY_LINK)].map((m) => m[1]),
   ...fields.filter((f) => f.type === "reference").flatMap((f) => [data[f.key]].flat().filter((x): x is string => typeof x === "string" && !!x)),
 ]);
+/** Per translation group, the languages it has a published version in. */
+function publishedIn(all: Row[]) {
+  const m = new Map<string, Set<string>>();
+  for (const e of all) if (e.live && e.locale) m.set(e.translationGroup ?? e.id, (m.get(e.translationGroup ?? e.id) ?? new Set()).add(e.locale));
+  return m;
+}
 async function linkProblems(c: { env: Env["Bindings"] }, only?: string) {
   const cols = new Map((await db(c).select().from(collections)).map((k) => [k.key, k]));
   const all = await db(c).select().from(entries);
   const byId = new Map(all.map((e) => [e.id, e]));
-  const rows: { id: string; collection: string; label: string; where: "live" | "draft"; kind: "missing" | "draft"; target: string; targetLabel: string | null }[] = [];
+  const rows: { id: string; collection: string; label: string; locale: string; where: "live" | "draft"; kind: "missing" | "draft" | "untranslated"; target: string; targetLabel: string | null; targetLocale?: string }[] = [];
+  const published = publishedIn(all); // group -> languages with a published version
   for (const e of all) {
     const col = cols.get(e.collection);
     if (!col || (only && e.id !== only)) continue;
@@ -688,11 +705,13 @@ async function linkProblems(c: { env: Env["Bindings"] }, only?: string) {
       if (!data) continue;
       for (const t of targetsOf(col.fields, data)) {
         const to = byId.get(t);
-        const kind = !to ? "missing" : where === "live" && to.status !== "published" ? "draft" : null;
+        // In a language, a link to something with no published version in that language falls back to the default language's. Images are for Media health.
+        const gap = where === "live" && !!e.locale && !!to && to.status === "published" && to.locale !== e.locale && !published.get(to.translationGroup ?? to.id)?.has(e.locale) && !fileFieldOf(cols.get(to.collection) ?? { fields: [] });
+        const kind = !to ? "missing" : where === "live" && to.status !== "published" ? "draft" : gap ? "untranslated" : null;
         if (!kind || seen.has(t)) continue;
         seen.add(t);
         const tc = to && cols.get(to.collection);
-        rows.push({ id: e.id, collection: e.collection, label, where, kind, target: t, targetLabel: to && tc ? entryLabel(tc.fields, to.data, to.slug, tc.titleField) : null });
+        rows.push({ id: e.id, collection: e.collection, label, locale: e.locale, where, kind, target: t, targetLabel: to && tc ? entryLabel(tc.fields, to.data, to.slug, tc.titleField) : null, targetLocale: to?.locale });
       }
     }
   }
