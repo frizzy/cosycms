@@ -47,7 +47,7 @@
   const matchedPages = $derived(pages.filter((p) => words.every((w) => p.label.toLowerCase().includes(w))).slice(0, words.length ? 6 : 8));
   const contentItems = $derived<(Item & { hit: Hit })[]>(hits.map((h) => {
     const c = store.collections.find((x) => x.key === h.collection);
-    return { id: `e-${h.id}`, label: c ? entryLabel(c.fields, h.data, h.slug, c.titleField) : h.slug, hint: c?.label ?? h.collection, go: to(`#/${h.collection}/${h.id}`), hit: h };
+    return { id: `e-${h.id}`, label: c ? entryLabel(c.fields, h.data, h.slug, c.titleField) : h.slug, hint: (c?.label ?? h.collection) + (store.locales && h.locale ? ` · ${h.locale}` : ""), go: to(`#/${h.collection}/${h.id}`), hit: h };
   }));
   // A page or action that matches every word typed is probably what was meant ("new po"), so those come first, then content.
   const all = $derived<Item[]>([...recentItems, ...matchedPages, ...contentItems]);

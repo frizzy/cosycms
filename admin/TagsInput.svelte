@@ -1,5 +1,5 @@
 <script lang="ts">
-  let { value = $bindable(), suggestions = [] }: { value?: string[]; suggestions?: string[] } = $props();
+  let { value = $bindable(), suggestions = [], label }: { value?: string[]; suggestions?: string[]; label?: (s: string) => string } = $props();
   const list = $derived(value ?? []); // undefined on a new entry
   let draft = $state("");
   const listId = `tags-${Math.random().toString(36).slice(2)}`;
@@ -22,5 +22,5 @@
     <span class="chip">{t}<button type="button" aria-label="Remove {t}" onclick={() => (value = list.filter((x) => x !== t))}>×</button></span>
   {/each}
   <input list={listId} bind:value={draft} {onkeydown} {oninput} onblur={() => add(draft)} placeholder="Add…" />
-  <datalist id={listId}>{#each suggestions.filter((s) => !list.includes(s)) as s}<option value={s}></option>{/each}</datalist>
+  <datalist id={listId}>{#each suggestions.filter((s) => !list.includes(s)) as s}<option value={s} label={label?.(s)}></option>{/each}</datalist>
 </div>

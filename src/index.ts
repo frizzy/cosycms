@@ -276,8 +276,15 @@ app.get("/entries", async (c) => {
 async function attach<T extends { id: string }>(c: { env: Env["Bindings"] }, items: T[]) {
   const jobs = items.length ? (await db(c).select().from(schedule).where(and(inArray(schedule.kind, ["entry.publish", "entry.unpublish"]), inArray(schedule.ref, items.map((e) => e.id))))).filter((j) => j.status !== "done") : [];
   const pick = (kind: string) => new Map(jobs.filter((j) => j.kind === kind).map((j) => [j.ref, { at: j.runAt.toISOString(), failed: j.status === "failed", error: j.error ?? undefined }]));
-  const up = pick("entry.publish"), down = pick("entry.unpublish");
-  return items.map((e) => ({ ...e, schedule: up.get(e.id), takeDown: down.get(e.id) }));
+  const up = pick("entry.publish"), down = pick("entry.unpublish"), behind = await behindOf(c, items.map((e) => e.id));
+  return items.map((e) => ({ ...e, schedule: up.get(e.id), takeDown: down.get(e.id), ...(behind.has(e.id) ? { behind: true } : {}) }));
+}
+/** Translations whose default-language version was saved after they were: the ones that may need another look. shortcut: any save of the translation clears it, and any save of the original sets it. */
+async function behindOf(c: { env: Env["Bindings"] }, ids: string[]) {
+  const langs = ids.length ? await loadLocales(c.env.DB) : null;
+  if (!langs) return new Set<string>();
+  const { results } = await c.env.DB.prepare("select e.id from entries e join entries d on coalesce(d.translationGroup, d.id) = coalesce(e.translationGroup, e.id) and d.locale = ?1 where e.locale != '' and e.locale != ?1 and d.updatedAt > e.updatedAt and e.id in (select value from json_each(?2))").bind(langs.default, JSON.stringify(ids)).all<{ id: string }>();
+  return new Set(results.map((r) => r.id));
 }
 
 // Search and "where used" indexes (see search.ts): updated after every write, built on first use.
@@ -525,7 +532,9 @@ app.get("/entries/:id/translations", async (c) => {
   const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
   if (!row) return c.json({ error: "not found" }, 404);
   const group = row.translationGroup ?? row.id;
-  return c.json(await db(c).select({ id: entries.id, locale: entries.locale, slug: entries.slug, status: entries.status, pending: entries.pending }).from(entries).where(or(eq(entries.translationGroup, group), eq(entries.id, group))));
+  const list = await db(c).select({ id: entries.id, locale: entries.locale, slug: entries.slug, status: entries.status, pending: entries.pending }).from(entries).where(or(eq(entries.translationGroup, group), eq(entries.id, group)));
+  const behind = await behindOf(c, list.map((e) => e.id));
+  return c.json(list.map((e) => ({ ...e, behind: behind.has(e.id) })));
 });
 
 // A new version in another language: a draft that starts as a copy, to be rewritten. Its slug is the same if that is free in the language.

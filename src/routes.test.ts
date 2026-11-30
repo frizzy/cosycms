@@ -352,11 +352,57 @@ test("languages: references resolve to the version in the entry's own language, 
   await call("PUT", `/entries/${pic2.id}`, { collection: "media", slug: "pic", data: { ...pic2.data, alt: "Cuisine" } });
   await call("POST", `/entries/${pic2.id}/publish`);
   b = await bonjour();
-  assert.equal(b.see, "autre"); assert.match(b.cover.src, /media\/fr\/pic\.png$/); assert.equal(b.cover.alt, "Cuisine");
+  assert.equal(b.see, "autre"); assert.match(b.cover.src, /media\/en\/pic\.png$/, "same file: the default language's copy is shared"); assert.equal(b.cover.alt, "Cuisine");
   assert.equal((await call("GET", "/link-check")).body.filter((r: { kind: string }) => r.kind === "untranslated").length, 0);
   const h2 = (await call("GET", "/media-health")).body;
   assert.equal(h2.counts.untranslated, 0); assert.equal(h2.counts.unused, 0, "every language version of a used image counts as used");
   // The English page is untouched by any of it.
   const en = JSON.parse((await bearer("/api/content?locale=en&prefix=posts/", token)).body.files.find((f: { path: string }) => f.path.endsWith("hello.json")).content);
   assert.equal(en.see, "other"); assert.match(en.cover.src, /media\/en\/pic\.png$/);
+});
+
+test("languages: an image shared between languages is published once; a different file gets its own; text and blocks follow the language", async () => {
+  const t = testEnv(), { call, bearer } = t;
+  const png = async (ch: string) => { const key = `media/${ch.repeat(64)}.png`; await t.env.BLOBS.put(key, new Uint8Array(10), { httpMetadata: { contentType: "image/png" } }); return { key, name: "pic.png", size: 10, mime: "image/png", width: 8, height: 8 }; };
+  await call("POST", "/collections", { key: "media", label: "Media", titleField: "alt", fields: [{ key: "image", label: "Image", type: "file" }, { key: "alt", label: "Alt text", type: "text" }] });
+  await call("POST", "/collections", { key: "posts", label: "Posts", titleField: "title", fields: [{ key: "title", label: "Title", type: "text" }, { key: "body", label: "Body", type: "richtext", imageLibrary: "media" }] });
+  await call("PUT", "/settings/languages", { default: "en", list: ["en", "fr"] });
+  const mk = async (collection: string, slug: string, data: object) => { const e = (await call("POST", "/entries", { collection, slug, data })).body; assert.ok(e.id, JSON.stringify(e)); await call("POST", `/entries/${e.id}/publish`); return e; };
+  const pic = await mk("media", "pic", { image: await png("a"), alt: "Kitchen" });
+  const doc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Hi" }] }, { type: "libraryImage", attrs: { entry: pic.id } }] };
+  const hello = await mk("posts", "hello", { title: "Hello", body: doc });
+  const fr = (await call("POST", `/entries/${hello.id}/translate`, { locale: "fr" })).body;
+  await call("PUT", `/entries/${fr.id}`, { collection: "posts", slug: "bonjour", data: { title: "Bonjour", body: doc } });
+  await call("POST", `/entries/${fr.id}/publish`);
+  const pic2 = (await call("POST", `/entries/${pic.id}/translate`, { locale: "fr" })).body;
+  await call("PUT", `/entries/${pic2.id}`, { collection: "media", slug: "pic", data: { ...pic2.data, alt: "Cuisine" } });
+  await call("POST", `/entries/${pic2.id}/publish`);
+  const token = (await call("POST", "/settings/content-tokens", { label: "Site", channel: "live" })).body.secret;
+  const get = async () => (await bearer("/api/content", token)).body;
+  let r = await get();
+  assert.deepEqual(r.images.map((i: { path: string }) => i.path), ["media/en/pic.png"], "one copy of the shared file");
+  const img = (body: { files: { path: string; content: string }[] }) => JSON.parse(body.files.find((f) => f.path.endsWith("bonjour.json"))!.content).body.content.find((n: { type: string }) => n.type === "libraryImage").attrs;
+  assert.match(img(r).src, /media\/en\/pic\.png$/); assert.equal(img(r).alt, "Cuisine", "the French alt text over the shared file");
+
+  // A different file in French (words in the picture) is published at its own path, and the page follows it.
+  await call("PUT", `/entries/${pic2.id}`, { collection: "media", slug: "pic", data: { image: await png("b"), alt: "Cuisine" } });
+  await call("POST", `/entries/${pic2.id}/publish`);
+  r = await get();
+  assert.deepEqual(r.images.map((i: { path: string }) => i.path).sort(), ["media/en/pic.png", "media/fr/pic.png"]);
+  assert.match(img(r).src, /media\/fr\/pic\.png$/);
+});
+
+test("languages: a translation is marked as behind once its original is saved after it", async () => {
+  const { call, id } = await setup();
+  await call("PUT", "/settings/languages", { default: "en", list: ["en", "fr"] });
+  const fr = (await call("POST", `/entries/${id}/translate`, { locale: "fr" })).body;
+  const state = async () => Object.fromEntries((await call("GET", `/entries/${id}/translations`)).body.map((t: { locale: string; behind: boolean }) => [t.locale, t.behind]));
+  assert.deepEqual(await state(), { en: false, fr: false });
+  await new Promise((r) => setTimeout(r, 5));
+  await call("PUT", `/entries/${id}`, { collection: "posts", slug: "hello", data: { title: "Hello again" } });
+  assert.deepEqual(await state(), { en: false, fr: true });
+  assert.equal((await call("GET", `/entries/${fr.id}`)).body.behind, true);
+  assert.equal((await call("GET", "/entries/search?collection=posts&locale=fr")).body.items[0].behind, true, "lists carry it too");
+  await call("PUT", `/entries/${fr.id}`, { collection: "posts", slug: "hello", data: { title: "Encore bonjour" } });
+  assert.deepEqual(await state(), { en: false, fr: false }, "saving the translation clears it");
 });

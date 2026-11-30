@@ -324,9 +324,12 @@
         {#each store.locales.list as l (l)}
           {@const t = translations?.find((x) => x.locale === l)}
           {#if l === locale}<span class="lang on" aria-current="true">{langName(l)}</span>
-          {:else if t}<a class="lang" href="#/{collection}/{t.id}">{langName(l)}{t.status === "draft" ? " (draft)" : ""}</a>
+          {:else if t}<a class="lang" href="#/{collection}/{t.id}">{langName(l)}{t.status === "draft" ? " (draft)" : ""}{t.behind ? " · review" : ""}</a>
           {:else if translations}<button type="button" class="lang add" onclick={() => translate(l)}>Add {langName(l)}</button>{/if}
         {/each}
+        {#if translations?.find((x) => x.id === id)?.behind}{@const orig = translations.find((x) => x.locale === store.locales?.default)}
+          <p class="notice behind">The {langName(store.locales?.default ?? "")} version was saved after this one{#if orig}. <a href="#/{collection}/{orig.id}">Open it</a>{/if}. Saving this one clears the note once it says the same.</p>
+        {/if}
       {:else}
         <label class="inline">Language <select bind:value={locale}>{#each store.locales.list as l (l)}<option value={l}>{langName(l)}</option>{/each}</select></label>
       {/if}
@@ -387,6 +390,7 @@
   .lang { display: inline-flex; align-items: center; margin: 0; padding: .3rem .8rem; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; color: var(--ink); font: 600 .85rem var(--sans); text-decoration: none; }
   a.lang:hover, button.lang:hover { border-color: var(--accent); }
   .lang.on { background: var(--nav-on); border-color: var(--nav-on); color: var(--accent-text); }
+  .notice.behind { flex-basis: 100%; margin: .2rem 0 0; }
   .lang.add { border-style: dashed; color: var(--muted); font-weight: 500; }
   .usage { margin-top: 2rem; } .usage:last-of-type { margin-bottom: 3rem; }
   .usage h2 { font-size: 1rem; margin: 0 0 .5rem; }

@@ -6,9 +6,10 @@ import type { AccessCheck } from "../src/github";
 import type { TemplateDef } from "../src/templates";
 
 export type Locales = { default: string; list: string[] } | null; // the site's languages; null = none set up
-export type Translation = { id: string; locale: string; slug: string; status: "draft" | "published"; pending: boolean };
+export type Translation = { id: string; locale: string; slug: string; status: "draft" | "published"; pending: boolean; behind: boolean }; // behind: the default language's version was saved after this one
 export type Entry = {
   id: string; collection: string; slug: string;
+  behind?: boolean; // a translation whose original was saved after it
   locale: string; group: string; // language code ("" on a site without languages); what the translations of one thing share
   liveSlug?: string; published: boolean; pending: boolean; // has a published version; the draft differs from it
   data: Record<string, unknown>; updatedAt: string;

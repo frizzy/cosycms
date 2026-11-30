@@ -288,7 +288,7 @@
           <td class="name"><div class="cell">
             {#if col.thumbField}{#if e.thumb}<img class="thumb" src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="thumb none" aria-hidden="true"></span>{/if}{/if}
             <a class="ell" href="#/{collection}/{e.id}" title={label(e)}>{label(e)}</a>
-            {#if store.locales && !locale}<span class="loc" title={langName(e.locale)}>{e.locale}</span>{/if}
+            {#if store.locales && !locale}<span class="loc" title={langName(e.locale)}>{e.locale}</span>{/if}{#if e.behind}<span class="loc" title="The {langName(store.locales?.default ?? '')} version was saved after this one">review</span>{/if}
             {#if e.schedule}<span class="sched" class:failed={e.schedule.failed} title={soon(e)}><ClockIcon />{e.schedule.failed ? "Schedule failed" : when(e.schedule.at)}</span>{/if}
             {#if e.takeDown}<span class="sched" class:failed={e.takeDown.failed} title={off(e)}><ClockIcon />{e.takeDown.failed ? "Take-down failed" : "Off " + when(e.takeDown.at)}</span>{/if}
             {#if !schema.safeParse(e.data).success}<span class="warn" title="Doesn't match the current fields — open and fix it">⚠ needs attention</span>{/if}

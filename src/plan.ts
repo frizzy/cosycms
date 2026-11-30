@@ -44,6 +44,15 @@ export function filePath(e: { collection: string; slug: string; locale?: string 
   return `${e.collection}/${e.locale ? e.locale + "/" : ""}${e.slug}${single ? "" : "." + f.key}.${tail}`;
 }
 
+/** Where an entry's image file is published. A version in another language that uses the very same file as the default language's published version
+ *  doesn't get a copy: both point at the default's. A different file (words in the picture) has its own path. */
+export function fileAt(e: { collection: string; slug: string; locale?: string; group?: string }, fields: Field[], f: Field, file: { key: string; name: string }, ctx?: RenderCtx) {
+  const own = filePath(e, fields, f, file), l = ctx?.locales;
+  if (!l || !e.locale || e.locale === l.default || !e.group) return own;
+  const sibId = l.siblings.get(e.group)?.get(l.default), sib = sibId ? ctx!.entries.get(sibId) : undefined, theirs = sib?.data[f.key] as FileValue | undefined;
+  return sib && theirs?.key === file.key ? filePath(sib, fields, f, theirs) : own;
+}
+
 /** A relative link from one published file to another ("./a.webp", "../images/a.webp"). */
 export function relative(from: string, to: string) {
   const f = from.split("/").slice(0, -1), t = to.split("/");
@@ -62,7 +71,7 @@ function media(id: string, fromPath: string, ctx: RenderCtx) {
   const t = ctx.entries.get(id), col = t && ctx.collections.get(t.collection), ff = col && fileFieldOf(col);
   const file = ff && (t!.data[ff.key] as FileValue | undefined);
   if (!t || !col || !ff || !file) return undefined;
-  const out: Record<string, unknown> = { slug: t.slug, src: relative(fromPath, filePath(t, col.fields, ff, file)), ...(file.width ? { width: file.width, height: file.height } : {}) };
+  const out: Record<string, unknown> = { slug: t.slug, src: relative(fromPath, fileAt(t, col.fields, ff, file, ctx)), ...(file.width ? { width: file.width, height: file.height } : {}) };
   for (const f of col.fields) if (!["file", "richtext", "reference"].includes(f.type) && t.data[f.key] != null && !(f.key in out)) out[f.key] = t.data[f.key];
   return out;
 }
@@ -83,7 +92,7 @@ export function render(e: PublishedEntry, ctx?: RenderCtx) {
     const m = ctx && media(id, path, ctx), t = ctx?.entries.get(id);
     if (!m || !t) return undefined;
     const tc = ctx!.collections.get(t.collection)!, ff = fileFieldOf(tc)!;
-    return { src: String(m.src), alt: entryLabel(tc.fields, t.data, t.slug), path: filePath(t, tc.fields, ff, t.data[ff.key] as FileValue) };
+    return { src: String(m.src), alt: entryLabel(tc.fields, t.data, t.slug), path: fileAt(t, tc.fields, ff, t.data[ff.key] as FileValue, ctx) };
   };
   const blocks = ctx?.blocks;
   // A link to another entry becomes that entry's page address (its collection's urlTemplate with the slug filled in).
@@ -103,7 +112,7 @@ export function render(e: PublishedEntry, ctx?: RenderCtx) {
       data = { ...data, [f.key]: Array.isArray(v) ? v.map(one) : one(v as string) };
     } else if (f.type === "file") {
       const file = v as FileValue;
-      const src = relative(path, filePath(e, col!.fields, f, file));
+      const src = relative(path, fileAt(e, col!.fields, f, file, ctx));
       data = { ...data, [f.key]: f.publishAs === "path" ? src : { src, ...(file.width ? { width: file.width, height: file.height } : {}) } };
     } else if (f.type === "richtext") { const linked = resolveLinks(v as never, href); data = { ...data, [f.key]: isMd(col) ? linked : resolveDoc(linked, image, blocks) }; }
   }
@@ -121,7 +130,8 @@ export function entryFiles(e: PublishedEntry, ctx?: RenderCtx) {
   const fields = ctx?.collections.get(e.collection)?.fields ?? [];
   return fields.flatMap((f) => {
     const file = f.type === "file" ? (e.data[f.key] as FileValue | undefined) : undefined;
-    return file ? [{ id: `${e.id}#${f.key}`, path: filePath(e, fields, f, file), key: file.key }] : [];
+    const own = file && filePath(e, fields, f, file);
+    return file && fileAt(e, fields, f, file, ctx) === own ? [{ id: `${e.id}#${f.key}`, path: own!, key: file.key }] : []; // a copy that would sit beside the default language's is left out
   });
 }
 
