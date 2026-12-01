@@ -1089,7 +1089,7 @@ const watchBuild = (d1: D1Database, sha: string, channel?: "preview") => setJob(
 export async function tick(env: Env["Bindings"]) {
   const h = handlers(env), failed = async (job: Job, error: string) => {
     const [e] = job.kind === "entry.publish" || job.kind === "entry.unpublish" ? await db({ env }).select().from(entries).where(eq(entries.id, job.ref)) : [];
-    await notify(env.DB, { kind: "job", ref: job.id, level: "error", title: e ? `Scheduled ${job.kind === "entry.unpublish" ? "unpublish" : "publish"} failed: ${await labelOf({ env }, e)}` : job.kind === "deploy.run" ? "Scheduled deploy failed" : job.kind === "deploy.auto" ? "Automatic deploy failed" : `${job.kind} failed`, body: error, link: e ? `#/${e.collection}/${e.id}` : undefined });
+    await notify(env.DB, { kind: "job", ref: job.id, level: "error", title: e ? `Scheduled ${job.kind === "entry.unpublish" ? "unpublish" : "publish"} failed: ${await labelOf({ env }, e)}` : job.kind === "deploy.run" ? "Scheduled deploy failed" : job.kind === "deploy.auto" ? `Automatic ${job.ref === "preview" ? "preview " : ""}deploy failed` : `${job.kind} failed`, body: error, link: e ? `#/${e.collection}/${e.id}` : job.kind.startsWith("deploy.") ? "#/settings/publishing" : undefined });
   };
   const a = await runDue(env.DB, h, Date.now(), failed), b = await runDue(env.DB, h, Date.now(), failed);
   if (new Date().getMinutes() === 0) await pruneHistory(env.DB).catch(() => {}); // hourly: copies past the history limits

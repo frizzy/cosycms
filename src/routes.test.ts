@@ -493,3 +493,16 @@ test("a channel set to deploy by itself: publishing queues one deploy for a burs
     assert.equal(queued().filter((q) => q.runAt > 0).length, 0, "switched off: nothing is queued");
   } finally { globalThis.fetch = real; }
 });
+
+test("an automatic deploy that keeps failing is retried, then reported once per channel with a link to the settings", async () => {
+  const t = await setup(), { call, id, tick } = t, real = globalThis.fetch;
+  globalThis.fetch = (async () => new Response("no", { status: 500 })) as never;
+  try {
+    await call("PUT", "/settings", { liveMethod: "hook", liveHook: "https://hook.test/live", liveAuto: true });
+    await call("POST", `/entries/${id}/publish`);
+    for (let i = 0; i < 3; i++) { t.db.exec("update schedule set runAt = 0 where kind = 'deploy.auto' and status = 'pending'"); await tick(); }
+    assert.equal((t.db.prepare("select status from schedule where kind = 'deploy.auto'").get() as { status: string }).status, "failed");
+    const n = ((await call("GET", "/notifications")).body.items as { title: string; link?: string }[]).filter((x) => x.title.includes("Automatic"));
+    assert.deepEqual(n.map((x) => [x.title, x.link]), [["Automatic deploy failed", "#/settings/publishing"]]);
+  } finally { globalThis.fetch = real; }
+});
