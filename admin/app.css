@@ -238,6 +238,13 @@ table.list th.c-status { width:7.5rem; } table.list th.c-updated { width:12.5rem
 .sort:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:3px; }
 .sort span { font-size:.65rem; }
 .cell { display:flex; align-items:center; gap:.6rem; min-width:0; }
+.langs { display:flex; gap:.25rem; flex-wrap:wrap; }
+a.loc, button.loc { text-decoration:none; background:none; cursor:pointer; }
+a.loc { color:var(--ink); }
+a.loc.draft { color:var(--muted); border-style:dashed; }
+a.loc.cur { background:var(--line); }
+button.loc.add { color:var(--muted); border-style:dotted; opacity:.7; }
+button.loc.add:hover { opacity:1; }
 .loc { flex:none; font:600 .7rem var(--mono); padding:.05rem .4rem; border:1px solid var(--line-strong); border-radius:999px; color:var(--muted); }
 .ell { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; } /* long titles and slugs are clipped, never wrapped; the full text is in the tooltip */
 td.c-status span { display:inline-flex; align-items:center; gap:.35rem; color:var(--ok); } td.c-status span.edited { color:var(--warn); }

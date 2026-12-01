@@ -285,6 +285,13 @@ test("languages: turning them on files what exists under the default; a translat
   const list = async (l: string) => (await call("GET", `/entries/search?collection=posts&locale=${l}`)).body.total;
   assert.equal(await list("en"), 1); assert.equal(await list("fr"), 2);
   assert.equal((await call("GET", "/entries?collection=posts&slug=hello&locale=fr")).body.length, 1);
+  // Grouped (all languages): one row per page, the default language standing for it, with every language it exists in.
+  const g = (await call("GET", "/entries/search?collection=posts&grouped=1")).body;
+  assert.equal(g.total, 2); assert.equal(g.items.length, 2);
+  const page = g.items.find((e: { id: string }) => e.id === id);
+  assert.deepEqual(page.langs.map((l: { locale: string }) => l.locale).sort(), ["en", "fr"]);
+  assert.equal((await call("GET", "/entries/search?collection=posts&grouped=1&q=bonjour")).body.items[0].id, id, "a match in French shows the page by its default-language entry");
+  assert.equal((await call("GET", "/entries/matching?collection=posts&grouped=1")).body.ids.length, 3, "selecting pages selects every language");
 
   // A language can't be dropped while entries are in it, and a deleted translation comes back in its language and group.
   assert.equal((await call("PUT", "/settings/languages", { default: "en", list: ["en"] })).status, 409);

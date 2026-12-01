@@ -10,6 +10,7 @@ export type Locales = { default: string; list: string[] } | null; // the site's 
 export type Translation = { id: string; locale: string; slug: string; status: "draft" | "published"; pending: boolean; behind: boolean }; // behind: the default language's version was saved after this one
 export type Entry = {
   id: string; collection: string; slug: string;
+  langs?: { id: string; locale: string; status: string; pending: boolean; behind?: boolean }[]; // grouped list only: every language this page exists in
   behind?: boolean; // a translation whose original was saved after it
   locale: string; group: string; // language code ("" on a site without languages); what the translations of one thing share
   liveSlug?: string; published: boolean; pending: boolean; // has a published version; the draft differs from it
@@ -108,9 +109,9 @@ export const api = {
   saveSiteUrl: (url: string, previewUrl: string) => call<void>("/settings/site", { method: "PUT", body: JSON.stringify({ url, previewUrl }) }),
   settings: () => call<Settings>("/settings"),
   saveSettings: (s: SettingsInput) => call<void>("/settings", { method: "PUT", body: JSON.stringify(s) }),
-  search: (collection: string, o: { q: string; sort: string; dir: "asc" | "desc"; limit: number; offset: number; filter?: string; locale?: string }) =>
-    call<{ items: Entry[]; total: number }>(`/entries/search?${new URLSearchParams({ collection, q: o.q, sort: o.sort, dir: o.dir, limit: String(o.limit), offset: String(o.offset), filter: o.filter ?? "", locale: o.locale ?? "" })}`),
-  matching: (collection: string, q: string, filter: string, locale = "") => call<{ ids: string[]; total: number }>(`/entries/matching?${new URLSearchParams({ collection, q, filter, locale })}`),
+  search: (collection: string, o: { q: string; sort: string; dir: "asc" | "desc"; limit: number; offset: number; filter?: string; locale?: string; grouped?: boolean }) =>
+    call<{ items: Entry[]; total: number }>(`/entries/search?${new URLSearchParams({ collection, q: o.q, sort: o.sort, dir: o.dir, limit: String(o.limit), offset: String(o.offset), filter: o.filter ?? "", locale: o.locale ?? "", ...(o.grouped ? { grouped: "1" } : {}) })}`),
+  matching: (collection: string, q: string, filter: string, locale = "", grouped = false) => call<{ ids: string[]; total: number }>(`/entries/matching?${new URLSearchParams({ collection, q, filter, locale, ...(grouped ? { grouped: "1" } : {}) })}`),
   views: (collection: string) => call<SavedView[]>(`/views/${collection}`),
   saveView: (collection: string, v: SavedView) => call<SavedView[]>(`/views/${collection}`, { method: "PUT", body: JSON.stringify(v) }),
   deleteView: (collection: string, name: string) => call<SavedView[]>(`/views/${collection}/${encodeURIComponent(name)}`, { method: "DELETE" }),

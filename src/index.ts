@@ -338,7 +338,7 @@ async function thumbsOf(c: { env: Env["Bindings"] }, col: { fields: Field[]; thu
 // The admin's list: search, sort and one page at a time, so a collection can grow without the list slowing down.
 // Search uses the full-text index (slug, tags, text fields and bodies; whole words and word beginnings); sorting by title uses the collection's title field (falling back to the slug), and `relevance` ranks the matches.
 // What a list's search box and filter select, shared by the list itself and by "select all matching".
-async function listWhere(c: { env: Env["Bindings"] }, col: { key: string; fields: Field[] }, q: string, filter: string, locale = "") {
+async function listWhere(c: { env: Env["Bindings"] }, col: { key: string; fields: Field[] }, q: string, filter: string, locale = "", grouped = false) {
   const collection = col.key;
   const path = (k: string) => sql`json_extract(${entries.data}, ${`$.${k}`})`; // field keys are validated as letters and digits only
   const fts = ftsQuery(q);
@@ -351,34 +351,45 @@ async function listWhere(c: { env: Env["Bindings"] }, col: { key: string; fields
   const where = and(eq(entries.collection, collection), locale ? eq(entries.locale, locale) : undefined, filtered, q.trim()
     ? (fts ? sql`${entries.id} in (select d.entry from search join search_doc d on d.id = search.rowid where search match ${fts} and d.collection = ${collection})` : sql`0`) // only punctuation: nothing to match
     : undefined);
-  return { where, fts, path };
+  if (!grouped || locale) return { where, fts, path };
+  // One row per page: any language matching brings the page in, shown as its default-language entry (else the first).
+  const def = (await loadLocales(c.env.DB))?.default ?? "";
+  const key = sql`coalesce(${entries.translationGroup}, ${entries.id})`;
+  return { where: and(eq(entries.collection, collection), sql`${key} in (select coalesce(${entries.translationGroup}, ${entries.id}) from ${entries} where ${where}) and ${entries.id} = (select r.id from ${entries} r where coalesce(r.translationGroup, r.id) = ${key} order by (r.locale = ${def}) desc, r.id limit 1)`), fts, path };
 }
 
 // The ids of everything a list's search and filter match (up to a cap), for "select all N matching": the admin then runs the bulk action over them in batches.
 const SELECT_ALL_MAX = 2000;
 app.get("/entries/matching", async (c) => {
-  const { collection = "", q = "", filter = "", locale = "" } = c.req.query();
+  const { collection = "", q = "", filter = "", locale = "" } = c.req.query(), grouped = !!c.req.query("grouped");
   const [col] = await db(c).select().from(collections).where(eq(collections.key, collection));
   if (!col) return c.json({ error: "unknown collection" }, 400);
-  const { where } = await listWhere(c, col, q, filter, locale);
+  const { where } = await listWhere(c, col, q, filter, locale, grouped);
   const [{ total }] = await db(c).select({ total: count() }).from(entries).where(where);
-  const ids = (await db(c).select({ id: entries.id }).from(entries).where(where).orderBy(desc(entries.updatedAt), entries.id).limit(SELECT_ALL_MAX)).map((r) => r.id);
+  const reps = await db(c).select({ id: entries.id, group: entries.translationGroup }).from(entries).where(where).orderBy(desc(entries.updatedAt), entries.id).limit(SELECT_ALL_MAX);
+  // a page stands for all its languages: the ids are every language of each
+  const ids = grouped && reps.length ? (await db(c).select({ id: entries.id }).from(entries).where(inArray(sql`coalesce(${entries.translationGroup}, ${entries.id})`, reps.map((r) => r.group ?? r.id)))).map((r) => r.id) : reps.map((r) => r.id);
   return c.json({ ids, total });
 });
 
 app.get("/entries/search", async (c) => {
-  const { collection = "", q = "", sort = "updated", dir = "desc", filter = "", locale = "" } = c.req.query();
+  const { collection = "", q = "", sort = "updated", dir = "desc", filter = "", locale = "" } = c.req.query(), grouped = !!c.req.query("grouped");
   const limit = Math.min(Math.max(parseInt(c.req.query("limit") ?? "") || 25, 1), 100), offset = Math.max(parseInt(c.req.query("offset") ?? "") || 0, 0);
   const [col] = await db(c).select().from(collections).where(eq(collections.key, collection));
   if (!col) return c.json({ error: "unknown collection" }, 400);
-  const { where, fts, path } = await listWhere(c, col, q, filter, locale);
+  const { where, fts, path } = await listWhere(c, col, q, filter, locale, grouped);
   const rank = fts ? sql`(select bm25(search, 10.0, 6.0, 1.0, 3.0) from search join search_doc d on d.id = search.rowid where search match ${fts} and d.entry = ${entries.id})` : sql`${entries.updatedAt}`;
   const key = sort === "relevance" ? rank : sort === "slug" ? sql`${entries.slug}` : sort === "status" ? sql`${entries.status}`
     : sort === "title" ? (col.titleField ? sql`lower(coalesce(nullif(trim(${path(col.titleField)}), ''), ${entries.slug}))` : sql`${entries.slug}`)
     : sql`${entries.updatedAt}`;
   const [{ total }] = await db(c).select({ total: count() }).from(entries).where(where);
   const items = await db(c).select().from(entries).where(where).orderBy(sort === "relevance" ? sql`${key} asc` : dir === "asc" ? sql`${key} asc` : sql`${key} desc`, entries.id).limit(limit).offset(offset); // bm25 is lower for better matches
-  return c.json({ items: await withThumbs(c, col, items), total });
+  const shaped = await withThumbs(c, col, items);
+  if (!grouped || locale) return c.json({ items: shaped, total });
+  // the languages each page exists in, whether or not they matched
+  const sibs = items.length ? await db(c).select({ id: entries.id, locale: entries.locale, status: entries.status, pending: entries.pending, g: entries.translationGroup }).from(entries).where(inArray(sql`coalesce(${entries.translationGroup}, ${entries.id})`, items.map((e) => e.translationGroup ?? e.id))) : [];
+  const behind = await behindOf(c, sibs.map((x) => x.id));
+  return c.json({ items: shaped.map((e) => ({ ...e, langs: sibs.filter((x) => (x.g ?? x.id) === e.group).map((x) => ({ id: x.id, locale: x.locale, status: x.status, pending: x.pending, ...(behind.has(x.id) ? { behind: true } : {}) })) })), total });
 });
 
 // Rows from any collections, shaped like the list's (thumbnail, schedule), in the order given.

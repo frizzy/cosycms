@@ -85,7 +85,8 @@
   const BATCH = 50;
   let rows = $state<Entry[] | undefined>(), total = $state(0), error = $state(""), busy = $state(false), loadingMore = $state(false);
   let gen = 0; // bumped whenever the list is reloaded, so a batch still in flight for the old list is dropped
-  const query = () => ({ q: q.trim(), sort, dir, limit: BATCH, filter, locale });
+  const grouped = $derived(!!store.locales && !locale); // all languages: one row per page, with a chip per language
+  const query = () => ({ q: q.trim(), sort, dir, limit: BATCH, filter, locale, grouped });
 
   /** Fetches batches until at least `until` rows are loaded (or just the next one). */
   async function loadMore(until = 0) {
@@ -119,10 +120,15 @@
     if (typing(e) || !shown?.length || grid) return;
     if (e.key === "j" || e.key === "k") move(e.key === "j" ? 1 : -1);
     else if ((e.key === "Enter" || e.key === "o") && cur) location.hash = `#/${collection}/${cur}`;
-    else if (e.key === "x" && cur) toggle(cur);
+    else if (e.key === "x" && cur) toggle(shown!.find((x) => x.id === cur)!);
   };
   let sel = $state<string[]>([]), reload = $state(0), working = $state(false), failed = $state<{ id: string; label: string; error: string }[]>([]);
-  const toggle = (id: string) => (sel = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
+  // A row stands for all its languages: picking it picks them all.
+  const idsOf = (e: Entry) => e.langs?.map((l) => l.id) ?? [e.id];
+  const isPicked = (e: Entry) => sel.includes(e.id);
+  const toggle = (e: Entry) => { const ids = idsOf(e); sel = isPicked(e) ? sel.filter((x) => !ids.includes(x)) : [...new Set([...sel, ...ids])]; };
+  const allShown = () => shown?.flatMap(idsOf) ?? [];
+  const add = async (e: Entry, l: string) => { try { location.hash = `#/${collection}/${(await api.translate(e.id, l)).id}`; } catch (x) { error = (x as Error).message; } };
   const verb = { publish: "Published", unpublish: "Unpublished", delete: "Deleted" } as const;
   async function bulk(action: "publish" | "unpublish" | "delete") {
     const n = sel.length, what = `${n} ${n === 1 ? "entry" : "entries"}`;
@@ -165,7 +171,7 @@
   let progress = $state(""), pickedAll = $state(0); // pickedAll: how many the search matched when everything was selected (0 = not selecting everything)
   async function selectMatching() {
     working = true; error = "";
-    try { const r = await api.matching(collection, q.trim(), filter, locale); sel = r.ids; pickedAll = r.total; } catch (e) { error = (e as Error).message; }
+    try { const r = await api.matching(collection, q.trim(), filter, locale, grouped); sel = r.ids; pickedAll = r.total; } catch (e) { error = (e as Error).message; }
     working = false;
   }
 
@@ -272,15 +278,15 @@
 {#if sel.length}
   <div class="bulkbar" role="toolbar" aria-label="Actions for the selection">
     <strong>{progress ? `Working… ${progress}` : `${sel.length.toLocaleString()} selected`}</strong>
-    {#if total > sel.length && !unused}<button type="button" class="ghost" disabled={working} onclick={selectMatching}>Select all {total.toLocaleString()} matching</button>
-    {:else if sel.length < (shown?.length ?? 0)}<button type="button" class="ghost" disabled={working} onclick={() => (sel = shown?.map((e) => e.id) ?? [])}>Select all loaded</button>{/if}
+    {#if total > (rows?.length ?? 0) && !pickedAll && !unused}<button type="button" class="ghost" disabled={working} onclick={selectMatching}>Select all {total.toLocaleString()} matching</button>
+    {:else if sel.length < allShown().length}<button type="button" class="ghost" disabled={working} onclick={() => (sel = allShown())}>Select all loaded</button>{/if}
     <span class="spacer"></span>
     <button type="button" disabled={working} onclick={() => bulk("publish")}>Publish</button>
     <button type="button" class="ghost" disabled={working} onclick={() => bulk("unpublish")}>Unpublish</button>
     <button type="button" class="danger" disabled={working} onclick={() => bulk("delete")}>Delete</button>
     <button type="button" class="ghost" disabled={working} onclick={() => (sel = [])}>Clear</button>
   </div>
-  {#if pickedAll > sel.length}<p class="notice">Only the first {sel.length.toLocaleString()} of {pickedAll.toLocaleString()} matches are selected. Run the action, then select the rest.</p>{/if}
+  {#if pickedAll > 2000}<p class="notice">Only the first 2,000 of {pickedAll.toLocaleString()} matching pages are selected. Run the action, then select the rest.</p>{/if}
 {/if}
 {#if gauge}<div class="gauge" aria-hidden="true"><span class="gauge-loaded" style="width:{(rows ? rows.length / total : 0) * 100}%"></span><span class="gauge-view" style="left:{vis.top * 100}%;width:{vis.size * 100}%"></span></div>{/if}
 </div>
@@ -297,7 +303,7 @@
   {#if grid}
     <div class="grid" class:busy bind:this={listEl} onclick={remember} role="presentation">
       {#each shown as e (e.id)}
-        <div class="gwrap"><input type="checkbox" class="pick" aria-label="Select {label(e)}" checked={sel.includes(e.id)} onchange={() => toggle(e.id)} />
+        <div class="gwrap"><input type="checkbox" class="pick" aria-label="Select {label(e)}" checked={isPicked(e)} onchange={() => toggle(e)} />
         <a class="gtile" href="#/{collection}/{e.id}" title={label(e)}>
           {#if e.thumb}<img src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="noimg"></span>{/if}
           <span class="cap"><span class="ell">{label(e)}</span>{#if e.schedule}<span class="sched" class:failed={e.schedule.failed} title={soon(e)}><ClockIcon /></span>{/if}{#if e.takeDown}<span class="sched" class:failed={e.takeDown.failed} title={off(e)}><ClockIcon /></span>{/if}{#if e.published}<span class:edited={e.pending} title={e.pending ? "Published, with draft changes" : "Published"}><LiveIcon /></span>{/if}</span>
@@ -310,7 +316,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
   <table class="list" class:busy style="--stick:{stick}px" bind:this={listEl} onclick={remember}>
     <thead><tr>
-      <th class="c-pick"><input type="checkbox" class="pick" aria-label="Select all loaded" checked={!!shown?.length && sel.length === shown.length} onchange={(e) => (sel = e.currentTarget.checked ? shown?.map((x) => x.id) ?? [] : [])} /></th>
+      <th class="c-pick"><input type="checkbox" class="pick" aria-label="Select all loaded" checked={!!shown?.length && sel.length === allShown().length} onchange={(e) => (sel = e.currentTarget.checked ? allShown() : [])} /></th>
       {#each [[nameCol, titled ? "Title" : "Slug"], ["status", "Status"], ["updated", "Updated"]] as [key, text] (key)}
         <th aria-sort={aria(key)} class="c-{key}">
           <button type="button" class="sort" onclick={() => sortBy(key)}>{text}<span aria-hidden="true">{sort === key ? (dir === "asc" ? "▲" : "▼") : ""}</span></button>
@@ -319,12 +325,12 @@
     </tr></thead>
     <tbody>
       {#each shown as e (e.id)}
-        <tr id="row-{e.id}" class:picked={sel.includes(e.id)} class:cur={cur === e.id}>
-          <td class="c-pick"><input type="checkbox" class="pick" aria-label="Select {label(e)}" checked={sel.includes(e.id)} onchange={() => toggle(e.id)} /></td>
+        <tr id="row-{e.id}" class:picked={isPicked(e)} class:cur={cur === e.id}>
+          <td class="c-pick"><input type="checkbox" class="pick" aria-label="Select {label(e)}" checked={isPicked(e)} onchange={() => toggle(e)} /></td>
           <td class="name"><div class="cell">
             {#if col.thumbField}{#if e.thumb}<img class="thumb" src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="thumb none" aria-hidden="true"></span>{/if}{/if}
             <a class="ell" href="#/{collection}/{e.id}" title={label(e)}>{label(e)}</a>
-            {#if store.locales && !locale}<span class="loc" title={langName(e.locale)}>{e.locale}</span>{/if}{#if e.behind}<span class="loc" title="The {langName(store.locales?.default ?? '')} version was saved after this one">review</span>{/if}
+            {#if e.langs}<span class="langs">{#each e.langs as l (l.id)}<a class="loc" class:draft={l.status === "draft"} class:cur={l.id === e.id} href="#/{collection}/{l.id}" title="{langName(l.locale)}: {l.status === "draft" ? "draft" : l.pending ? "published, with draft changes" : "published"}{l.behind ? `. The ${langName(store.locales?.default ?? "")} version was saved after this one` : ""}">{l.locale}{#if l.behind}{" · review"}{/if}</a>{/each}{#each store.locales?.list.filter((x) => !e.langs?.some((l) => l.locale === x)) ?? [] as x (x)}<button type="button" class="loc add" title="Add the {langName(x)} version" onclick={() => add(e, x)}>+ {x}</button>{/each}</span>{:else if store.locales && !locale}<span class="loc" title={langName(e.locale)}>{e.locale}</span>{/if}{#if e.behind}<span class="loc" title="The {langName(store.locales?.default ?? '')} version was saved after this one">review</span>{/if}
             {#if e.schedule}<span class="sched" class:failed={e.schedule.failed} title={soon(e)}><ClockIcon />{e.schedule.failed ? "Schedule failed" : when(e.schedule.at)}</span>{/if}
             {#if e.takeDown}<span class="sched" class:failed={e.takeDown.failed} title={off(e)}><ClockIcon />{e.takeDown.failed ? "Take-down failed" : "Off " + when(e.takeDown.at)}</span>{/if}
             {#if !schema.safeParse(e.data).success}<span class="warn" title="Doesn't match the current fields — open and fix it">⚠ needs attention</span>{/if}
