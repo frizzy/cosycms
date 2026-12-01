@@ -49,6 +49,19 @@
         empty: r.slug ? `Only the slug changed: ${r.slug.from} → ${r.slug.to}` : "No change to the content." };
     } catch (e) { toast((e as Error).message, "error"); }
   }
+  // Any two versions of one entry: tick two (a version is the entry as it was just before that change, or "Now"), then compare.
+  let picks = $state<string[]>([]);
+  const pick = (id: string) => (picks = picks.includes(id) ? picks.filter((x) => x !== id) : [...picks.slice(-1), id]);
+  const stamp = (id: string) => (id === "now" ? "now" : when(items.find((a) => a.id === id)?.at ?? ""));
+  async function compare() {
+    if (!entry || picks.length !== 2) return;
+    try {
+      const r = await api.activityCompare(entry, picks[0], picks[1]);
+      target = null;
+      view = { stage: "review", readonly: true, title: "Comparing two versions", status: `${picks.map(stamp).sort((x, y) => (x === "now" ? 1 : y === "now" ? -1 : 0)).join("  →  ")} (older to newer, by when each change was made)`, changes: r.changes,
+        empty: r.slug ? `Only the slug differs: ${r.slug.from} → ${r.slug.to}` : "The two versions have the same content." };
+    } catch (e) { toast((e as Error).message, "error"); }
+  }
   async function run(a: Activity) {
     try { await api.undo(a.id); toast("Restored"); await load(); refreshCounts(); } catch (e) { toast((e as Error).message, "error"); }
   }
@@ -60,6 +73,9 @@
 {:else if loading}<p class="muted" aria-busy="true">Loading…</p>
 {:else if !items.length}<p class="muted">Nothing has happened yet.</p>
 {:else}
+  {#if entry}<p class="muted">Tick two versions to compare them. A version is the entry as it was just before that change.
+    <label class="check"><input type="checkbox" checked={picks.includes("now")} onchange={() => pick("now")} />Now</label>
+    <button type="button" class="ghost" disabled={picks.length !== 2} onclick={compare}>Compare</button></p>{/if}
   <ol class="activity">
     {#each items as a (a.id)}
       {@const w = person(a.actor)}
@@ -70,6 +86,7 @@
           {PHRASE[a.action] ?? a.action}
           {#if a.label}{#if a.collection && a.entryId && a.action !== "entry.delete"}<a href="#/{a.collection}/{a.entryId}">{a.label}</a>{:else}<strong>{a.label}</strong>{/if}{/if}
           {#if a.detail}<span class="muted">· {a.detail}</span>{/if}
+          {#if entry && a.undoable && a.action !== "entry.delete"}{" "}<label class="check"><input type="checkbox" checked={picks.includes(a.id)} onchange={() => pick(a.id)} />Compare</label>{/if}
           {#if a.undoable && a.action !== "entry.delete"}{" "}<button type="button" class="ghost undo" onclick={() => seeChanges(a)}>See changes</button>{/if}
           {#if a.undoable}{" "}<button type="button" class="ghost undo" onclick={() => undo(a)}>{UNDO[a.action] ?? "Undo"}</button>{/if}
         </span>

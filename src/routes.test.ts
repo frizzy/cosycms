@@ -435,3 +435,17 @@ test("saved list views are shared: any signed-in person sees, saves and deletes 
   assert.equal((await c.call("DELETE", "/views/posts/Drafts")).body.length, 1);
   assert.equal((await c.call("DELETE", "/views/posts/Another")).body.length, 0);
 });
+
+test("any two versions of an entry can be compared, in either order, with the entry as it is now as one of them", async () => {
+  const c = await setup();
+  for (const t of ["Second", "Third"]) { assert.equal((await put(c, { data: { title: t } })).status, 200); await new Promise((r) => setTimeout(r, 5)); }
+  const saves = ((await c.call("GET", `/activity?entry=${c.id}`)).body.items as { id: string; action: string; undoable: number }[]).filter((a) => a.undoable && a.action === "entry.save").reverse(); // oldest first
+  const ab = (a: string, b: string) => c.call("GET", `/activity/compare?entry=${c.id}&a=${a}&b=${b}`);
+  const one = (await ab(saves[0].id, saves[1].id)).body, flipped = (await ab(saves[1].id, saves[0].id)).body, now = (await ab(saves[0].id, "now")).body;
+  assert.deepEqual([one.changes[0].before, one.changes[0].after], ["Hello", "Second"]);
+  assert.deepEqual(flipped, one, "the order picked doesn't matter: the older is always first");
+  assert.deepEqual([now.changes[0].before, now.changes[0].after], ["Hello", "Third"], "against the entry as it is now");
+  assert.equal((await ab(saves[0].id, saves[0].id)).status, 400);
+  assert.equal((await ab("now", "now")).status, 400);
+  assert.equal((await c.call("GET", `/activity/compare?entry=${c.id}&a=nope&b=now`)).status, 404);
+});

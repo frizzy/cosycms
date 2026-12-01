@@ -789,6 +789,19 @@ app.get("/activity/:id/changes", async (c) => {
   return c.json({ changes, slug: cur && cur.slug !== a.before.slug ? { from: cur.slug, to: a.before.slug } : null, gone: !cur });
 });
 
+// Any two versions of one entry. A version is an activity row (the entry as it was just before that change) or "now"; the older one goes first.
+app.get("/activity/compare", async (c) => {
+  const ids = [c.req.query("a") ?? "", c.req.query("b") ?? ""], entry = c.req.query("entry") ?? "";
+  if (ids[0] === ids[1] || ids.every((i) => i === "now")) return c.json({ error: "Pick two different versions." }, 400);
+  const [cur] = await db(c).select().from(entries).where(eq(entries.id, entry));
+  const rows = await Promise.all(ids.map(async (i) => i === "now" ? null : (await db(c).select().from(activity).where(and(eq(activity.id, i), eq(activity.entryId, entry))))[0]));
+  if (rows.some((r, k) => (ids[k] === "now" ? !cur : !r?.before))) return c.json({ error: "No saved copy of that version." }, 404);
+  const [col] = await db(c).select().from(collections).where(eq(collections.key, (rows.find(Boolean)?.collection ?? cur?.collection) ?? ""));
+  const v = rows.map((r) => (r ? { at: r.at.getTime(), id: r.id, slug: r.before!.slug, data: r.before!.data } : { at: Infinity, id: "", slug: cur!.slug, data: cur!.data as Record<string, unknown> }));
+  const [x, y] = v[0].at !== v[1].at ? (v[0].at < v[1].at ? v : [v[1], v[0]]) : (v[0].id < v[1].id ? v : [v[1], v[0]]);
+  return c.json({ changes: col ? fieldChanges(col.fields, x.data, y.data) : [], slug: x.slug !== y.slug ? { from: x.slug, to: y.slug } : null });
+});
+
 // What one saved change did: the version it was made from, against the entry as the next change found it (or as it is now, for the latest).
 app.get("/activity/:id/diff", async (c) => {
   const [a] = await db(c).select().from(activity).where(eq(activity.id, c.req.param("id")));
