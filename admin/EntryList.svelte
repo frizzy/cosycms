@@ -39,6 +39,27 @@
   // With languages, the list can be narrowed to one; the choice carries over to the next collection and to "New", which then starts in that language.
   const locale = $derived(store.locales && store.listLocale && store.locales.list.includes(store.listLocale) ? store.listLocale : "");
 
+  let q = $state(""), sort = $state("updated"), dir = $state<"asc" | "desc">("desc");
+  // Saved views: the search, filter, language and sort under a name, kept per collection in this browser (like the filter above, not shared between devices).
+  type View = { name: string; q: string; filter: string; locale: string; sort: string; dir: "asc" | "desc" };
+  const VKEY = $derived(`cosy.views.${collection}`);
+  const loadViews = (): View[] => { try { return JSON.parse(localStorage.getItem(VKEY) ?? "[]"); } catch { return []; } };
+  let views = $state<View[]>(loadViews()), naming = $state(false), viewName = $state("");
+  $effect(() => { views = loadViews(); naming = false; });
+  const keepViews = (v: View[]) => { views = v; try { v.length ? localStorage.setItem(VKEY, JSON.stringify(v)) : localStorage.removeItem(VKEY); } catch {} };
+  const same = (v: View) => v.q === q.trim() && v.filter === filter && v.locale === locale && v.sort === sort && v.dir === dir;
+  const activeView = $derived(views.find(same));
+  const plain = $derived(!q.trim() && !filter && !locale && sort === "updated" && dir === "desc");
+  function applyView(name: string) {
+    const v = views.find((x) => x.name === name); if (!v) return;
+    q = v.q; sort = v.sort; dir = v.dir; setFilter(v.filter); store.listLocale = v.locale;
+  }
+  function saveView() {
+    const name = viewName.trim(); if (!name) return;
+    keepViews([...views.filter((v) => v.name !== name), { name, q: q.trim(), filter, locale, sort, dir }].sort((a, b) => a.name.localeCompare(b.name)));
+    naming = false; viewName = ""; toast("View saved");
+  }
+
   // Owner-only, run by hand: entries no other entry points at, shown in place of the list (the scan reads every entry, so it is never automatic).
   let unused = $state<Awaited<ReturnType<typeof api.unused>>>(), scanning = $state(false);
   $effect(() => { collection; unused = undefined; });
@@ -50,7 +71,6 @@
 
   // The list is searched and sorted on the server and grows as you scroll: each batch is fetched when the end comes near.
   const BATCH = 50;
-  let q = $state(""), sort = $state("updated"), dir = $state<"asc" | "desc">("desc");
   let rows = $state<Entry[] | undefined>(), total = $state(0), error = $state(""), busy = $state(false), loadingMore = $state(false);
   let gen = 0; // bumped whenever the list is reloaded, so a batch still in flight for the old list is dropped
   const query = () => ({ q: q.trim(), sort, dir, limit: BATCH, filter, locale });
@@ -220,6 +240,10 @@
 <div class="listbar">
   <input type="search" class="search" placeholder="Search {col.label.toLowerCase()}" aria-label="Search entries" bind:value={q} />
   <select aria-label="Filter" value={filter} onchange={(e) => setFilter(e.currentTarget.value)}>{#each filters as f (f.value)}<option value={f.value}>{f.text}</option>{/each}</select>
+  {#if views.length}<select aria-label="Saved views" value={activeView?.name ?? ""} onchange={(e) => applyView(e.currentTarget.value)}><option value="" disabled>Saved views</option>{#each views as v (v.name)}<option value={v.name}>{v.name}</option>{/each}</select>{/if}
+  {#if activeView}<button type="button" class="ghost" onclick={() => keepViews(views.filter((v) => v !== activeView))}>Delete view</button>
+  {:else if !plain && !naming}<button type="button" class="ghost" onclick={() => (naming = true)}>Save view</button>
+  {:else if naming}<form class="viewname" onsubmit={(e) => { e.preventDefault(); saveView(); }}><input aria-label="View name" placeholder="Name this view" bind:value={viewName} maxlength="40" /><button type="submit" disabled={!viewName.trim()}>Save</button><button type="button" class="ghost" onclick={() => (naming = false)}>Cancel</button></form>{/if}
   {#if store.locales}<select aria-label="Language" value={locale} onchange={(e) => (store.listLocale = e.currentTarget.value)}><option value="">All languages</option>{#each store.locales.list as l (l)}<option value={l}>{langName(l)}</option>{/each}</select>{/if}
   {#if col.thumbField}
     {#if grid}<select aria-label="Sort by" value={sort} onchange={(e) => { sort = e.currentTarget.value; dir = sort === "updated" ? "desc" : "asc"; }}><option value="updated">Updated</option><option value={nameCol}>{titled ? "Title" : "Slug"}</option><option value="status">Status</option></select>{/if}
