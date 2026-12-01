@@ -34,6 +34,8 @@ export function mergeEnv(text, want) {
 }
 
 const secret = () => randomBytes(32).toString("base64url");
+/** SETTINGS_KEY is read with atob(), so it must be plain base64: base64url's - and _ are refused. */
+export const newKey = () => randomBytes(32).toString("base64");
 
 // ---- running things -----------------------------------------------------------------------------------------------------
 const say = (m) => console.error(m);
@@ -72,7 +74,7 @@ ${o.port ? `echo COSY_PORT=${port} > .env` : ""}`);
   // 2. Secrets in .dev.vars: only what is missing is added.
   const cur = sh(o.host, `cat ${D}/.dev.vars 2>/dev/null || true`).stdout;
   const fresh = !/^SETTINGS_KEY=./m.test(cur);
-  const { text, added } = mergeEnv(cur, { SETTINGS_KEY: o.settingsKey ?? secret(), TICK_TOKEN: secret(), ...(o.setupToken || fresh ? { SETUP_TOKEN: o.setupToken ?? secret() } : {}) });
+  const { text, added } = mergeEnv(cur, { SETTINGS_KEY: o.settingsKey ?? newKey(), TICK_TOKEN: secret(), ...(o.setupToken || fresh ? { SETUP_TOKEN: o.setupToken ?? secret() } : {}) });
   if (added.length) {
     const w = sh(o.host, `echo ${Buffer.from(text).toString("base64")} | base64 -d > ${D}/.dev.vars && chmod 600 ${D}/.dev.vars`);
     if (w.status !== 0) { report.error = `Writing .dev.vars failed: ${out(w)}`; return; }
@@ -132,7 +134,7 @@ async function cloudflare(o, report) {
   if (checks.r2 === "bucket missing" && !step(`Creating bucket ${bucket}`, wr(["r2", "bucket", "create", bucket]))) return;
   for (const k of ["SETTINGS_KEY", "SETUP_TOKEN"]) {
     if (have.includes(k)) continue;
-    const v = (k === "SETTINGS_KEY" ? o.settingsKey : o.setupToken) ?? secret();
+    const v = (k === "SETTINGS_KEY" ? o.settingsKey ?? newKey() : o.setupToken ?? secret());
     if (!step(`Setting ${k}`, wr(["secret", "put", k, "--env", o.env], v))) return;
     if (k === "SETUP_TOKEN") report.setupToken = v;
   }
