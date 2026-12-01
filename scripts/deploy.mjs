@@ -5,7 +5,7 @@
 //   --target docker      a Docker host over SSH (or --host local). Pulls the repo, keeps SETTINGS_KEY, runs compose.
 //   --target cloudflare  a Worker environment from wrangler.jsonc (--env <name>): checks D1/R2, secrets, migrates, deploys.
 // Common: --yes (never prompt), --json (result as JSON on stdout, progress on stderr), --settings-key, --setup-token.
-// Docker:  --host user@server  --dir ~/Server/cosycms  --repo <git url>  --branch main  --url https://public.example
+// Docker:  --host user@server  --dir ~/Server/cosycms  --repo <git url>  --branch main  --url https://public.example  --port 8788 (a second instance on the same host)
 // A secret that already exists is never replaced: SETTINGS_KEY encrypts the stored GitHub token, so changing it loses it.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -14,7 +14,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 
 const BOOL = new Set(["yes", "json", "check", "help"]);
-const PORT = 8787; // matches compose.yaml
+const PORT = 8787; // compose.yaml's default; --port changes it
 
 export function parseArgs(argv) {
   const o = {};
@@ -45,7 +45,7 @@ const out = (r) => `${r.stdout ?? ""}${r.stderr ?? ""}`.trim();
 // ---- Docker target ------------------------------------------------------------------------------------------------------
 async function docker(o, report) {
   const dir = (o.dir ?? "~/Server/cosycms").replace(/^~/, "$HOME");
-  const D = `"${dir}"`;
+  const D = `"${dir}"`, port = o.port ?? PORT;
   const probe = sh(o.host, `command -v docker >/dev/null && docker compose version >/dev/null 2>&1 && echo docker=ok || echo docker=missing
 command -v git >/dev/null && echo git=ok || echo git=missing
 command -v openssl >/dev/null && echo openssl=ok || echo openssl=missing
@@ -64,7 +64,8 @@ command -v openssl >/dev/null && echo openssl=ok || echo openssl=missing
   const git = sh(o.host, `set -e; mkdir -p ${D}; cd ${D}
 [ -d .git ] || { git init -q -b ${o.branch}; git remote add origin '${o.repo}'; }
 git fetch -q origin ${o.branch} && git reset -q --hard FETCH_HEAD && git log -1 --format=%h
-mkdir -p data certs`);
+mkdir -p data certs
+${o.port ? `echo COSY_PORT=${port} > .env` : ""}`);
   if (git.status !== 0) { report.error = `git failed: ${out(git)}`; return; }
   report.commit = git.stdout.trim();
 
@@ -80,7 +81,7 @@ mkdir -p data certs`);
   }
 
   // The scheduler (scheduled publishing) needs something to call it every minute; a Docker host has no cron trigger, so use the host's cron.
-  const cron = sh(o.host, `chmod +x ${D}/scripts/tick.sh; (crontab -l 2>/dev/null | grep -v 'scripts/tick.sh'; echo "* * * * * ${dir}/scripts/tick.sh >/dev/null 2>&1") | crontab -`);
+  const cron = sh(o.host, `chmod +x ${D}/scripts/tick.sh; (crontab -l 2>/dev/null | grep -vF "${dir}/scripts/tick.sh"; echo "* * * * * PORT=${port} ${dir}/scripts/tick.sh >/dev/null 2>&1") | crontab -`);
   report.scheduler = cron.status === 0 ? "cron installed" : `could not install the cron job: ${out(cron)}`;
 
   // 3. Self-signed certificate for the local HTTPS the Worker needs (see Dockerfile), then build and start.
@@ -89,7 +90,7 @@ mkdir -p data certs`);
 [ -f certs/cert.pem ] || openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -keyout certs/key.pem -out certs/cert.pem 2>/dev/null
 chmod 644 certs/*.pem
 docker compose up -d --build 2>&1 | tail -3
-for i in $(seq 1 60); do curl -sk https://localhost:${PORT}/api/auth && exit 0; sleep 2; done; exit 1`);
+for i in $(seq 1 60); do curl -sk https://localhost:${port}/api/auth && exit 0; sleep 2; done; exit 1`);
   if (up.status !== 0) { report.error = `It did not come up: ${out(up)}. See: ssh ${o.host} 'cd ${dir} && docker compose logs --tail 40'`; return; }
   try { report.needsSetup = JSON.parse(up.stdout.slice(up.stdout.indexOf("{"))).needsSetup; } catch { /* the app answered, which is what counts */ }
   report.ok = true;

@@ -4,7 +4,7 @@ services:
     build: .
     restart: unless-stopped
     ports:
-      - "8787:8787"
+      - "${COSY_PORT:-8787}:8787" # a second instance on one host: --port in deploy.mjs sets COSY_PORT in .env
     volumes:
       - ./data:/data
       - ./.dev.vars:/app/.dev.vars:ro
