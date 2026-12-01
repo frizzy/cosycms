@@ -347,7 +347,7 @@
   {/if}
   {#if !unused}
     <div bind:this={sentinel} aria-hidden="true"></div>
-    {#if rows && total}<p class="muted count">{rows.length < total ? `Showing ${rows.length} of ${total}` : `${total} ${total === 1 ? "entry" : "entries"}`}{#if loadingMore}{" · loading…"}{:else if rows.length < total}{" · "}<button type="button" class="ghost more" onclick={() => loadMore()}>Load more</button>{/if}</p>{/if}
+    {#if rows && total}<p class="muted count">{rows.length < total ? `Showing ${rows.length} of ${total}` : `${total} ${grouped ? (total === 1 ? "page" : "pages") : total === 1 ? "entry" : "entries"}`}{#if loadingMore}{" · loading…"}{:else if rows.length < total}{" · "}<button type="button" class="ghost more" onclick={() => loadMore()}>Load more</button>{/if}</p>{/if}
   {/if}
 {/if}
 
