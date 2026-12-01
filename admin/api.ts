@@ -5,6 +5,7 @@ import type { BlockDef } from "../src/blocks";
 import type { AccessCheck } from "../src/github";
 import type { TemplateDef } from "../src/templates";
 
+export type SavedView = { name: string; q: string; filter: string; locale: string; sort: string; dir: "asc" | "desc" };
 export type Locales = { default: string; list: string[] } | null; // the site's languages; null = none set up
 export type Translation = { id: string; locale: string; slug: string; status: "draft" | "published"; pending: boolean; behind: boolean }; // behind: the default language's version was saved after this one
 export type Entry = {
@@ -109,6 +110,9 @@ export const api = {
   search: (collection: string, o: { q: string; sort: string; dir: "asc" | "desc"; limit: number; offset: number; filter?: string; locale?: string }) =>
     call<{ items: Entry[]; total: number }>(`/entries/search?${new URLSearchParams({ collection, q: o.q, sort: o.sort, dir: o.dir, limit: String(o.limit), offset: String(o.offset), filter: o.filter ?? "", locale: o.locale ?? "" })}`),
   matching: (collection: string, q: string, filter: string, locale = "") => call<{ ids: string[]; total: number }>(`/entries/matching?${new URLSearchParams({ collection, q, filter, locale })}`),
+  views: (collection: string) => call<SavedView[]>(`/views/${collection}`),
+  saveView: (collection: string, v: SavedView) => call<SavedView[]>(`/views/${collection}`, { method: "PUT", body: JSON.stringify(v) }),
+  deleteView: (collection: string, name: string) => call<SavedView[]>(`/views/${collection}/${encodeURIComponent(name)}`, { method: "DELETE" }),
   locales: () => call<Locales>("/locales"),
   saveLocales: (l: Locales) => call<Locales>("/settings/languages", { method: "PUT", body: JSON.stringify(l) }),
   translations: (id: string) => call<Translation[]>(`/entries/${id}/translations`),

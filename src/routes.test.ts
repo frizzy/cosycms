@@ -420,3 +420,18 @@ test("a saved change can be compared: what it did is its version against the nex
   assert.deepEqual([last.changes[0].before, last.changes[0].after], ["Second", "Third"], "the latest change against the entry as it is now");
   assert.equal((await c.call("GET", `/activity/nope/diff`)).status, 404);
 });
+
+test("saved list views are shared: any signed-in person sees, saves and deletes them, one set per collection", async () => {
+  const c = await setup();
+  const v = { name: "Drafts", q: "", filter: "draft", locale: "", sort: "updated", dir: "desc" };
+  assert.deepEqual((await c.call("GET", "/views/posts")).body, []);
+  assert.equal((await c.call("PUT", "/views/posts", v)).status, 200);
+  assert.equal((await c.call("PUT", "/views/posts", { ...v, name: "Another", q: "x" }, c.member)).status, 200, "a member can add one");
+  assert.equal((await c.call("PUT", "/views/posts", { ...v, filter: "edited" })).body.length, 2, "the same name replaces");
+  const seen = (await c.call("GET", "/views/posts", undefined, c.member)).body as { name: string; filter: string }[];
+  assert.deepEqual(seen.map((x) => [x.name, x.filter]), [["Another", "draft"], ["Drafts", "edited"]]);
+  assert.deepEqual((await c.call("GET", "/views/other")).body, [], "another collection has its own");
+  assert.equal((await c.call("PUT", "/views/posts", { ...v, name: " " })).status, 400);
+  assert.equal((await c.call("DELETE", "/views/posts/Drafts")).body.length, 1);
+  assert.equal((await c.call("DELETE", "/views/posts/Another")).body.length, 0);
+});

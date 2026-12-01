@@ -801,6 +801,31 @@ app.get("/activity/:id/diff", async (c) => {
   return c.json({ changes: col ? fieldChanges(col.fields, a.before.data, after.data) : [], slug: a.before.slug !== after.slug ? { from: a.before.slug, to: after.slug } : null });
 });
 
+// Saved list views (a search, filter, language and sort under a name), shared by everyone who can sign in. One setting per collection.
+const View = z.object({ name: z.string().trim().min(1).max(40), q: z.string().max(200), filter: z.string().max(80), locale: z.string().max(12), sort: z.string().max(20), dir: z.enum(["asc", "desc"]) });
+const viewsKey = (collection: string) => `views:${collection}`;
+async function loadViews(d1: D1Database, collection: string): Promise<z.infer<typeof View>[]> {
+  const [r] = await drizzle(d1).select().from(settings).where(eq(settings.key, viewsKey(collection)));
+  return r ? JSON.parse(r.value) : [];
+}
+async function keepViews(d1: D1Database, collection: string, list: z.infer<typeof View>[]) {
+  const key = viewsKey(collection), v = JSON.stringify(list.sort((a, b) => a.name.localeCompare(b.name)));
+  if (!list.length) await drizzle(d1).delete(settings).where(eq(settings.key, key));
+  else await drizzle(d1).insert(settings).values({ key, value: v }).onConflictDoUpdate({ target: settings.key, set: { value: v } });
+  return list;
+}
+app.get("/views/:collection", async (c) => c.json(await loadViews(c.env.DB, c.req.param("collection"))));
+app.put("/views/:collection", humanOnly, async (c) => {
+  const p = View.safeParse(await c.req.json().catch(() => null)); if (!p.success) return c.json({ error: "A view needs a name of up to 40 characters." }, 400);
+  const col = c.req.param("collection"), old = await loadViews(c.env.DB, col), rest = old.filter((v) => v.name !== p.data.name);
+  if (rest.length >= 50) return c.json({ error: "That is 50 views. Delete one first." }, 400);
+  return c.json(await keepViews(c.env.DB, col, [...rest, p.data]));
+});
+app.delete("/views/:collection/:name", humanOnly, async (c) => {
+  const col = c.req.param("collection");
+  return c.json(await keepViews(c.env.DB, col, (await loadViews(c.env.DB, col)).filter((v) => v.name !== c.req.param("name"))));
+});
+
 // History settings: how many saved versions each entry keeps, and how long a deleted entry stays in the trash.
 app.get("/settings/history", ownerOnly, async (c) => c.json(await historyLimits(c.env.DB)));
 app.put("/settings/history", ownerOnly, async (c) => {
