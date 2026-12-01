@@ -406,3 +406,17 @@ test("languages: a translation is marked as behind once its original is saved af
   await call("PUT", `/entries/${fr.id}`, { collection: "posts", slug: "hello", data: { title: "Encore bonjour" } });
   assert.deepEqual(await state(), { en: false, fr: false }, "saving the translation clears it");
 });
+
+test("a saved change can be compared: what it did is its version against the next one, and the latest against now", async () => {
+  const c = await setup();
+  await c.tick?.(); // keep the saves apart in time
+  assert.equal((await put(c, { data: { title: "Second" } })).status, 200);
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal((await put(c, { data: { title: "Third" } })).status, 200);
+  const saves = ((await c.call("GET", `/activity?entry=${c.id}`)).body.items as { id: string; action: string; undoable: number }[]).filter((a) => a.undoable && a.action === "entry.save").reverse();
+  assert.equal(saves.length, 2);
+  const first = (await c.call("GET", `/activity/${saves[0].id}/diff`)).body, last = (await c.call("GET", `/activity/${saves[1].id}/diff`)).body;
+  assert.deepEqual([first.changes[0].before, first.changes[0].after], ["Hello", "Second"]);
+  assert.deepEqual([last.changes[0].before, last.changes[0].after], ["Second", "Third"], "the latest change against the entry as it is now");
+  assert.equal((await c.call("GET", `/activity/nope/diff`)).status, 404);
+});

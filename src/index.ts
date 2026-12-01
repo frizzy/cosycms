@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { drizzle } from "drizzle-orm/d1";
 import { getTableColumns } from "drizzle-orm";
-import { and, count, desc, eq, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { activity, blocks, collections, entries, notifications, schedule, settings, templates, users } from "./schema.ts";
 import { AVATAR_IDS } from "./avatars.ts";
@@ -787,6 +787,18 @@ app.get("/activity/:id/changes", async (c) => {
   const [cur] = await db(c).select().from(entries).where(eq(entries.id, a.entryId));
   const changes = col ? fieldChanges(col.fields, cur?.data ?? {}, a.before.data) : [];
   return c.json({ changes, slug: cur && cur.slug !== a.before.slug ? { from: cur.slug, to: a.before.slug } : null, gone: !cur });
+});
+
+// What one saved change did: the version it was made from, against the entry as the next change found it (or as it is now, for the latest).
+app.get("/activity/:id/diff", async (c) => {
+  const [a] = await db(c).select().from(activity).where(eq(activity.id, c.req.param("id")));
+  if (!a?.before || !a.entryId || !a.collection) return c.json({ error: "No saved copy of that version." }, 404);
+  const [col] = await db(c).select().from(collections).where(eq(collections.key, a.collection));
+  const [next] = await db(c).select().from(activity).where(and(eq(activity.entryId, a.entryId), sql`${activity.before} is not null`, or(gt(activity.at, a.at), and(eq(activity.at, a.at), gt(activity.id, a.id))))).orderBy(asc(activity.at), asc(activity.id)).limit(1);
+  const [cur] = next ? [] : await db(c).select().from(entries).where(eq(entries.id, a.entryId));
+  const after = next?.before ?? (cur && { slug: cur.slug, data: cur.data });
+  if (!after) return c.json({ error: "The entry is gone, so there is nothing to compare with." }, 404);
+  return c.json({ changes: col ? fieldChanges(col.fields, a.before.data, after.data) : [], slug: a.before.slug !== after.slug ? { from: a.before.slug, to: after.slug } : null });
 });
 
 // History settings: how many saved versions each entry keeps, and how long a deleted entry stays in the trash.

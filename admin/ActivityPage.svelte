@@ -40,6 +40,15 @@
         empty: r.slug ? `Only the slug changes: ${r.slug.from} → ${r.slug.to}` : "The draft already matches that version." };
     } catch (e) { toast((e as Error).message, "error"); }
   }
+  // What a saved change did, read-only: the version it was made from against the one after it.
+  async function seeChanges(a: Activity) {
+    try {
+      const r = await api.activityDiff(a.id);
+      target = null;
+      view = { stage: "review", readonly: true, title: "What this change did", status: `${person(a.actor).name}, ${when(a.at)}`, changes: r.changes,
+        empty: r.slug ? `Only the slug changed: ${r.slug.from} → ${r.slug.to}` : "No change to the content." };
+    } catch (e) { toast((e as Error).message, "error"); }
+  }
   async function run(a: Activity) {
     try { await api.undo(a.id); toast("Restored"); await load(); refreshCounts(); } catch (e) { toast((e as Error).message, "error"); }
   }
@@ -61,6 +70,7 @@
           {PHRASE[a.action] ?? a.action}
           {#if a.label}{#if a.collection && a.entryId && a.action !== "entry.delete"}<a href="#/{a.collection}/{a.entryId}">{a.label}</a>{:else}<strong>{a.label}</strong>{/if}{/if}
           {#if a.detail}<span class="muted">· {a.detail}</span>{/if}
+          {#if a.undoable && a.action !== "entry.delete"}{" "}<button type="button" class="ghost undo" onclick={() => seeChanges(a)}>See changes</button>{/if}
           {#if a.undoable}{" "}<button type="button" class="ghost undo" onclick={() => undo(a)}>{UNDO[a.action] ?? "Undo"}</button>{/if}
         </span>
       </li>

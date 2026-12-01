@@ -1,7 +1,7 @@
 <script lang="ts" module>
   import type { Change } from "../src/diff";
   // What the dialog shows: a review before an action (confirm or cancel), a working state, and the result (back to the list or keep editing).
-  export type ChangeView = { stage: "review" | "working" | "done"; title: string; status: string; changes: Change[]; confirm?: string; error?: string; empty?: string; note?: string; optional?: string[]; skip?: string[] }; // optional: change keys the person can switch off; skip: the ones switched off
+  export type ChangeView = { stage: "review" | "working" | "done"; title: string; status: string; changes: Change[]; confirm?: string; error?: string; empty?: string; note?: string; readonly?: boolean; optional?: string[]; skip?: string[] }; // optional: change keys the person can switch off; skip: the ones switched off
 </script>
 
 <script lang="ts">
@@ -41,7 +41,9 @@
       </div>
     {:else if view.stage !== "working" && view.empty !== ""}<p class="muted">{view.empty ?? "No changes to the content."}</p>{/if}
     <div class="dialog-actions">
-      {#if view.stage === "review"}
+      {#if view.readonly}
+        <span class="spacer"></span><button type="button" onclick={onclose}>Close</button>
+      {:else if view.stage === "review"}
         <button type="button" class="ghost" onclick={onclose}>Cancel</button><span class="spacer"></span>
         <button type="button" onclick={onconfirm}>{view.confirm ?? "Confirm"}</button>
       {:else if view.stage === "working"}

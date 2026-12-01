@@ -129,6 +129,7 @@ export const api = {
   counts: () => call<Counts>("/entries/counts"),
   activity: (o: { entry?: string; offset?: number; scheduled?: boolean; limit?: number } = {}) => call<{ items: Activity[]; total: number }>(`/activity?limit=${o.limit ?? 50}&offset=${o.offset ?? 0}${o.scheduled ? "&scheduled=1" : ""}${o.entry ? `&entry=${encodeURIComponent(o.entry)}` : ""}`),
   trash: () => call<{ items: Trashed[]; days: number }>("/trash"),
+  activityDiff: (id: string) => call<{ changes: Change[]; slug: { from: string; to: string } | null }>(`/activity/${id}/diff`),
   activityChanges: (id: string) => call<{ changes: Change[]; slug: { from: string; to: string } | null; gone: boolean }>(`/activity/${id}/changes`),
   historySettings: () => call<{ keep: number; trashDays: number }>("/settings/history"),
   saveHistorySettings: (s: { keep: number; trashDays: number }) => call<void>("/settings/history", { method: "PUT", body: JSON.stringify(s) }),
