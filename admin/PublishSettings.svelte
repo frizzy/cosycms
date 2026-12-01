@@ -55,11 +55,11 @@
       {@const live = ch === "live"}
       <fieldset class="method">
         <legend>{title}</legend>
-        <label class="check"><input type="radio" name="m-{ch}" checked={(live ? liveMethod : previewMethod) === "none"} onchange={() => (live ? (liveMethod = "none") : (previewMethod = "none"))} />{live ? "Content API only" : "No preview"} <small class="muted">{live ? "Nothing is sent anywhere, so there is no Deploy button. The site reads what is published." : "Nothing to check before publishing."}</small></label>
-        <label class="check"><input type="radio" name="m-{ch}" checked={(live ? liveMethod : previewMethod) === "github"} onchange={() => (live ? (liveMethod = "github") : (previewMethod = "github"))} />GitHub <small class="muted">Files are committed to a branch of a repository.</small></label>
-        <label class="check"><input type="radio" name="m-{ch}" checked={(live ? liveMethod : previewMethod) === "hook"} onchange={() => (live ? (liveMethod = "hook") : (previewMethod = "hook"))} />Build hook <small class="muted">Tells Netlify, Vercel or Cloudflare Pages to rebuild; the site's build pulls the content with <code>scripts/pull-content.mjs</code>.</small></label>
+        <label class="check"><input type="radio" name="m-{ch}" checked={(live ? liveMethod : previewMethod) === "none"} onchange={() => (live ? (liveMethod = "none") : (previewMethod = "none"))} /><span>{live ? "Content API only" : "No preview"} <small class="muted">{live ? "Nothing is sent anywhere, so there is no Deploy button. The site reads what is published." : "Nothing to check before publishing."}</small></span></label>
+        <label class="check"><input type="radio" name="m-{ch}" checked={(live ? liveMethod : previewMethod) === "github"} onchange={() => (live ? (liveMethod = "github") : (previewMethod = "github"))} /><span>GitHub <small class="muted">Files are committed to a branch of a repository.</small></span></label>
+        <label class="check"><input type="radio" name="m-{ch}" checked={(live ? liveMethod : previewMethod) === "hook"} onchange={() => (live ? (liveMethod = "hook") : (previewMethod = "hook"))} /><span>Build hook <small class="muted">Tells Netlify, Vercel or Cloudflare Pages to rebuild; the site's build pulls the content with <code>scripts/pull-content.mjs</code>.</small></span></label>
         {#if (live ? liveMethod : previewMethod) !== "none"}
-          <label class="check"><input type="checkbox" checked={live ? liveAuto : previewAuto} onchange={(e) => (live ? (liveAuto = e.currentTarget.checked) : (previewAuto = e.currentTarget.checked))} />Deploy by itself when something is published <small class="muted">{(live ? liveAuto : previewAuto) ? "Goes out about 20 seconds after the last publish, so a batch is one deploy." : "Off: you press Deploy after reviewing what will go out."}</small></label>
+          <label class="check"><input type="checkbox" checked={live ? liveAuto : previewAuto} onchange={(e) => (live ? (liveAuto = e.currentTarget.checked) : (previewAuto = e.currentTarget.checked))} /><span>Deploy by itself when something is published <small class="muted">{(live ? liveAuto : previewAuto) ? "Goes out about 20 seconds after the last publish, so a batch is one deploy." : "Off: you press Deploy after reviewing what will go out."}</small></span></label>
         {/if}
         {#if (live ? liveMethod : previewMethod) === "hook"}
           <label>{title} build hook
@@ -103,6 +103,6 @@
 {/if}
 
 <style>
-  .method { border:1px solid var(--edge, var(--control)); border-radius:var(--radius); padding:.6rem .9rem; margin:0 0 1rem; display:grid; gap:.5rem; } .method legend { font-weight:600; padding:0 .3rem; }
+  .method { border:1px solid var(--edge, var(--control)); border-radius:var(--radius); padding:.6rem .9rem; margin:0 0 1rem; display:grid; gap:.5rem; } .method label.check { align-items:flex-start; } .method label.check input { margin-top:.2rem; flex:none; } .method small { display:block; margin-top:.15rem; } .method legend { font-weight:600; padding:0 .3rem; }
   .checks { list-style:none; margin:1rem 0 0; padding:0; display:grid; gap:.4rem; }
 </style>

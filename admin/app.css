@@ -63,7 +63,7 @@ input:hover, select:hover, textarea:hover { border-color:var(--muted); }
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft); }
 input[aria-invalid="true"] { border-color:var(--danger); box-shadow:0 0 0 3px var(--danger-soft); }
 input:disabled, select:disabled { opacity:.6; background:var(--bg); }
-input[type=checkbox] { width:1.05rem; height:1.05rem; padding:0; accent-color:var(--accent); justify-self:start; }
+input[type=checkbox], input[type=radio] { width:1.05rem; height:1.05rem; padding:0; accent-color:var(--accent); justify-self:start; }
 label.check { display:flex; align-items:center; gap:.45rem; font-weight:400; width:auto; }
 .checks { display:flex; flex-wrap:wrap; gap:.4rem 1.2rem; }
 .inline { display:flex; align-items:center; gap:1rem; flex-wrap:wrap; }
