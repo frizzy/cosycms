@@ -98,7 +98,7 @@
   <a href="#/" class="brand" aria-label="Home"><Logo /></a>
   <button type="button" class="tb-search" onclick={() => palette.show()} aria-label="Search" title="Search everything"><SearchIcon /><span>Search</span><kbd>{modKey}</kbd></button>
   <span class="spacer"></span>
-  <button class="publish" onclick={() => deploy.open()} title="Build what is published and send it to the site">Deploy</button>
+  {#if store.deploy || store.preview}<button class="publish" onclick={() => deploy.open()} title="Build what is published and send it to the site">Deploy</button>{/if}
   <a href="#/notifications" class="icon-btn quiet tb-bell" class:on={a === "notifications"} aria-label="Notifications{store.unread ? `, ${store.unread} unread` : ""}" title="Notifications"><BellIcon />{#if store.unread}<span class="tb-badge">{store.unread > 9 ? "9+" : store.unread}</span>{/if}</a>
   <ThemeToggle />
   <div class="acct" bind:this={acctEl}>

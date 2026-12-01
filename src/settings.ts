@@ -144,3 +144,22 @@ export async function saveHook(d1: D1Database, env: Env, channel: "live" | "prev
   const value = await seal(url, env.SETTINGS_KEY, key);
   await db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
 }
+
+// How each channel gets its content out: nowhere (the site reads it from the content API), a GitHub branch, or a build hook; and whether that happens
+// by itself when something is published ("auto") or when someone presses Deploy. Before a choice is saved it follows what was set up: a hook, else GitHub.
+export type Method = "none" | "github" | "hook";
+export type Channel = "live" | "preview";
+export async function loadDeploy(d1: D1Database, env: Env, channel: Channel): Promise<{ method: Method; auto: boolean }> {
+  const rows = await drizzle(d1).select().from(settings).where(inArray(settings.key, [`deploy.${channel}.method`, `deploy.${channel}.auto`]));
+  const s = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  const saved = s[`deploy.${channel}.method`] as Method | undefined;
+  const method = saved ?? ((await hasHook(d1, channel)) ? "hook" : (channel === "live" ? (await loadGithub(d1, env)) : await loadPreview(d1, env))?.repo ? "github" : "none");
+  return { method, auto: method !== "none" && s[`deploy.${channel}.auto`] === "1" };
+}
+
+/** Undefined leaves a value alone. */
+export async function saveDeploy(d1: D1Database, channel: Channel, v: { method?: Method; auto?: boolean }) {
+  const db = drizzle(d1), put = (key: string, value: string) => db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
+  if (v.method) await put(`deploy.${channel}.method`, v.method);
+  if (v.auto !== undefined) await (v.auto ? put(`deploy.${channel}.auto`, "1") : db.delete(settings).where(eq(settings.key, `deploy.${channel}.auto`)));
+}

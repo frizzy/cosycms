@@ -16,7 +16,7 @@
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-  export function open(to: Channel = "live") { channel = store.preview ? to : "live"; dlg.showModal(); runBuild(); }
+  export function open(to: Channel = "live") { channel = store.preview && (to === "preview" || !store.deploy) ? "preview" : "live"; dlg.showModal(); runBuild(); }
   const choose = (to: Channel) => { if (to !== channel && stage !== "deploying") { channel = to; watchId++; ciWatch = false; runBuild(); } };
   const preview = $derived(channel === "preview");
   const POLL_MS = 4000, WAIT_FOR_RUN = 8, GIVE_UP = 150; // a run appears a few seconds after the push; stop after ~10 minutes
@@ -56,7 +56,7 @@
 <dialog bind:this={dlg} use:portal aria-labelledby="dp-title" onclose={() => { watchId++; ciWatch = false; }}>
   <header><h1 id="dp-title">{preview ? "Update preview" : "Deploy"}</h1><button type="button" class="icon-btn close" aria-label="Close" disabled={stage === "deploying"} onclick={() => dlg.close()}>×</button></header>
 
-  {#if store.preview}
+  {#if store.preview && store.deploy}
     <div class="inline" role="group" aria-label="Where to send it">
       <button type="button" class={preview ? "ghost" : ""} aria-pressed={!preview} disabled={stage === "deploying"} onclick={() => choose("live")}>Live</button>
       <button type="button" class={preview ? "" : "ghost"} aria-pressed={preview} disabled={stage === "deploying"} onclick={() => choose("preview")}>Preview</button>

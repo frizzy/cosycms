@@ -36,8 +36,9 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
-export type Settings = { repo?: string; branch?: string; dir?: string; previewBranch?: string; previewDir?: string; hasLiveHook?: boolean; hasPreviewHook?: boolean; hasToken: boolean; tokenError?: string };
-export type SettingsInput = { repo: string; branch: string; dir: string; previewBranch: string; previewDir: string; liveHook?: string; previewHook?: string; token?: string };
+export type Method = "none" | "github" | "hook";
+export type Settings = { liveMethod?: Method; previewMethod?: Method; liveAuto?: boolean; previewAuto?: boolean; repo?: string; branch?: string; dir?: string; previewBranch?: string; previewDir?: string; hasLiveHook?: boolean; hasPreviewHook?: boolean; hasToken: boolean; tokenError?: string };
+export type SettingsInput = { liveMethod?: Method; previewMethod?: Method; liveAuto?: boolean; previewAuto?: boolean; repo: string; branch: string; dir: string; previewBranch: string; previewDir: string; liveHook?: string; previewHook?: string; token?: string };
 
 export type CollectionInput = { key?: string; label: string; slugSource?: string | null; titleField?: string | null; thumbField?: string | null; format?: "json" | "markdown" | "mdx" | null; folder?: string | null; bodyField?: string | null; urlTemplate?: string | null; single?: boolean; dates?: boolean; fields: Field[] };
 
@@ -103,7 +104,7 @@ export const api = {
   createCollection: (c: CollectionInput) => call<Collection>("/collections", { method: "POST", body: JSON.stringify(c) }),
   updateCollection: (key: string, c: CollectionInput) => call<Collection>(`/collections/${key}`, { method: "PUT", body: JSON.stringify(c) }),
   deleteCollection: (key: string) => call<void>(`/collections/${key}`, { method: "DELETE" }),
-  siteUrl: () => call<{ url: string; previewUrl: string; preview: boolean }>("/settings/site"),
+  siteUrl: () => call<{ url: string; previewUrl: string; preview: boolean; deploy: boolean; auto: boolean }>("/settings/site"),
   saveSiteUrl: (url: string, previewUrl: string) => call<void>("/settings/site", { method: "PUT", body: JSON.stringify({ url, previewUrl }) }),
   settings: () => call<Settings>("/settings"),
   saveSettings: (s: SettingsInput) => call<void>("/settings", { method: "PUT", body: JSON.stringify(s) }),

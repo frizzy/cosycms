@@ -449,3 +449,47 @@ test("any two versions of an entry can be compared, in either order, with the en
   assert.equal((await ab("now", "now")).status, 400);
   assert.equal((await c.call("GET", `/activity/compare?entry=${c.id}&a=nope&b=now`)).status, 404);
 });
+
+test("deploy method: nothing set up means no deploy (the content API only); an explicit method wins; a saved hook keeps working as before", async () => {
+  const { call, id } = await setup();
+  const s = (await call("GET", "/settings")).body;
+  assert.deepEqual([s.liveMethod, s.liveAuto, s.previewMethod], ["none", false, "none"]);
+  const site = (await call("GET", "/settings/site")).body;
+  assert.deepEqual([site.deploy, site.preview], [false, false], "the admin hides Deploy when there is no target");
+  await call("POST", `/entries/${id}/publish`);
+  assert.equal((await call("POST", "/publish")).status, 400);
+  assert.equal((await call("PUT", "/settings", { liveHook: "https://hook.test/b" })).status, 204);
+  assert.equal((await call("GET", "/settings")).body.liveMethod, "hook", "no choice saved yet: follows what is set up");
+  assert.equal((await call("PUT", "/settings", { liveMethod: "none" })).status, 204);
+  assert.equal((await call("GET", "/settings/site")).body.deploy, false, "the saved choice wins over a leftover hook");
+  assert.equal((await call("POST", "/publish")).status, 400);
+  assert.equal((await call("PUT", "/settings", { liveMethod: "github" })).status, 204);
+  assert.equal((await call("POST", "/publish")).status, 400, "GitHub chosen but no repository or token yet");
+  assert.equal((await call("PUT", "/settings", { liveMethod: "bogus" })).status, 400);
+  assert.equal((await call("PUT", "/settings", { liveAuto: true }, (await setup()).member)).status, 403, "owner only");
+});
+
+test("a channel set to deploy by itself: publishing queues one deploy for a burst, and the tick sends it; manual channels never queue", async () => {
+  const t = await setup(), { call, id, tick } = t, pings: string[] = [], real = globalThis.fetch;
+  globalThis.fetch = (async (u: string) => { pings.push(String(u)); return new Response("ok"); }) as never;
+  const queued = () => (t.db.prepare("select ref, runAt from schedule where kind = 'deploy.auto'").all() as { ref: string; runAt: number }[]);
+  const due = () => t.db.exec("update schedule set runAt = 0 where kind = 'deploy.auto'");
+  try {
+    await call("PUT", "/settings", { liveMethod: "hook", liveHook: "https://hook.test/live" });
+    await call("POST", `/entries/${id}/publish`);
+    assert.equal(queued().length, 0, "manual is the default: nothing queued");
+    await call("PUT", "/settings", { liveAuto: true });
+    assert.equal((await call("GET", "/settings")).body.liveAuto, true);
+    const two = (await call("POST", "/entries", { collection: "posts", slug: "two", data: { title: "Two" } })).body.id;
+    await call("POST", `/entries/${two}/publish`); await call("PUT", `/entries/${two}`, { collection: "posts", slug: "two", data: { title: "Two!" } }); await call("POST", `/entries/${two}/publish`);
+    assert.deepEqual(queued().map((q) => q.ref), ["live"], "a burst is one queued deploy");
+    await tick(); assert.equal(pings.length, 0, "not due yet: the wait lets a burst go out together");
+    due(); await tick();
+    assert.equal(pings.length, 1, "one ping for everything pending");
+    const log = ((await call("GET", "/activity")).body.items as { action: string; detail: string }[]).find((a) => a.action === "deploy");
+    assert.match(log?.detail ?? "", /automatic/);
+    due(); await tick(); assert.equal(pings.length, 1, "nothing new, no ping");
+    await call("PUT", "/settings", { liveAuto: false }); await call("POST", `/entries/${two}/unpublish`);
+    assert.equal(queued().filter((q) => q.runAt > 0).length, 0, "switched off: nothing is queued");
+  } finally { globalThis.fetch = real; }
+});

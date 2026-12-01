@@ -1,14 +1,16 @@
 <script lang="ts">
-  import { api } from "./api";
+  import { api, type Method } from "./api";
   import { toast } from "./toast.svelte";
   import { saveShortcut } from "./keys";
   import { refreshCollections } from "./store.svelte";
   let repo = $state(""), branch = $state(""), dir = $state(""), token = $state(""), previewBranch = $state(""), previewDir = $state(""), liveHook = $state(""), previewHook = $state(""), hasLiveHook = $state(false), hasPreviewHook = $state(false);
+  let liveMethod = $state<Method>("none"), previewMethod = $state<Method>("none"), liveAuto = $state(false), previewAuto = $state(false);
   let hasToken = $state(false), tokenError = $state(""), loading = $state(true), error = $state("");
   let checks = $state<Awaited<ReturnType<typeof api.checkAccess>>["checks"]>(), checking = $state(false);
 
+  const usesGithub = $derived(liveMethod === "github" || previewMethod === "github");
   const load = () => api.settings().then((s) => {
-    ({ repo = "", branch = "", dir = "", previewBranch = "", previewDir = "", hasToken, tokenError = "", hasLiveHook = false, hasPreviewHook = false } = s); token = ""; liveHook = ""; previewHook = ""; loading = false;
+    ({ repo = "", branch = "", dir = "", previewBranch = "", previewDir = "", hasToken, tokenError = "", hasLiveHook = false, hasPreviewHook = false } = s); liveMethod = s.liveMethod ?? "none"; previewMethod = s.previewMethod ?? "none"; liveAuto = !!s.liveAuto; previewAuto = !!s.previewAuto; token = ""; liveHook = ""; previewHook = ""; loading = false;
   }, (e) => { error = e.message; loading = false; });
   $effect(() => { load(); });
 
@@ -29,7 +31,7 @@
   }
   async function save(ev: SubmitEvent) {
     ev.preventDefault(); error = "";
-    try { await api.saveSettings({ repo, branch, dir, previewBranch: previewBranch.trim(), previewDir: previewDir.trim(), liveHook: liveHook.trim() || undefined, previewHook: previewHook.trim() || undefined, token: token || undefined }); toast("Saved"); await load(); await refreshCollections(); }
+    try { await api.saveSettings({ repo, branch, dir, previewBranch: previewBranch.trim(), previewDir: previewDir.trim(), liveMethod, previewMethod, liveAuto: liveMethod !== "none" && liveAuto, previewAuto: previewMethod !== "none" && previewAuto, liveHook: liveHook.trim() || undefined, previewHook: previewHook.trim() || undefined, token: token || undefined }); toast("Saved"); await load(); await refreshCollections(); }
     catch (e) { error = (e as Error).message; }
   }
 </script>
@@ -47,36 +49,50 @@
     <div class="actions"><button type="submit">Save</button></div>
   </form>
   <form onsubmit={save} use:saveShortcut>
-    <h2>GitHub deploy target</h2>
-    <label>Repository <input bind:value={repo} placeholder="owner/name" /></label>
-    <label>Branch <input bind:value={branch} placeholder="main" /></label>
-    <label>Folder <input bind:value={dir} placeholder="content (optional)" /></label>
-    <label>Preview branch <input bind:value={previewBranch} placeholder="empty = no preview" />
-      <small class="muted">A second branch of this repository for checking before you publish live. It gets what is published plus what is scheduled, and is created from the branch above the first time. Leave empty if production is handled elsewhere.</small>
-    </label>
-    {#if previewBranch.trim()}<label>Preview folder <input bind:value={previewDir} placeholder="same as the folder above" /></label>{/if}
-    <label>Access token
-      <input type="password" bind:value={token} autocomplete="off"
-        placeholder={hasToken ? "•••••••• saved — leave blank to keep" : "github_pat_…"} />
-      <small class="muted">Needs Contents: read &amp; write on the repo, and Actions: read to show the site build after a deploy. Stored encrypted and never shown again.</small>
-      {#if tokenError}<small class="error">{tokenError}</small>{/if}
-    </label>
-    <h2>Or let your site pull its content</h2>
-    <p class="muted">Instead of sending files to GitHub, deploying can ping a build hook (from Netlify, Vercel, Cloudflare Pages…), and the site's build fetches its content from the <a href="#/settings/content-api">Content API</a> with <code>scripts/pull-content.mjs</code>. A hook replaces GitHub for that channel. It's stored encrypted and never shown again.</p>
-    <label>Live build hook
-      <input type="password" bind:value={liveHook} autocomplete="off" placeholder={hasLiveHook ? "•••••••• saved — leave blank to keep" : "https://api.netlify.com/build_hooks/…"} />
-      {#if hasLiveHook}<small><button type="button" class="link" onclick={async () => { await api.saveSettings({ repo, branch, dir, previewBranch, previewDir, liveHook: "" }); toast("Removed"); await load(); await refreshCollections(); }}>Remove it</button></small>{/if}
-    </label>
-    <label>Preview build hook
-      <input type="password" bind:value={previewHook} autocomplete="off" placeholder={hasPreviewHook ? "•••••••• saved — leave blank to keep" : "https://…"} />
-      {#if hasPreviewHook}<small><button type="button" class="link" onclick={async () => { await api.saveSettings({ repo, branch, dir, previewBranch, previewDir, previewHook: "" }); toast("Removed"); await load(); await refreshCollections(); }}>Remove it</button></small>{/if}
-    </label>
+    <h2>How your site gets its content</h2>
+    <p class="muted">Publishing an entry makes it available from the <a href="#/settings/content-api">Content API</a>, which needs nothing set up here. Pick a method only if you also want the CMS to send the content somewhere.</p>
+    {#each [{ ch: "live", title: "Live site" }, { ch: "preview", title: "Preview" }] as { ch, title } (ch)}
+      {@const live = ch === "live"}
+      <fieldset class="method">
+        <legend>{title}</legend>
+        <label class="check"><input type="radio" name="m-{ch}" checked={(live ? liveMethod : previewMethod) === "none"} onchange={() => (live ? (liveMethod = "none") : (previewMethod = "none"))} />{live ? "Content API only" : "No preview"} <small class="muted">{live ? "Nothing is sent anywhere, so there is no Deploy button. The site reads what is published." : "Nothing to check before publishing."}</small></label>
+        <label class="check"><input type="radio" name="m-{ch}" checked={(live ? liveMethod : previewMethod) === "github"} onchange={() => (live ? (liveMethod = "github") : (previewMethod = "github"))} />GitHub <small class="muted">Files are committed to a branch of a repository.</small></label>
+        <label class="check"><input type="radio" name="m-{ch}" checked={(live ? liveMethod : previewMethod) === "hook"} onchange={() => (live ? (liveMethod = "hook") : (previewMethod = "hook"))} />Build hook <small class="muted">Tells Netlify, Vercel or Cloudflare Pages to rebuild; the site's build pulls the content with <code>scripts/pull-content.mjs</code>.</small></label>
+        {#if (live ? liveMethod : previewMethod) !== "none"}
+          <label class="check"><input type="checkbox" checked={live ? liveAuto : previewAuto} onchange={(e) => (live ? (liveAuto = e.currentTarget.checked) : (previewAuto = e.currentTarget.checked))} />Deploy by itself when something is published <small class="muted">{(live ? liveAuto : previewAuto) ? "Goes out about 20 seconds after the last publish, so a batch is one deploy." : "Off: you press Deploy after reviewing what will go out."}</small></label>
+        {/if}
+        {#if (live ? liveMethod : previewMethod) === "hook"}
+          <label>{title} build hook
+            <input type="password" bind:value={() => (live ? liveHook : previewHook), (v) => (live ? (liveHook = v) : (previewHook = v))} autocomplete="off" placeholder={(live ? hasLiveHook : hasPreviewHook) ? "•••••••• saved — leave blank to keep" : "https://api.netlify.com/build_hooks/…"} />
+            <small class="muted">Stored encrypted and never shown again.</small>
+            {#if live ? hasLiveHook : hasPreviewHook}<small><button type="button" class="link" onclick={async () => { await api.saveSettings({ repo, branch, dir, previewBranch, previewDir, ...(live ? { liveHook: "" } : { previewHook: "" }) }); toast("Removed"); await load(); await refreshCollections(); }}>Remove it</button></small>{/if}
+          </label>
+        {/if}
+      </fieldset>
+    {/each}
+
+    {#if usesGithub}
+      <h2>GitHub</h2>
+      <label>Repository <input bind:value={repo} placeholder="owner/name" /></label>
+      {#if liveMethod === "github"}<label>Branch <input bind:value={branch} placeholder="main" /></label>
+        <label>Folder <input bind:value={dir} placeholder="content (optional)" /></label>{/if}
+      {#if previewMethod === "github"}<label>Preview branch <input bind:value={previewBranch} placeholder="cms-preview" />
+        <small class="muted">A second branch of this repository. It gets what is published plus what is scheduled, and is created from the branch above the first time.</small>
+      </label>
+      <label>Preview folder <input bind:value={previewDir} placeholder="same as the folder above" /></label>{/if}
+      <label>Access token
+        <input type="password" bind:value={token} autocomplete="off"
+          placeholder={hasToken ? "•••••••• saved — leave blank to keep" : "github_pat_…"} />
+        <small class="muted">Needs Contents: read &amp; write on the repo, and Actions: read to show the site build after a deploy. Stored encrypted and never shown again.</small>
+        {#if tokenError}<small class="error">{tokenError}</small>{/if}
+      </label>
+    {/if}
     <div class="actions">
       <button type="submit">Save</button>
-      <button type="button" class="ghost" onclick={check} disabled={checking}>{checking ? "Checking…" : "Check access"}</button>
+      {#if usesGithub}<button type="button" class="ghost" onclick={check} disabled={checking}>{checking ? "Checking…" : "Check access"}</button>{/if}
       <span class="status">{#if error}<span class="error">{error}</span>{/if}</span>
     </div>
-    {#if checks}
+    {#if checks && usesGithub}
       <ul class="checks" aria-live="polite">
         {#each checks as c}
           <li><span class={c.ok ? "ok" : c.optional ? "muted" : "error"} aria-hidden="true">{c.ok ? "✓" : c.optional ? "!" : "✗"}</span> <strong>{c.name}</strong>{#if !c.ok} <span class="muted">{c.detail}</span>{/if}</li>
@@ -87,5 +103,6 @@
 {/if}
 
 <style>
+  .method { border:1px solid var(--edge, var(--control)); border-radius:var(--radius); padding:.6rem .9rem; margin:0 0 1rem; display:grid; gap:.5rem; } .method legend { font-weight:600; padding:0 .3rem; }
   .checks { list-style:none; margin:1rem 0 0; padding:0; display:grid; gap:.4rem; }
 </style>

@@ -24,7 +24,7 @@ import { docBlockNames, docImageIds, docLinkIds, fillPictures } from "./markdown
 import { sha256 } from "./plan.ts";
 import { contentResponse, createToken, listTokens, revokeToken } from "./content.ts";
 import { build, publish } from "./publish.ts";
-import { hasHook, loadGithub, loadHook, loadPreview, saveGithub, saveHook, savePreview } from "./settings.ts";
+import { hasHook, loadDeploy, loadGithub, loadHook, loadPreview, saveDeploy, saveGithub, saveHook, savePreview } from "./settings.ts";
 import { hookTarget } from "./hook.ts";
 import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts";
 import type { Target } from "./targets.ts";
@@ -51,7 +51,16 @@ const isConflict = (e: unknown) => /UNIQUE/.test(String(e) + String((e as Error)
 type Row = typeof entries.$inferSelect;
 const shape = ({ live, ...e }: Row) => ({ ...e, group: e.translationGroup ?? e.id, published: !!live, liveSlug: live?.slug }); // liveSlug: the address the site has it at (the draft slug may have changed since)
 const differs = (live: Row["live"], slug: string, data: Record<string, unknown>) => !!live && (live.slug !== slug || JSON.stringify(live.data) !== JSON.stringify(data));
-const log = (c: { env: Env["Bindings"]; get(k: "user"): Env["Variables"]["user"] }, e: Event) => logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, e);
+// What changes the site's content or its shape: when a channel deploys by itself, these queue a deploy (see "deploy.auto").
+const AFFECTS_SITE = new Set(["entry.publish", "entry.unpublish", "entry.delete", "collection.save", "collection.delete", "block.save", "block.delete", "template.save", "template.delete", "settings.save"]);
+const AUTO_DELAY_MS = 20_000; // the wait lets a burst of publishes go out as one deploy: each one pushes the time back
+async function queueAutoDeploy(env: Env["Bindings"]) {
+  for (const ch of ["live", "preview"] as const) if ((await loadDeploy(env.DB, env, ch)).auto) await setJob(env.DB, "deploy.auto", ch, new Date(Date.now() + AUTO_DELAY_MS));
+}
+const log = async (c: { env: Env["Bindings"]; get(k: "user"): Env["Variables"]["user"] }, e: Event) => {
+  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, e);
+  if (AFFECTS_SITE.has(e.action)) await queueAutoDeploy(c.env).catch(() => {});
+};
 /** What an entry is called in the history: its title if the collection has one, else its slug. */
 async function labelOf(c: { env: Env["Bindings"] }, e: { collection: string; slug: string; data: Record<string, unknown> }) {
   const [col] = await db(c).select().from(collections).where(eq(collections.key, e.collection));
@@ -859,13 +868,16 @@ const Settings = z.object({
   previewDir: z.string().optional(),
   liveHook: z.url({ protocol: /^https$/ }).or(z.literal("")).optional(), // a build hook address: it replaces GitHub for that channel
   previewHook: z.url({ protocol: /^https$/ }).or(z.literal("")).optional(),
+  liveMethod: z.enum(["none", "github", "hook"]).optional(), previewMethod: z.enum(["none", "github", "hook"]).optional(),
+  liveAuto: z.boolean().optional(), previewAuto: z.boolean().optional(), // deploy by itself when something is published
 });
 
 // The token is write-only: it is never sent back to the browser.
 app.get("/settings", async (c) => {
   const { token, tokenError, ...rest } = await loadGithub(c.env.DB, c.env);
   const p = Object.fromEntries((await db(c).select().from(settings).where(inArray(settings.key, ["preview.branch", "preview.dir"]))).map((r) => [r.key, r.value]));
-  return c.json({ ...rest, previewBranch: p["preview.branch"] ?? "", previewDir: p["preview.dir"] ?? "", hasLiveHook: await hasHook(c.env.DB, "live"), hasPreviewHook: await hasHook(c.env.DB, "preview"), hasToken: !!token || !!tokenError, tokenError });
+  const [live, preview] = await Promise.all([loadDeploy(c.env.DB, c.env, "live"), loadDeploy(c.env.DB, c.env, "preview")]);
+  return c.json({ ...rest, liveMethod: live.method, liveAuto: live.auto, previewMethod: preview.method, previewAuto: preview.auto, previewBranch: p["preview.branch"] ?? "", previewDir: p["preview.dir"] ?? "", hasLiveHook: await hasHook(c.env.DB, "live"), hasPreviewHook: await hasHook(c.env.DB, "preview"), hasToken: !!token || !!tokenError, tokenError });
 });
 
 // Tries the saved token and repo, or whatever is typed in the form but not saved yet.
@@ -882,7 +894,7 @@ app.post("/settings/check", ownerOnly, async (c) => {
 // The site's address (https://example.com), so "View on site" can turn a collection's page address into a link.
 app.get("/settings/site", async (c) => {
   const s = Object.fromEntries((await db(c).select().from(settings).where(inArray(settings.key, ["site.url", "site.preview"]))).map((r) => [r.key, r.value]));
-  return c.json({ url: s["site.url"] ?? "", previewUrl: s["site.preview"] ?? "", preview: !!(await loadPreview(c.env.DB, c.env)) || (await hasHook(c.env.DB, "preview")) });
+  return c.json({ url: s["site.url"] ?? "", previewUrl: s["site.preview"] ?? "", preview: (await loadDeploy(c.env.DB, c.env, "preview")).method !== "none", ...(await (async () => { const l = await loadDeploy(c.env.DB, c.env, "live"); return { deploy: l.method !== "none", auto: l.auto }; })()) });
 });
 app.put("/settings/site", ownerOnly, async (c) => {
   const addr = z.url({ protocol: /^https?$/ }).or(z.literal(""));
@@ -915,8 +927,8 @@ app.delete("/settings/content-tokens/:id", humanOnly, ownerOnly, async (c) => {
 app.put("/settings", ownerOnly, async (c) => {
   const input = Settings.safeParse(await c.req.json());
   if (!input.success) return c.json(input.error.flatten(), 400);
-  const { previewBranch, previewDir, liveHook, previewHook, ...github } = input.data;
-  try { await saveGithub(c.env.DB, github, c.env); await savePreview(c.env.DB, { branch: previewBranch, dir: previewDir }); await saveHook(c.env.DB, c.env, "live", liveHook); await saveHook(c.env.DB, c.env, "preview", previewHook); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
+  const { previewBranch, previewDir, liveHook, previewHook, liveMethod, previewMethod, liveAuto, previewAuto, ...github } = input.data;
+  try { await saveGithub(c.env.DB, github, c.env); await savePreview(c.env.DB, { branch: previewBranch, dir: previewDir }); await saveHook(c.env.DB, c.env, "live", liveHook); await saveDeploy(c.env.DB, "live", { method: liveMethod, auto: liveAuto }); await saveDeploy(c.env.DB, "preview", { method: previewMethod, auto: previewAuto }); await saveHook(c.env.DB, c.env, "preview", previewHook); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
   await log(c, { action: "settings.save", label: "Deploy target" });
   return c.body(null, 204);
 });
@@ -927,21 +939,25 @@ const channelName = (c: { req: { query(k: string): string | undefined } }) => (c
 /** Where a channel's deploy goes: its build hook if it has one, else its GitHub branch. A string is the reason there's nowhere to send it. */
 async function deliver(env: Env["Bindings"], channel: "live" | "preview"): Promise<{ target: Target; hook: boolean } | string> {
   try {
-    const hook = await loadHook(env.DB, env, channel);
-    if (hook) return { target: hookTarget(hook, channel), hook: true };
+    const { method } = await loadDeploy(env.DB, env, channel);
+    if (method === "none") return "No deploy method is set: the site reads published content from the content API. Pick GitHub or a build hook in Settings > Publishing to push it somewhere.";
+    if (method === "hook") {
+      const hook = await loadHook(env.DB, env, channel);
+      return hook ? { target: hookTarget(hook, channel), hook: true } : "The deploy method is a build hook, but no hook address is saved. Add it in Settings > Publishing.";
+    }
     if (channel === "preview") {
       const p = await loadPreview(env.DB, env);
-      return p ? { target: githubTarget({ token: p.token, repo: p.repo, branch: p.branch, dir: p.dir, name: "preview", from: p.from }, fetch, r2Store(env.BLOBS)), hook: false } : "Preview isn't set up: add a preview branch or a build hook in Settings";
+      return p ? { target: githubTarget({ token: p.token, repo: p.repo, branch: p.branch, dir: p.dir, name: "preview", from: p.from }, fetch, r2Store(env.BLOBS)), hook: false } : "Preview isn't set up: add a repository, token and preview branch in Settings > Publishing.";
     }
     const { token, tokenError, repo, branch, dir } = await loadGithub(env.DB, env);
     if (tokenError) return tokenError;
-    if (!token || !repo) return "Nowhere to deploy to: add a GitHub repository and token, or a build hook, in Settings";
+    if (!token || !repo) return "Add a GitHub repository and token in Settings > Publishing.";
     return { target: githubTarget({ token, repo, branch, dir }, fetch, r2Store(env.BLOBS)), hook: false };
   } catch (e) { return (e as Error).message; }
 }
 app.post("/build", humanOnly, async (c) => {
   const ch = channelOf(c);
-  return c.json(await build(c.env.DB, (await hasHook(c.env.DB, ch)) ? (ch === "preview" ? "hook-preview" : "hook") : channelName(c)));
+  return c.json(await build(c.env.DB, (await loadDeploy(c.env.DB, c.env, ch)).method === "hook" ? (ch === "preview" ? "hook-preview" : "hook") : channelName(c)));
 });
 
 app.post("/publish", humanOnly, async (c) => {
@@ -1018,6 +1034,17 @@ const handlers = (env: Env["Bindings"]) => ({
     await logActivity(env.DB, SCHEDULER, { action: "deploy", detail: r.changed ? `${r.changed} change${r.changed === 1 ? "" : "s"} (scheduled)` : "nothing new" });
     if (r.ref && !d.hook) await watchBuild(env.DB, r.ref);
   },
+  // A channel set to deploy by itself: sends what is pending. Images go in batches, so it queues itself again until nothing is left.
+  "deploy.auto": async (job: Job) => {
+    const ch = job.ref === "preview" ? "preview" : "live";
+    if (!(await loadDeploy(env.DB, env, ch)).auto) return; // switched off since it was queued
+    const d = await deliver(env, ch);
+    if (typeof d === "string") throw new Error(d);
+    const r = await publish(env.DB, d.target);
+    if (r.changed) await logActivity(env.DB, SCHEDULER, { action: "deploy", detail: `${ch === "preview" ? "preview: " : ""}${d.hook ? "build hook, " : ""}${r.changed} change${r.changed === 1 ? "" : "s"} (automatic)` });
+    if (r.ref && !d.hook) await watchBuild(env.DB, r.ref, ch === "preview" ? "preview" : undefined);
+    if (r.remaining) await setJob(env.DB, "deploy.auto", ch, new Date(Date.now() + 5_000));
+  },
   // Reports come from the server's cron job; if none arrives for a day and a half, that is worth knowing. Runs every few hours once a report has been seen.
   "backup.check": async (job: Job) => {
     const [r] = await db({ env }).select().from(settings).where(eq(settings.key, "backup.last"));
@@ -1036,7 +1063,7 @@ const handlers = (env: Env["Bindings"]) => ({
     catch (e) {
       const s = (e as { status?: number }).status;
       if (s !== 403 && s !== 404) throw e;
-      await notify(env.DB, { kind: "ci-access", ref: "token", level: "error", title: "Can't check the site build", body: `GitHub refused the request. The token needs Actions: read on ${repo}. Settings > Deploy has a Check access button.`, link: "#/settings" });
+      await notify(env.DB, { kind: "ci-access", ref: "token", level: "error", title: "Can't check the site build", body: `GitHub refused the request. The token needs Actions: read on ${repo}. Settings > Publishing has a Check access button.`, link: "#/settings" });
       return;
     }
     if (st.state === "running" || (st.state === "none" && age < 3 * 60_000)) { // not finished, or the run hasn't appeared yet
@@ -1062,7 +1089,7 @@ const watchBuild = (d1: D1Database, sha: string, channel?: "preview") => setJob(
 export async function tick(env: Env["Bindings"]) {
   const h = handlers(env), failed = async (job: Job, error: string) => {
     const [e] = job.kind === "entry.publish" || job.kind === "entry.unpublish" ? await db({ env }).select().from(entries).where(eq(entries.id, job.ref)) : [];
-    await notify(env.DB, { kind: "job", ref: job.id, level: "error", title: e ? `Scheduled ${job.kind === "entry.unpublish" ? "unpublish" : "publish"} failed: ${await labelOf({ env }, e)}` : job.kind === "deploy.run" ? "Scheduled deploy failed" : `${job.kind} failed`, body: error, link: e ? `#/${e.collection}/${e.id}` : undefined });
+    await notify(env.DB, { kind: "job", ref: job.id, level: "error", title: e ? `Scheduled ${job.kind === "entry.unpublish" ? "unpublish" : "publish"} failed: ${await labelOf({ env }, e)}` : job.kind === "deploy.run" ? "Scheduled deploy failed" : job.kind === "deploy.auto" ? "Automatic deploy failed" : `${job.kind} failed`, body: error, link: e ? `#/${e.collection}/${e.id}` : undefined });
   };
   const a = await runDue(env.DB, h, Date.now(), failed), b = await runDue(env.DB, h, Date.now(), failed);
   if (new Date().getMinutes() === 0) await pruneHistory(env.DB).catch(() => {}); // hourly: copies past the history limits

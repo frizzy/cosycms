@@ -12,6 +12,7 @@
   import ClockIcon from "./ClockIcon.svelte";
   import { typing } from "./keys";
   import { langName } from "./locales";
+  import { reaches } from "./deploy";
   let { collection }: { collection: string } = $props();
   const col = $derived(store.collections.find((c) => c.key === collection)!);
   const schema = $derived(dataSchema(col));
@@ -125,8 +126,8 @@
   const verb = { publish: "Published", unpublish: "Unpublished", delete: "Deleted" } as const;
   async function bulk(action: "publish" | "unpublish" | "delete") {
     const n = sel.length, what = `${n} ${n === 1 ? "entry" : "entries"}`;
-    const ask_ = { publish: { title: `Publish ${what}?`, message: "Each goes live on the next Deploy.", confirm: "Publish" },
-      unpublish: { title: `Take ${what} off the site?`, message: "The drafts stay. They come off the site on the next Deploy.", confirm: "Unpublish" },
+    const ask_ = { publish: { title: `Publish ${what}?`, message: `Each goes live ${reaches()}.`, confirm: "Publish" },
+      unpublish: { title: `Take ${what} off the site?`, message: `The drafts stay. They come off the site ${reaches()}.`, confirm: "Unpublish" },
       delete: { title: `Delete ${what}?`, message: "They move to the Trash, where they can be restored for a while. Entries still linked from elsewhere are skipped.", confirm: "Delete", danger: true } }[action];
     if (!(await ask(ask_))) return;
     working = true; error = ""; progress = "";

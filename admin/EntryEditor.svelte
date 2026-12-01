@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ask } from "./confirm.svelte";
+  import { reaches } from "./deploy";
   import { tick } from "svelte";
   import { capitalise, headingTexts, capitaliseHeadings } from "../src/casing";
   import { api, type Entry, type LinkProblem, type Translation, type Used } from "./api";
@@ -238,7 +239,7 @@
     if (dirty) { const keep = await casingReview(); if (!keep) return; keepNext = keep; } else keepNext = kept;
     view = {
       stage: "review", title: published ? "Publish these changes?" : "Publish this entry?",
-      status: published ? "These replace the live version. They reach the site on the next Deploy." : "It has never been published. It reaches the site on the next Deploy.",
+      status: published ? `These replace the live version. They reach the site ${reaches()}.` : `It has never been published. It reaches the site ${reaches()}.`,
       changes: published && liveSnap ? changesBetween(liveSnap, nowSnap(), false) : [], confirm: published ? "Publish changes" : "Publish", empty: published ? "Nothing in the content differs from the live version." : "",
     };
   }
@@ -250,15 +251,15 @@
     try {
       ({ published, pending, liveSlug, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt } = await api.publishEntry(id));
       liveSnap = nowSnap(); refreshCounts();
-      view = { stage: "done", title: "Published", status: "It goes to the site on the next Deploy.", changes: review.changes, empty: "", note: tidyNote() };
+      view = { stage: "done", title: "Published", status: `It goes to the site ${reaches()}.`, changes: review.changes, empty: "", note: tidyNote() };
     } catch (e) { view = { ...review, error: (e as Error).message }; }
   }
   async function unpublish() {
-    if (!id || !(await ask({ title: "Take this off the site?", message: "The draft stays. It comes off the site on the next Deploy.", confirm: "Unpublish" }))) return;
+    if (!id || !(await ask({ title: "Take this off the site?", message: `The draft stays. It comes off the site ${reaches()}.`, confirm: "Unpublish" }))) return;
     try {
       ({ published, pending, liveSlug, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt } = await api.unpublishEntry(id));
       liveSnap = null; refreshCounts();
-      view = { stage: "done", title: "Unpublished", status: "It comes off the site on the next Deploy. The draft stays.", changes: [], empty: "" };
+      view = { stage: "done", title: "Unpublished", status: `It comes off the site ${reaches()}. The draft stays.`, changes: [], empty: "" };
     } catch (e) { error = (e as Error).message; }
   }
   async function revert() {
