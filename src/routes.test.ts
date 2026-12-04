@@ -399,8 +399,8 @@ test("languages: an image shared between languages is published once; a differen
   assert.match(img(r).src, /media\/fr\/pic\.png$/);
 });
 
-test("languages: a translation is marked as behind once its original is saved after it", async () => {
-  const { call, id } = await setup();
+test("languages: a translation is marked as behind once its original is saved after it, until it is marked up to date", async () => {
+  const { call, id, db } = await setup();
   await call("PUT", "/settings/languages", { default: "en", list: ["en", "fr"] });
   const fr = (await call("POST", `/entries/${id}/translate`, { locale: "fr" })).body;
   const state = async () => Object.fromEntries((await call("GET", `/entries/${id}/translations`)).body.map((t: { locale: string; behind: boolean }) => [t.locale, t.behind]));
@@ -411,7 +411,15 @@ test("languages: a translation is marked as behind once its original is saved af
   assert.equal((await call("GET", `/entries/${fr.id}`)).body.behind, true);
   assert.equal((await call("GET", "/entries/search?collection=posts&locale=fr")).body.items[0].behind, true, "lists carry it too");
   await call("PUT", `/entries/${fr.id}`, { collection: "posts", slug: "hello", data: { title: "Encore bonjour" } });
-  assert.deepEqual(await state(), { en: false, fr: false }, "saving the translation clears it");
+  assert.deepEqual(await state(), { en: false, fr: true }, "saving the translation doesn't say it was checked against the new original");
+  // What changed: the original now against the original when the translation was made (back-dated here, as the grace after a save would otherwise hide a save made straight away).
+  db.prepare("update entries set basedOn = basedOn - 10000 where id = ?").run(fr.id);
+  const src = (await call("GET", `/entries/${fr.id}/source-changes`)).body;
+  assert.equal(src.original, id); assert.equal(src.changes.length, 1); assert.equal(src.changes[0].key, "title");
+  assert.equal((await call("GET", `/entries/${id}/source-changes`)).status, 404, "the original has no original");
+  assert.equal((await call("POST", `/entries/${fr.id}/reviewed`)).status, 204);
+  assert.deepEqual(await state(), { en: false, fr: false });
+  assert.equal((await call("GET", `/entries/${fr.id}/source-changes`)).body.changes.length, 0, "nothing since it was marked up to date");
 });
 
 test("a saved change can be compared: what it did is its version against the next one, and the latest against now", async () => {

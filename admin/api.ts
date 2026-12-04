@@ -118,6 +118,8 @@ export const api = {
   locales: () => call<Locales>("/locales"),
   saveLocales: (l: Locales) => call<Locales>("/settings/languages", { method: "PUT", body: JSON.stringify(l) }),
   translations: (id: string) => call<Translation[]>(`/entries/${id}/translations`),
+  sourceChanges: (id: string) => call<{ changes: Change[]; original: string }>(`/entries/${id}/source-changes`),
+  reviewed: (id: string) => call<void>(`/entries/${id}/reviewed`, { method: "POST" }),
   translate: (id: string, locale: string) => call<Entry>(`/entries/${id}/translate`, { method: "POST", body: JSON.stringify({ locale }) }),
   list: (collection?: string) => call<Entry[]>("/entries" + (collection ? `?collection=${encodeURIComponent(collection)}` : "")),
   unused: (collection: string) => call<{ items: Entry[]; total: number; scanned: number }>(`/collections/${collection}/unused`, { method: "POST" }),

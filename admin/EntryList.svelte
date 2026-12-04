@@ -306,7 +306,7 @@
         <div class="gwrap"><input type="checkbox" class="pick" aria-label="Select {label(e)}" checked={isPicked(e)} onchange={() => toggle(e)} />
         <a class="gtile" href="#/{collection}/{e.id}" title={label(e)}>
           {#if e.thumb}<img src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="noimg"></span>{/if}
-          <span class="cap"><span class="ell">{label(e)}</span>{#if e.schedule}<span class="sched" class:failed={e.schedule.failed} title={soon(e)}><ClockIcon /></span>{/if}{#if e.takeDown}<span class="sched" class:failed={e.takeDown.failed} title={off(e)}><ClockIcon /></span>{/if}{#if e.published}<span class:edited={e.pending} title={e.pending ? "Published, with draft changes" : "Published"}><LiveIcon /></span>{/if}</span>
+          <span class="cap"><span class="ell">{label(e)}</span>{#if e.langs}<span class="tl" title={e.langs.map((l) => `${langName(l.locale)}${l.status === "draft" ? " (draft)" : ""}`).join(", ")}>{e.langs.map((l) => l.locale).join(" ")}</span>{/if}{#if e.schedule}<span class="sched" class:failed={e.schedule.failed} title={soon(e)}><ClockIcon /></span>{/if}{#if e.takeDown}<span class="sched" class:failed={e.takeDown.failed} title={off(e)}><ClockIcon /></span>{/if}{#if e.published}<span class:edited={e.pending} title={e.pending ? "Published, with draft changes" : "Published"}><LiveIcon /></span>{/if}</span>
         </a></div>
       {:else}
         <p class="empty">{#if q.trim() || filter}No entries match{q.trim() ? ` “${q.trim()}”` : ""}{filter ? " this filter" : ""}.{:else}Nothing here yet. <a href="#/{collection}/new">Create the first entry.</a>{/if}</p>

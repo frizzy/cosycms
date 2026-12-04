@@ -59,7 +59,12 @@ async function queueAutoDeploy(env: Env["Bindings"]) {
 }
 const log = async (c: { env: Env["Bindings"]; get(k: "user"): Env["Variables"]["user"] }, e: Event) => {
   await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, e);
-  if (AFFECTS_SITE.has(e.action)) await queueAutoDeploy(c.env).catch(() => {});
+  if (AFFECTS_SITE.has(e.action)) {
+    await queueAutoDeploy(c.env).catch(() => {});
+    // Don't wait for the next minute's tick: look again just after the wait ends (a later change moves the time, and its own look finds it due).
+    // shortcut: on Cloudflare a request's background work is cut at about 30s, so a slow deploy started this way can be left to the next tick, which picks it up.
+    try { (c as unknown as { executionCtx: ExecutionContext }).executionCtx.waitUntil(new Promise((r) => setTimeout(r, AUTO_DELAY_MS + 500)).then(() => tick(c.env)).catch(() => {})); } catch { /* no request context (tests): the tick does it */ }
+  }
 };
 /** What an entry is called in the history: its title if the collection has one, else its slug. */
 async function labelOf(c: { env: Env["Bindings"] }, e: { collection: string; slug: string; data: Record<string, unknown> }) {
@@ -288,11 +293,11 @@ async function attach<T extends { id: string }>(c: { env: Env["Bindings"] }, ite
   const up = pick("entry.publish"), down = pick("entry.unpublish"), behind = await behindOf(c, items.map((e) => e.id));
   return items.map((e) => ({ ...e, schedule: up.get(e.id), takeDown: down.get(e.id), ...(behind.has(e.id) ? { behind: true } : {}) }));
 }
-/** Translations whose default-language version was saved after they were: the ones that may need another look. shortcut: any save of the translation clears it, and any save of the original sets it. */
+/** Translations whose default-language version was saved after the one they were made from (or last marked up to date): the ones that may need another look. Translations from before this was tracked (no basedOn) clear when saved, as they did. */
 async function behindOf(c: { env: Env["Bindings"] }, ids: string[]) {
   const langs = ids.length ? await loadLocales(c.env.DB) : null;
   if (!langs) return new Set<string>();
-  const { results } = await c.env.DB.prepare("select e.id from entries e join entries d on coalesce(d.translationGroup, d.id) = coalesce(e.translationGroup, e.id) and d.locale = ?1 where e.locale != '' and e.locale != ?1 and d.updatedAt > e.updatedAt and e.id in (select value from json_each(?2))").bind(langs.default, JSON.stringify(ids)).all<{ id: string }>();
+  const { results } = await c.env.DB.prepare("select e.id from entries e join entries d on coalesce(d.translationGroup, d.id) = coalesce(e.translationGroup, e.id) and d.locale = ?1 where e.locale != '' and e.locale != ?1 and d.updatedAt > coalesce(e.basedOn, e.updatedAt) and e.id in (select value from json_each(?2))").bind(langs.default, JSON.stringify(ids)).all<{ id: string }>();
   return new Set(results.map((r) => r.id));
 }
 
@@ -511,7 +516,7 @@ app.post("/entries", async (c) => {
   await log(c, { action: "entry.create", collection: row.collection, entryId: row.id, label: await labelOf(c, row) });
   await syncSchedule(c, { ...row, live: null });
   await indexEntry(c, { ...row, live: null });
-  return c.json((await attach(c, [shape({ ...row, status: "draft", live: null, pending: false, publishedAt: null, revisedAt: null, translationGroup: null })]))[0], 201);
+  return c.json((await attach(c, [shape({ ...row, status: "draft", live: null, pending: false, publishedAt: null, revisedAt: null, translationGroup: null, basedOn: null })]))[0], 201);
 });
 
 app.put("/entries/:id", async (c) => {
@@ -557,6 +562,31 @@ app.get("/entries/:id/translations", async (c) => {
   return c.json(list.map((e) => ({ ...e, behind: behind.has(e.id) })));
 });
 
+const originalOf = async (c: { env: Env["Bindings"] }, group: string, def: string) => (await db(c).select().from(entries).where(and(or(eq(entries.translationGroup, group), eq(entries.id, group)), eq(entries.locale, def))))[0];
+
+// What changed in the default language since a translation was made (or last marked up to date): the original now against the original then.
+// The original then is the `before` of its first save after that moment (a couple of seconds' grace so the save that made it isn't counted). shortcut: saves within those seconds of each other count as one.
+app.get("/entries/:id/source-changes", async (c) => {
+  const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
+  const langs = await loadLocales(c.env.DB);
+  const orig = row && langs && (await originalOf(c, row.translationGroup ?? row.id, langs.default));
+  if (!row || !orig || orig.id === row.id) return c.json({ error: "This isn't a translation." }, 404);
+  const [col] = await db(c).select().from(collections).where(eq(collections.key, row.collection));
+  const since = (row.basedOn ?? row.updatedAt).getTime() + 2000;
+  const [first] = await db(c).select().from(activity).where(and(eq(activity.entryId, orig.id), sql`${activity.before} is not null`, sql`${activity.at} >= ${since}`)).orderBy(asc(activity.at)).limit(1);
+  return c.json({ changes: col && first?.before ? fieldChanges(col.fields, first.before.data, orig.data) : [], original: orig.id });
+});
+
+// "This is up to date": the person has read the original's latest version and the translation says the same.
+app.post("/entries/:id/reviewed", async (c) => {
+  const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
+  const langs = await loadLocales(c.env.DB);
+  const orig = row && langs && (await originalOf(c, row.translationGroup ?? row.id, langs.default));
+  if (!row || !orig || orig.id === row.id) return c.json({ error: "This isn't a translation." }, 404);
+  await db(c).update(entries).set({ basedOn: orig.updatedAt }).where(eq(entries.id, row.id));
+  return c.body(null, 204);
+});
+
 // A new version in another language: a draft that starts as a copy, to be rewritten. Its slug is the same if that is free in the language.
 app.post("/entries/:id/translate", async (c) => {
   const [src] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
@@ -567,7 +597,7 @@ app.post("/entries/:id/translate", async (c) => {
   const have = await db(c).select({ slug: entries.slug, id: entries.id, locale: entries.locale, group: entries.translationGroup }).from(entries).where(and(eq(entries.collection, src.collection), or(eq(entries.locale, to), eq(entries.translationGroup, group))));
   if (have.some((e) => e.locale === to && (e.group ?? e.id) === group)) return c.json({ error: `This already has a version in ${to}.` }, 409);
   const slug = have.some((e) => e.locale === to && e.slug === src.slug) ? nextFreeSlug(src.slug, have.filter((e) => e.locale === to).map((e) => e.slug)) : src.slug;
-  const row = { id: crypto.randomUUID(), collection: src.collection, slug, data: src.data, keepCase: src.keepCase, locale: to, translationGroup: group, updatedAt: new Date() };
+  const row = { id: crypto.randomUUID(), collection: src.collection, slug, data: src.data, keepCase: src.keepCase, locale: to, translationGroup: group, updatedAt: new Date(), basedOn: (await originalOf(c, group, langs.default))?.updatedAt ?? src.updatedAt };
   await db(c).batch([db(c).update(entries).set({ translationGroup: group }).where(eq(entries.id, src.id)), db(c).insert(entries).values(row)]);
   await log(c, { action: "entry.create", collection: row.collection, entryId: row.id, label: await labelOf(c, row), detail: `${to} version of ${src.slug}` });
   await indexEntry(c, { ...row, live: null } as never);

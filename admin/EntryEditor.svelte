@@ -231,6 +231,17 @@
   function closeView() {
     if (settleCase) { const done = settleCase; settleCase = null; view = null; done(null); return; }
     const go = !id && createdId; view = null; if (go) location.hash = `#/${collection}/${createdId}`; }
+  async function seeSource() {
+    if (!id) return;
+    try {
+      const r = await api.sourceChanges(id);
+      view = { stage: "review", readonly: true, title: `What changed in ${langName(store.locales?.default ?? "")}`, status: "Since this version was made, or last marked up to date.", changes: r.changes, empty: "No change to the fields was found. The original was saved without changing its content." };
+    } catch (e) { toast((e as Error).message); }
+  }
+  async function markReviewed() {
+    if (!id) return;
+    try { await api.reviewed(id); translations = await api.translations(id); toast("Marked up to date"); } catch (e) { toast((e as Error).message); }
+  }
   function toList() { view = null; location.hash = `#/${collection}`; }
 
   // Publishing: review what will change against the live version, then confirm. Open edits are saved first.
@@ -329,7 +340,7 @@
           {:else if translations}<button type="button" class="lang add" onclick={() => translate(l)}>Add {langName(l)}</button>{/if}
         {/each}
         {#if translations?.find((x) => x.id === id)?.behind}{@const orig = translations.find((x) => x.locale === store.locales?.default)}
-          <p class="notice behind">The {langName(store.locales?.default ?? "")} version was saved after this one{#if orig}. <a href="#/{collection}/{orig.id}">Open it</a>{/if}. Saving this one clears the note once it says the same.</p>
+          <p class="notice behind">The {langName(store.locales?.default ?? "")} version was saved after this one was made{#if orig} (<a href="#/{collection}/{orig.id}">open it</a>){/if}. <button type="button" class="ghost" onclick={seeSource}>See what changed</button> <button type="button" class="ghost" onclick={markReviewed}>This is up to date</button></p>
         {/if}
       {:else}
         <label class="inline">Language <select bind:value={locale}>{#each store.locales.list as l (l)}<option value={l}>{langName(l)}</option>{/each}</select></label>
