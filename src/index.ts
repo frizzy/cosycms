@@ -59,13 +59,14 @@ async function queueAutoDeploy(env: Env["Bindings"]) {
 }
 const log = async (c: { env: Env["Bindings"]; get(k: "user"): Env["Variables"]["user"] }, e: Event) => {
   await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, e);
-  if (AFFECTS_SITE.has(e.action)) {
-    await queueAutoDeploy(c.env).catch(() => {});
-    // Don't wait for the next minute's tick: look again just after the wait ends (a later change moves the time, and its own look finds it due).
-    // shortcut: on Cloudflare a request's background work is cut at about 30s, so a slow deploy started this way can be left to the next tick, which picks it up.
-    try { (c as unknown as { executionCtx: ExecutionContext }).executionCtx.waitUntil(new Promise((r) => setTimeout(r, AUTO_DELAY_MS + 500)).then(() => tick(c.env)).catch(() => {})); } catch { /* no request context (tests): the tick does it */ }
-  }
+  if (AFFECTS_SITE.has(e.action)) await autoDeploy(c);
 };
+async function autoDeploy(c: { env: Env["Bindings"] }) {
+  await queueAutoDeploy(c.env).catch(() => {});
+  // Don't wait for the next minute's tick: look again just after the wait ends (a later change moves the time, and its own look finds it due).
+  // shortcut: on Cloudflare a request's background work is cut at about 30s, so a slow deploy started this way can be left to the next tick, which picks it up.
+  try { (c as unknown as { executionCtx: ExecutionContext }).executionCtx.waitUntil(new Promise((r) => setTimeout(r, AUTO_DELAY_MS + 500)).then(() => tick(c.env)).catch(() => {})); } catch { /* no request context (tests): the tick does it */ }
+}
 /** What an entry is called in the history: its title if the collection has one, else its slug. */
 async function labelOf(c: { env: Env["Bindings"] }, e: { collection: string; slug: string; data: Record<string, unknown> }) {
   const [col] = await db(c).select().from(collections).where(eq(collections.key, e.collection));
@@ -614,6 +615,7 @@ async function publishRow(c: { env: Env["Bindings"] }, row: Row, who: { email: s
   const [res] = await db(c).update(entries).set({ live: { slug: row.slug, data: ok.value.data }, status: "published", pending: false, publishedAt: row.publishedAt ?? row.publishAt ?? now, revisedAt: now }).where(eq(entries.id, row.id)).returning();
   await indexEntry(c, res); // the published version counts as a use of what it points at
   await logActivity(c.env.DB, who, { action: "entry.publish", collection: res.collection, entryId: res.id, label: await labelOf(c, res), detail: (row.live ? "changes" : "first time") + via });
+  if (via !== " (scheduled)") await autoDeploy(c); // a scheduled publish deploys by itself
   return { res };
 }
 

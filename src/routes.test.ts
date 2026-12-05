@@ -504,6 +504,11 @@ test("a channel set to deploy by itself: publishing queues one deploy for a burs
     const log = ((await call("GET", "/activity")).body.items as { action: string; detail: string }[]).find((a) => a.action === "deploy");
     assert.match(log?.detail ?? "", /automatic/);
     due(); await tick(); assert.equal(pings.length, 1, "nothing new, no ping");
+    await call("PUT", `/entries/${two}`, { collection: "posts", slug: "two", data: { title: "Two again" } });
+    assert.equal(queued().filter((q) => q.runAt > 0).length, 0, "saving a draft isn't a site change");
+    await call("POST", `/entries/${two}/publish`);
+    assert.equal(queued().filter((q) => q.runAt > 0).length, 1, "a publish by itself queues the deploy");
+    due(); await tick(); assert.equal(pings.length, 2);
     await call("PUT", "/settings", { liveAuto: false }); await call("POST", `/entries/${two}/unpublish`);
     assert.equal(queued().filter((q) => q.runAt > 0).length, 0, "switched off: nothing is queued");
   } finally { globalThis.fetch = real; }
