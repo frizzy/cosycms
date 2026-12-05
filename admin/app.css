@@ -65,6 +65,7 @@ input[aria-invalid="true"] { border-color:var(--danger); box-shadow:0 0 0 3px va
 input:disabled, select:disabled { opacity:.6; background:var(--bg); }
 input[type=checkbox], input[type=radio] { width:1.05rem; height:1.05rem; padding:0; accent-color:var(--accent); justify-self:start; }
 label.check { display:flex; align-items:center; gap:.45rem; font-weight:400; width:auto; }
+label.check:has(> small) { flex-wrap:wrap; } label.check > small { flex-basis:100%; margin-left:1.5rem; } /* a hint goes under its label, in line with the text, not squeezed beside it */
 .checks { display:flex; flex-wrap:wrap; gap:.4rem 1.2rem; }
 .inline { display:flex; align-items:center; gap:1rem; flex-wrap:wrap; }
 .inline input:not([type=checkbox]) { width:auto; }
