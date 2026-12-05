@@ -78,6 +78,41 @@ const TOOLS: Tool[] = [
       for (const k of Object.keys(data)) if (data[k] === null) delete data[k];
       return call("PUT", `/api/entries/${encodeURIComponent(a.id)}`, { collection: old.body.collection, slug: a.slug ?? old.body.slug, data });
     } },
+  { name: "list_translations", hint: "read", description: "The language versions of one page: for each its id, language, slug, state (draft or published) and `behind`, true when the default-language version was saved after this one was made, so it may need updating. Give the id of any of them.",
+    properties: { id: { type: "string" } }, required: ["id"],
+    async run(a, call) {
+      const r = await call("GET", `/api/entries/${encodeURIComponent(a.id)}/translations`);
+      return r.ok ? { ok: true, body: r.body.map((t: any) => ({ id: t.id, locale: t.locale, slug: t.slug, state: t.status === "draft" ? "draft" : t.pending ? "edited" : "published", behind: t.behind })) } : r;
+    } },
+  { name: "translate_entry", hint: "write", description: "Add a language version of a page: a new draft in `locale` that starts as a copy of this one, to be rewritten with update_entry. Fails if that language already has a version. Returns the new entry's id.",
+    properties: { id: { type: "string", description: "The entry to translate (normally the default-language one)" }, locale: { type: "string", description: "Language code, one of the site's languages" } }, required: ["id", "locale"],
+    async run(a, call) {
+      const r = await call("POST", `/api/entries/${encodeURIComponent(a.id)}/translate`, { locale: a.locale });
+      return r.ok ? { ok: true, body: { id: r.body.id, locale: r.body.locale, slug: r.body.slug, state: "draft" } } : r;
+    } },
+  { name: "source_changes", hint: "read", description: "What changed in the default-language version since this translation was made or last marked up to date, field by field. Read it before updating a translation that list_translations reports as behind. Marking a translation up to date is left to a person in the admin.",
+    properties: { id: { type: "string", description: "The translation's id" } }, required: ["id"],
+    async run(a, call) {
+      const r = await call("GET", `/api/entries/${encodeURIComponent(a.id)}/source-changes`);
+      if (!r.ok) return r;
+      const diff = (c: any) => c.kind === "value" ? { field: c.key, label: c.label, before: c.before, after: c.after }
+        : c.kind === "list" ? { field: c.key, label: c.label, added: c.added, removed: c.removed }
+        : c.kind === "lines" ? { field: c.key, label: c.label, changes: c.lines.filter((l: any) => l.t === "add" || l.t === "del").map((l: any) => (l.t === "add" ? "+ " : "- ") + l.s) }
+        : { field: c.key, label: c.label, note: c.note };
+      return { ok: true, body: { original: r.body.original, changes: r.body.changes.map(diff) } };
+    } },
+  { name: "list_activity", hint: "read", description: "The history, newest first: who changed what and when (saves, publishes, deploys, settings). Give `entry` to see one entry's history. The person can undo and compare versions in the admin.",
+    properties: { entry: { type: "string", description: "An entry id, to narrow it to that entry" }, limit: { type: "number", description: "How many (default 25, at most 100)" } },
+    async run(a, call) {
+      const r = await call("GET", `/api/activity?limit=${Math.min(Math.max(Number(a.limit) || 25, 1), 100)}${a.entry ? `&entry=${encodeURIComponent(a.entry)}` : ""}`);
+      return r.ok ? { ok: true, body: { total: r.body.total, items: r.body.items.map((x: any) => ({ at: x.at, who: x.actor, via: x.via ?? undefined, action: x.action, collection: x.collection ?? undefined, entry: x.entryId ?? undefined, label: x.label ?? undefined, detail: x.detail ?? undefined })) } } : r;
+    } },
+  { name: "list_scheduled", hint: "read", description: "What is waiting to happen: entries set to go live or come down at a time, and deploys queued by automatic mode (those only when the caller is an owner), with the time and whether the last try failed.",
+    properties: {},
+    async run(_a, call) {
+      const r = await call("GET", "/api/schedule");
+      return r.ok ? { ok: true, body: r.body.map((j: any) => ({ kind: j.kind, at: j.at, status: j.status, error: j.error ?? undefined, entry: j.entry ?? undefined })) } : r;
+    } },
   { name: "delete_entry", hint: "destroy", description: "Delete an entry. Refused while other entries still use it.", properties: { id: { type: "string" } }, required: ["id"], run: (a, call) => call("DELETE", `/api/entries/${encodeURIComponent(a.id)}`) },
 ];
 

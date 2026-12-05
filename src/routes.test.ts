@@ -526,3 +526,26 @@ test("an automatic deploy that keeps failing is retried, then reported once per 
     assert.deepEqual(n.map((x) => [x.title, x.link]), [["Automatic deploy failed", "#/settings/publishing"]]);
   } finally { globalThis.fetch = real; }
 });
+
+test("MCP: translations, what changed in the original, history and the schedule can be read, and a translation can be added", async () => {
+  const { call, id, db } = await setup();
+  await call("PUT", "/settings/languages", { default: "en", list: ["en", "fr"] });
+  const tool = async (name: string, args: unknown) => {
+    const r = await call("POST", "/../mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }); // /api/../mcp
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    return { error: !!r.body.result.isError, data: JSON.parse(r.body.result.content[0].text) };
+  };
+  const made = await tool("translate_entry", { id, locale: "fr" });
+  assert.equal(made.data.locale, "fr"); assert.equal((await tool("translate_entry", { id, locale: "fr" })).error, true, "one version per language");
+  await tool("update_entry", { id: made.data.id, data: { title: "Bonjour" } });
+  await new Promise((r) => setTimeout(r, 5));
+  await tool("update_entry", { id, data: { title: "Hello again" } });
+  const list = (await tool("list_translations", { id })).data;
+  assert.deepEqual(list.map((t: { locale: string; behind: boolean }) => [t.locale, t.behind]).sort(), [["en", false], ["fr", true]]);
+  db.prepare("update entries set basedOn = basedOn - 10000 where id = ?").run(made.data.id);
+  const src = (await tool("source_changes", { id: made.data.id })).data;
+  assert.equal(src.original, id); assert.equal(src.changes[0].field, "title"); assert.equal(src.changes[0].after, "Hello again");
+  const hist = (await tool("list_activity", { entry: id, limit: 5 })).data;
+  assert.ok(hist.items.some((x: { action: string }) => x.action === "entry.save"));
+  assert.ok(Array.isArray((await tool("list_scheduled", {})).data));
+});
