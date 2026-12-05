@@ -7,6 +7,8 @@ import type { TemplateDef } from "../src/templates";
 
 export type SavedView = { name: string; q: string; filter: string; locale: string; sort: string; dir: "asc" | "desc" };
 export type Locales = { default: string; list: string[] } | null; // the site's languages; null = none set up
+export type ModelConnection = { id: string; name: string; provider: string; baseUrl: string; model: string; hasKey?: boolean };
+export type ModelSettings = { connections: ModelConnection[]; tasks: Record<string, string>; providers: Record<string, { label: string; base: string; needsKey: boolean }>; taskList: { key: string; label: string; hint: string }[] };
 export type Translation = { id: string; locale: string; slug: string; status: "draft" | "published"; pending: boolean; behind: boolean }; // behind: the default language's version was saved after this one
 export type Entry = {
   id: string; collection: string; slug: string;
@@ -118,6 +120,9 @@ export const api = {
   locales: () => call<Locales>("/locales"),
   saveLocales: (l: Locales) => call<Locales>("/settings/languages", { method: "PUT", body: JSON.stringify(l) }),
   translations: (id: string) => call<Translation[]>(`/entries/${id}/translations`),
+  models: () => call<ModelSettings>("/settings/models"),
+  saveModels: (b: { connections: (ModelConnection & { apiKey?: string })[]; tasks: Record<string, string> }) => call<Pick<ModelSettings, "connections" | "tasks">>("/settings/models", { method: "PUT", body: JSON.stringify({ ...b, connections: b.connections.map(({ hasKey: _, ...c }) => c) }) }),
+  testModel: (c: { id?: string; provider: string; baseUrl: string; apiKey?: string }) => call<{ models: string[] }>("/settings/models/test", { method: "POST", body: JSON.stringify(c) }),
   sourceChanges: (id: string) => call<{ changes: Change[]; original: string }>(`/entries/${id}/source-changes`),
   reviewed: (id: string) => call<void>(`/entries/${id}/reviewed`, { method: "POST" }),
   translate: (id: string, locale: string) => call<Entry>(`/entries/${id}/translate`, { method: "POST", body: JSON.stringify({ locale }) }),

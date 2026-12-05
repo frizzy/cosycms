@@ -30,6 +30,7 @@ import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts
 import type { Target } from "./targets.ts";
 import { accountRoutes, authRoutes, humanOnly, ownerOnly, requireAuth } from "./auth.ts";
 import { mcpHandler } from "./mcp.ts";
+import { PROVIDERS, TASKS, connectionKey, listModels, loadModels, saveModels } from "./models.ts";
 
 type Env = { Bindings: { DB: D1Database; BLOBS: R2Bucket; SETTINGS_KEY?: string; GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPO?: string; GITHUB_BRANCH?: string; GITHUB_DIR?: string; TICK_TOKEN?: string }; Variables: { user: { id: string; email: string; role: "owner" | "member"; app?: boolean; via?: string } } };
 const app = new Hono<Env>().basePath("/api");
@@ -965,6 +966,33 @@ app.delete("/settings/content-tokens/:id", humanOnly, ownerOnly, async (c) => {
   await revokeToken(c.env.DB, c.req.param("id"));
   await log(c, { action: "settings.save", label: "Content token", detail: "revoked" });
   return c.body(null, 204);
+});
+
+// Language model connections and which one does which job (src/models.ts). Settings only: nothing calls a model yet. Keys never come back out.
+const ModelSettings = z.object({
+  connections: z.array(z.object({
+    id: z.string().regex(/^[A-Za-z0-9-]{1,40}$/), name: z.string().trim().min(1).max(60), provider: z.enum(Object.keys(PROVIDERS) as [keyof typeof PROVIDERS]),
+    baseUrl: z.union([z.literal(""), z.url({ protocol: /^https?$/ })]), model: z.string().trim().min(1).max(100), apiKey: z.string().trim().max(500).optional(),
+  })).max(20),
+  tasks: z.record(z.string(), z.string()),
+});
+app.get("/settings/models", humanOnly, ownerOnly, async (c) => c.json({ ...(await loadModels(c.env.DB)), providers: PROVIDERS, taskList: TASKS }));
+app.put("/settings/models", humanOnly, ownerOnly, async (c) => {
+  const input = ModelSettings.safeParse(await c.req.json().catch(() => null));
+  if (!input.success) return c.json({ error: "Each connection needs a name, a provider and a model; an address, if given, has to be a web address." }, 400);
+  try { await saveModels(c.env.DB, c.env, input.data); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
+  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Language models" }); // not `log`: this doesn't change the site, so it shouldn't queue a deploy
+  return c.json(await loadModels(c.env.DB));
+});
+// Tries a connection (saved, or as typed in the form) and returns the models it offers.
+app.post("/settings/models/test", humanOnly, ownerOnly, async (c) => {
+  const b = z.object({ id: z.string().optional(), provider: z.enum(Object.keys(PROVIDERS) as [keyof typeof PROVIDERS]), baseUrl: z.string().max(300), apiKey: z.string().max(500).optional() }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: "Pick a provider." }, 400);
+  try {
+    const apiKey = b.data.apiKey || (b.data.id ? await connectionKey(c.env.DB, c.env, b.data.id) : undefined);
+    if (PROVIDERS[b.data.provider].needsKey && !apiKey) return c.json({ error: "Enter the API key to test it." }, 400);
+    return c.json({ models: await listModels({ ...b.data, apiKey }) });
+  } catch (e) { return c.json({ error: (e as Error).message }, 400); }
 });
 
 app.put("/settings", ownerOnly, async (c) => {

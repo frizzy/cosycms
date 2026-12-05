@@ -12,6 +12,7 @@
   import ContentApiSettings from "./ContentApiSettings.svelte";
   import ProfileSettings from "./ProfileSettings.svelte";
   import AppearanceSettings from "./AppearanceSettings.svelte";
+  import ModelSettings from "./ModelSettings.svelte";
   import { settingsTabs } from "./settingsTabs";
 
   let { section }: { section?: string } = $props();
@@ -28,6 +29,7 @@
 {:else if current === "notifications"}<NotifySettings />
 {:else if current === "search"}<SearchSettings />
 {:else if current === "languages"}<LanguageSettings />
+{:else if current === "models"}<ModelSettings />
 {:else if current === "history"}<HistorySettings />
 {:else if current === "content-api"}<ContentApiSettings />
 {:else if current === "backups"}<BackupSettings />

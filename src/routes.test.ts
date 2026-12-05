@@ -549,3 +549,34 @@ test("MCP: translations, what changed in the original, history and the schedule 
   assert.ok(hist.items.some((x: { action: string }) => x.action === "entry.save"));
   assert.ok(Array.isArray((await tool("list_scheduled", {})).data));
 });
+
+test("model connections: saved with sealed keys that never come back, assigned to tasks, tried against the provider; owners only", async () => {
+  const { call, member, db } = await setup(), real = globalThis.fetch, seen: { url: string; headers: Record<string, string> }[] = [];
+  globalThis.fetch = (async (u: string, o?: { headers?: Record<string, string> }) => {
+    seen.push({ url: String(u), headers: o?.headers ?? {} });
+    return String(u).includes("/api/tags") ? Response.json({ models: [{ name: "llama3.2" }, { name: "gemma3" }] }) : String(u).includes("anthropic") ? Response.json({ data: [{ id: "claude-x" }] }) : new Response("no", { status: 401 });
+  }) as never;
+  try {
+    const a = { id: "a1", name: "Claude", provider: "anthropic", baseUrl: "", model: "claude-x", apiKey: "sk-ant-secret" }, o = { id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434", model: "llama3.2" };
+    assert.equal((await call("PUT", "/settings/models", { connections: [{ ...a, apiKey: undefined }], tasks: {} })).status, 400, "Anthropic needs a key");
+    assert.equal((await call("PUT", "/settings/models", { connections: [{ ...o, provider: "compatible", baseUrl: "" }], tasks: {} })).status, 400, "an OpenAI-compatible server needs an address");
+    const saved = await call("PUT", "/settings/models", { connections: [a, o], tasks: { translate: "o1", summary: "a1", alt: "gone", bogus: "a1" } });
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.deepEqual(saved.body.tasks, { translate: "o1", summary: "a1" }, "unknown tasks and missing connections are dropped");
+    assert.deepEqual(saved.body.connections.map((c: { hasKey: boolean }) => c.hasKey), [true, false]);
+    assert.ok(!JSON.stringify(saved.body).includes("sk-ant-secret"), "the key is never returned");
+    const stored = (db.prepare("select value from settings where key = 'models.key.a1'").get() as { value: string }).value;
+    assert.match(stored, /^enc:v1:/, "and stored sealed");
+    // Saving without a key keeps the one it has; removing a connection removes its key and its assignments.
+    assert.equal((await call("PUT", "/settings/models", { connections: [{ ...a, apiKey: undefined, name: "Claude 2" }], tasks: { translate: "a1" } })).body.connections[0].hasKey, true);
+    assert.equal((db.prepare("select count(*) as n from settings where key like 'models.key.%'").get() as { n: number }).n, 1);
+    // Testing: the saved key is used, the model list comes back, and a refusal is said plainly.
+    assert.deepEqual((await call("POST", "/settings/models/test", { id: "a1", provider: "anthropic", baseUrl: "" })).body.models, ["claude-x"]);
+    assert.equal(seen.at(-1)!.headers["x-api-key"], "sk-ant-secret");
+    assert.deepEqual((await call("POST", "/settings/models/test", { provider: "ollama", baseUrl: "http://10.0.0.5:11434/" })).body.models, ["gemma3", "llama3.2"]);
+    assert.equal(seen.at(-1)!.url, "http://10.0.0.5:11434/api/tags");
+    const bad = await call("POST", "/settings/models/test", { provider: "openai", baseUrl: "", apiKey: "sk-nope" });
+    assert.equal(bad.status, 400); assert.match(bad.body.error, /refused/);
+    assert.equal((await call("GET", "/settings/models", undefined, member)).status, 403, "owners only");
+  } finally { globalThis.fetch = real; }
+});
