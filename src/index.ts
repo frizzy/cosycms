@@ -163,7 +163,7 @@ app.get("/blobs/:file", async (c) => {
   } });
 });
 
-app.get("/collections", async (c) => c.json(await db(c).select().from(collections).orderBy(collections.label)));
+app.get("/collections", async (c) => c.json(await db(c).select().from(collections).orderBy(collections.position, collections.label)));
 
 const unknownTargets = async (c: { env: Env["Bindings"] }, own: string, fields: Field[]) => {
   const known = new Set((await db(c).select({ key: collections.key }).from(collections)).map((r) => r.key));
@@ -253,11 +253,22 @@ app.post("/collections", ownerOnly, async (c) => {
   if (!input.success) return c.json(input.error.flatten(), 400);
   const bad = [...await unknownTargets(c, input.data.key, input.data.fields), ...await thumbProblems(c, input.data.key, input.data)];
   if (bad.length) return c.json({ error: bad.join("; ") }, 400);
-  const row = { ...input.data, updatedAt: new Date() };
+  const [{ last }] = await db(c).select({ last: sql<number>`coalesce(max(${collections.position}), -1)` }).from(collections);
+  const row = { ...input.data, position: last + 1, updatedAt: new Date() };
   try { await db(c).insert(collections).values(row); }
   catch (e) { if (isConflict(e)) return c.json({ error: "a collection with that key already exists" }, 409); throw e; }
   await log(c, { action: "collection.save", collection: row.key, label: row.label, detail: "created" });
   return c.json(row, 201);
+});
+
+// The menu order: every collection key, first to last.
+app.post("/collections/order", ownerOnly, async (c) => {
+  const body = z.object({ keys: z.array(z.string()).max(500) }).safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json(body.error.flatten(), 400);
+  const have = (await db(c).select({ key: collections.key }).from(collections)).map((r) => r.key);
+  if (have.length !== body.data.keys.length || have.some((k) => !body.data.keys.includes(k))) return c.json({ error: "give every collection once" }, 400);
+  await c.env.DB.batch(body.data.keys.map((k, i) => c.env.DB.prepare("UPDATE collections SET position = ? WHERE key = ?").bind(i, k)));
+  return c.body(null, 204);
 });
 
 app.put("/collections/:key", ownerOnly, async (c) => {

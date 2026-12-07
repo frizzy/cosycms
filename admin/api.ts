@@ -132,6 +132,7 @@ export const api = {
   collections: () => call<Collection[]>("/collections"),
   createCollection: (c: CollectionInput) => call<Collection>("/collections", { method: "POST", body: JSON.stringify(c) }),
   updateCollection: (key: string, c: CollectionInput) => call<Collection>(`/collections/${key}`, { method: "PUT", body: JSON.stringify(c) }),
+  orderCollections: (keys: string[]) => call<void>("/collections/order", { method: "POST", body: JSON.stringify({ keys }) }),
   deleteCollection: (key: string) => call<void>(`/collections/${key}`, { method: "DELETE" }),
   siteUrl: () => call<{ url: string; previewUrl: string; preview: boolean; deploy: boolean; auto: boolean }>("/settings/site"),
   saveSiteUrl: (url: string, previewUrl: string) => call<void>("/settings/site", { method: "PUT", body: JSON.stringify({ url, previewUrl }) }),

@@ -81,6 +81,13 @@
     if (store.me?.role !== "owner") return;
     api.authInfo().then((i) => (store.signIn = i.providers.length), () => {});
   });
+  let reordering = $state(false);
+  async function move(i: number, by: -1 | 1) {
+    const list = [...store.collections], [c] = list.splice(i, 1);
+    list.splice(i + by, 0, c);
+    const before = store.collections; store.collections = list;
+    try { await api.orderCollections(list.map((x) => x.key)); } catch (e) { store.collections = before; toast((e as Error).message, "error"); }
+  }
   async function signOut() { await api.logout(); store.collections = []; store.loaded = false; store.me = null; }
   const [a, b] = $derived(hash.replace(/^#\/?/, "").split("/"));
   const col = $derived(store.collections.find((c) => c.key === a));
@@ -133,10 +140,17 @@
           <a href="#/settings/{t.id}" class:active={t.id === (b ?? settingsTabs(owner)[0].id)}>{t.label}{#if t.id === "signin" && owner && store.signIn === 0} <span class="dot" title="Needs setup"></span>{/if}</a>
         {/each}
       {:else}
-        <div class="navhead"><span>Collections</span>{#if owner}<a href="#/collections/new" class="icon-btn" aria-label="New collection" title="New collection"><PlusIcon /></a>{/if}</div>
-        {#each store.collections as c (c.key)}
+        <div class="navhead"><span>Collections</span>{#if owner}<span class="navtools">{#if store.collections.length > 1}<button type="button" class="ghost" onclick={() => (reordering = !reordering)} aria-pressed={reordering} title="Change the order of the collections">{reordering ? "Done" : "Order"}</button>{/if}<a href="#/collections/new" class="icon-btn" aria-label="New collection" title="New collection"><PlusIcon /></a></span>{/if}</div>
+        {#each store.collections as c, i (c.key)}
           {@const n = (store.counts[c.key]?.drafts ?? 0) + (store.counts[c.key]?.edited ?? 0)}
+        {#if reordering}
+          <div class="navrow ordering"><span class="grow">{c.label}</span>
+            <button type="button" class="icon-btn" aria-label="Move {c.label} up" disabled={i === 0} onclick={() => move(i, -1)}>▲</button>
+            <button type="button" class="icon-btn" aria-label="Move {c.label} down" disabled={i === store.collections.length - 1} onclick={() => move(i, 1)}>▼</button>
+          </div>
+        {:else}
         <a href="#/{c.key}" class:active={c.key === a}>{c.label}{#if n}<span class="badge" title="{store.counts[c.key].drafts} draft{store.counts[c.key].drafts === 1 ? "" : "s"}, {store.counts[c.key].edited} edited">{n}</span>{/if}</a>
+        {/if}
         {/each}
         <div class="navgap"></div>
         <a href="#/schedule" class="navrow" class:active={a === "schedule"}><ClockIcon size={18} />Schedule</a>

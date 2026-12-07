@@ -819,3 +819,13 @@ test("calendar publish dates: entries of the chosen collections that went live i
   assert.deepEqual((await call("GET", `/schedule/published?from=${encodeURIComponent(new Date(Date.now() + 86400000).toISOString())}&to=${encodeURIComponent(new Date(Date.now() + 2 * 86400000).toISOString())}&collections=posts`)).body, [], "outside the range");
   assert.equal((await call("GET", "/schedule/published?collections=posts")).status, 400);
 });
+
+test("collections come in the menu order and it can be changed", async () => {
+  const { call } = testEnv();
+  for (const [key, label] of [["b", "Beta"], ["a", "Alpha"], ["c", "Gamma"]]) await call("POST", "/collections", { key, label, fields: [{ key: "t", label: "T", type: "text" }] });
+  const keys = async () => (await call("GET", "/collections")).body.map((x: { key: string }) => x.key);
+  assert.deepEqual(await keys(), ["b", "a", "c"]); // new ones go last
+  assert.equal((await call("POST", "/collections/order", { keys: ["c", "a", "b"] })).status, 204);
+  assert.deepEqual(await keys(), ["c", "a", "b"]);
+  assert.equal((await call("POST", "/collections/order", { keys: ["c", "a"] })).status, 400); // must name every collection
+});

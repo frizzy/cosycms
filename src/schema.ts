@@ -57,6 +57,7 @@ export const collections = sqliteTable("collections", {
   dates: integer({ mode: "boolean" }).notNull().default(false), // entries have publish dates: a go-live time they can be scheduled with, and publishedAt / revisedAt written into the published file
   stats: integer({ mode: "boolean" }).notNull().default(false), // the published file carries wordCount and readingTime (see src/stats.ts)
   fields: text({ mode: "json" }).$type<Field[]>().notNull(),
+  position: integer().notNull().default(0), // order in the menu
   updatedAt: integer({ mode: "timestamp_ms" }).notNull(),
 });
 
