@@ -524,3 +524,9 @@ nav .ordering .icon-btn { width:1.9rem; height:1.9rem; font-size:.7rem; margin:0
 .spin { flex:none; width:.95rem; height:.95rem; border:2px solid var(--line-strong, var(--line)); border-top-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite; }
 @keyframes spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation-duration:2.5s; } }
+/* People list: avatar, name over email and role, actions on the right (they wrap under the name on a narrow screen) */
+ul.people { list-style:none; margin:0; padding:0; display:grid; }
+ul.people li { display:flex; align-items:center; gap:.9rem; flex-wrap:wrap; padding:.8rem 0; border-top:1px solid var(--line); } ul.people li:first-child { border-top:0; }
+ul.people .avatar { flex:none; width:36px; height:36px; border-radius:50%; } ul.people svg:not(.avatar) { flex:none; width:36px; height:36px; padding:7px; }
+ul.people .who { flex:1 1 14rem; min-width:0; display:grid; gap:.1rem; } ul.people .who strong, ul.people .who small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+ul.people .acts { display:flex; gap:.4rem; flex-wrap:wrap; margin-left:auto; } ul.people .acts button { padding:.35rem .75rem; font-size:.85rem; }

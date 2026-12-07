@@ -31,14 +31,20 @@
   <p class="hint" aria-live="polite">{#if error}<span class="error">{error}</span>{/if}</p>
   {#if link}<p>Send this link (valid 7 days, works once): <input readonly value={link} onfocus={(e) => e.currentTarget.select()} /></p>
     <p class="muted">They can also just sign in with a provider from <a href="#/settings/signin">Sign-in</a> using this email.</p>{/if}
-  {#each people as p (p.id)}
-    <div class="inline">
-      <span style="flex:1" class="actor"><Avatar avatar={p.avatar} size={22} /><strong>{p.name || p.email}</strong> <small class="muted">{p.name ? `${p.email} · ` : ""}{p.role}{p.hasPassword ? "" : " · invited, no password yet"}</small></span>
-      <button type="button" class="ghost" onclick={() => reinvite(p)}>New password link</button>
-      {#if p.id !== store.me?.id}
-        <button type="button" class="ghost" onclick={() => setRole(p, p.role === "owner" ? "member" : "owner")}>{p.role === "owner" ? "Make member" : "Make owner"}</button>
-        <button type="button" class="danger" onclick={() => removePerson(p)}>Remove</button>
-      {/if}
-    </div>
-  {/each}
+  <ul class="people">
+    {#each people as p (p.id)}
+      <li>
+        <Avatar avatar={p.avatar} size={36} />
+        <div class="who"><strong>{p.name || p.email}</strong>
+          <small class="muted">{p.name ? `${p.email} · ` : ""}{p.role}{p.hasPassword ? "" : " · invited, no password yet"}</small></div>
+        <div class="acts">
+          <button type="button" class="ghost" onclick={() => reinvite(p)}>New password link</button>
+          {#if p.id !== store.me?.id}
+            <button type="button" class="ghost" onclick={() => setRole(p, p.role === "owner" ? "member" : "owner")}>{p.role === "owner" ? "Make member" : "Make owner"}</button>
+            <button type="button" class="danger" onclick={() => removePerson(p)}>Remove</button>
+          {/if}
+        </div>
+      </li>
+    {/each}
+  </ul>
 </section>
