@@ -129,6 +129,26 @@
   const toggle = (e: Entry) => { const ids = idsOf(e); sel = isPicked(e) ? sel.filter((x) => !ids.includes(x)) : [...new Set([...sel, ...ids])]; };
   const allShown = () => shown?.flatMap(idsOf) ?? [];
   const add = async (e: Entry, l: string) => { try { location.hash = `#/${collection}/${(await api.translate(e.id, l)).id}`; } catch (x) { error = (x as Error).message; } };
+  // Per-row actions, shown on hover. No question first: the toast has the Undo.
+  async function rowDo(e: Entry, action: "unpublish" | "delete") {
+    try {
+      const r = await api.bulk([e.id], action);
+      if (r.failed.length) { toast(r.failed[0].error, "error"); return; }
+      toast(`${verb[action]} “${label(e)}”${e.langs ? ` (${e.locale})` : ""}`, "ok", action === "delete" || !e.pending ? undo(action, [e.id], false) : undefined);
+      reload++; refreshCounts();
+    } catch (x) { toast((x as Error).message, "error"); }
+  }
+  async function rowCopy(e: Entry) {
+    try {
+      const src = await api.get(e.id), data = structuredClone($state.snapshot(src.data)) as Record<string, unknown>;
+      if (col.titleField && typeof data[col.titleField] === "string") data[col.titleField] = `${data[col.titleField]} (copy)`;
+      let s = `${src.slug}-copy`;
+      const free = await api.slugAvailable(collection, s, undefined, src.locale);
+      if (!free.available && free.suggestion) s = free.suggestion;
+      const n = await api.create({ collection, slug: s, data, ...(src.locale ? { locale: src.locale } : {}) });
+      refreshCounts(); toast("Duplicated as a draft"); location.hash = `#/${collection}/${n.id}`;
+    } catch (x) { toast((x as Error).message, "error"); }
+  }
   const verb = { publish: "Published", unpublish: "Unpublished", delete: "Deleted" } as const;
   async function bulk(action: "publish" | "unpublish" | "delete") {
     const n = sel.length, what = `${n} ${n === 1 ? "entry" : "entries"}`;
@@ -334,6 +354,11 @@
             {#if e.schedule}<span class="sched" class:failed={e.schedule.failed} title={soon(e)}><ClockIcon />{e.schedule.failed ? "Schedule failed" : when(e.schedule.at)}</span>{/if}
             {#if e.takeDown}<span class="sched" class:failed={e.takeDown.failed} title={off(e)}><ClockIcon />{e.takeDown.failed ? "Take-down failed" : "Off " + when(e.takeDown.at)}</span>{/if}
             {#if !schema.safeParse(e.data).success}<span class="warn" title="Doesn't match the current fields — open and fix it">⚠ needs attention</span>{/if}
+            <span class="rowacts">
+              <button type="button" aria-label="Duplicate {label(e)}" onclick={() => rowCopy(e)}>Duplicate</button>
+              {#if e.published}<button type="button" aria-label="Unpublish {label(e)}" onclick={() => rowDo(e, "unpublish")}>Unpublish</button>{/if}
+              <button type="button" class="danger" aria-label="Delete {label(e)}" onclick={() => rowDo(e, "delete")}>Delete</button>
+            </span>
           </div></td>
           <td class="c-status">{#if e.published}<span class:edited={e.pending} title={e.pending ? "Published, with changes in the draft that aren't live yet" : "Has a published version"}><LiveIcon />{e.pending ? "Edited" : "Published"}</span>{:else}Draft{/if}</td><td class="c-updated">{when(e.updatedAt)}</td>
         </tr>

@@ -108,6 +108,11 @@
   const headings = $derived.by(() => { tick; const out: { text: string; level: number; pos: number }[] = []; editor?.state.doc.descendants((n, pos) => { if (n.type.name === "heading") out.push({ text: n.textContent.trim() || "(empty heading)", level: Number(n.attrs.level), pos }); }); return out; });
   // Nest by level; a skipped level (H2 then H4) just nests one deep.
   const tree = $derived.by(() => { const root: Node[] = [], stack: Node[] = []; for (const h of headings) { const n: Node = { h, kids: [] }; while (stack.length && stack[stack.length - 1].h.level >= h.level) stack.pop(); (stack.length ? stack[stack.length - 1].kids : root).push(n); stack.push(n); } return root; });
+  // The heading the cursor is in or after, marked in the outline.
+  const here = $derived.by(() => { tick; const p = editor?.state.selection.from ?? 0; let at = -1; for (const h of headings) if (h.pos <= p) at = h.pos; return at; });
+  function openOutline() { olDlg.showModal(); olDlg.querySelector("[aria-current]")?.scrollIntoView({ block: "center" }); }
+  let toolbarEl = $state<HTMLElement>();
+  $effect(() => { if (!toolbarEl) return; const ro = new ResizeObserver(() => toolbarEl!.parentElement!.style.setProperty("--tbh", toolbarEl!.offsetHeight + "px")); ro.observe(toolbarEl); return () => ro.disconnect(); }); // a wrapped toolbar is taller: jumps clear it
   const jump = (pos: number) => { olDlg.close(); editor?.chain().focus().setTextSelection(pos + 1).run(); (editor?.view.nodeDOM(pos) as HTMLElement | null)?.scrollIntoView({ block: "start" }); };
 
   const isActive = (a: unknown) => { tick; return Array.isArray(a) ? editor?.isActive(a[0], a[1]) : editor?.isActive(a as string); };
@@ -203,7 +208,7 @@
 <div class="editor" class:readonly>
   {#if !readonly}
   <!-- mousedown preventDefault keeps focus (and the selection) in the editor when clicking buttons -->
-  <div class="toolbar" role="toolbar" tabindex="-1" onmousedown={(e) => e.preventDefault()}>
+  <div class="toolbar" bind:this={toolbarEl} role="toolbar" tabindex="-1" onmousedown={(e) => e.preventDefault()}>
     {#each buttons as b}
       <button type="button" title={b.title} class:on={isActive(b.active)} onclick={() => b.on(editor!.chain().focus()).run()}>{b.label}</button>
     {/each}
@@ -231,7 +236,7 @@
       </div>
     {/if}
     {#if headings.length >= 3}
-      <button type="button" aria-haspopup="dialog" onclick={() => olDlg.showModal()}>Outline</button>
+      <button type="button" aria-haspopup="dialog" onclick={openOutline}>Outline</button>
     {/if}
     <AiAction get={aiText} use={aiUse} field="the text" />
     <button type="button" class="md" title="View, edit or paste Markdown" aria-label="View, edit or paste Markdown" onclick={openMarkdown}><MarkdownIcon /></button>
@@ -241,7 +246,7 @@
 </div>
 
 {#snippet branch(nodes: Node[])}
-  <ul>{#each nodes as n (n.h.pos)}<li><button type="button" onclick={() => jump(n.h.pos)}>{n.h.text}</button>{#if n.kids.length}{@render branch(n.kids)}{/if}</li>{/each}</ul>
+  <ul>{#each nodes as n (n.h.pos)}<li><button type="button" class:here={n.h.pos === here} aria-current={n.h.pos === here ? "location" : undefined} onclick={() => jump(n.h.pos)}>{n.h.text}</button>{#if n.kids.length}{@render branch(n.kids)}{/if}</li>{/each}</ul>
 {/snippet}
 <dialog bind:this={olDlg} use:portal class="outline-dlg" aria-labelledby="ol-title">
   <header><h1 id="ol-title">Outline</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => olDlg.close()}>×</button></header>

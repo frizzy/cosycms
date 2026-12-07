@@ -302,11 +302,17 @@
     } catch (e) { view = { ...review, error: (e as Error).message }; }
   }
   async function unpublish() {
-    if (!id || !(await ask({ title: "Take this off the site?", message: `The draft stays. It comes off the site ${reaches()}.`, confirm: "Unpublish" }))) return;
+    if (!id) return;
+    // With draft changes the way back would publish them too, so that case keeps the question.
+    const same = !pending;
+    if (!same && !(await ask({ title: "Take this off the site?", message: `The draft has changes that aren't live. They stay in the draft. It comes off the site ${reaches()}.`, confirm: "Unpublish" }))) return;
     try {
       ({ published, pending, liveSlug, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt } = await api.unpublishEntry(id));
       liveSnap = null; refreshCounts();
-      view = { stage: "done", title: "Unpublished", status: `It comes off the site ${reaches()}. The draft stays.`, changes: [], empty: "" };
+      toast(`Unpublished. It comes off the site ${reaches()}.`, "ok", same ? { label: "Undo", run: async () => {
+        ({ published, pending, liveSlug, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt } = await api.publishEntry(id!));
+        liveSnap = nowSnap(); refreshCounts(); toast("Published again");
+      } } : undefined);
     } catch (e) { error = (e as Error).message; }
   }
   async function revert() {
@@ -331,7 +337,7 @@
     } catch (e) { error = (e as Error).message; }
   }
   async function remove() {
-    if (!id || !(await ask({ title: "Delete this entry?", message: "It moves to the Trash, where it can be restored for a while.", confirm: "Delete", danger: true }))) return;
+    if (!id) return; // no question: the Undo in the toast brings it back from the Trash
     error = "";
     try { await api.remove(id); } catch (e) { error = (e as Error).message; return; } // e.g. still used by another entry
     store.dirty = false; dropDraft();
