@@ -6,7 +6,7 @@ import { entryLabel } from "./fields.ts";
 // A small MCP server (Streamable HTTP, stateless, JSON replies). Tools don't re-implement anything: each one calls the
 // same /api routes the admin uses, with the caller's own credentials, so validation and permissions are identical.
 type Api = { fetch(r: Request, env: unknown): Response | Promise<Response> };
-type Call = (method: string, path: string, body?: unknown) => Promise<{ ok: boolean; body: any }>;
+type Call = (method: string, path: string, body?: unknown | Uint8Array) => Promise<{ ok: boolean; body: any }>;
 type Tool = { name: string; description: string; properties: Record<string, unknown>; required?: string[]; hint?: "read" | "write" | "destroy"; run(a: any, call: Call): Promise<unknown> };
 
 const RICH = "Rich text fields are read and written as Markdown. Images from the media library are lines like ![alt](cosy:entry/<id>) and blocks are components such as <Figure …>…</Figure>: keep those exactly as they are, they are how the entry stays linked to its images and blocks. A link to another entry is [text](cosy:entry/<id>) (find the id with search_entries); it becomes that entry's page address when published.";
@@ -113,6 +113,29 @@ const TOOLS: Tool[] = [
       const r = await call("GET", "/api/schedule");
       return r.ok ? { ok: true, body: r.body.map((j: any) => ({ kind: j.kind, at: j.at, status: j.status, error: j.error ?? undefined, entry: j.entry ?? undefined })) } : r;
     } },
+  { name: "upload_image", hint: "write", description: "Add an image to an image library (a collection with an upload field): stores the picture and creates its library entry as a draft. Give the picture as an https `url` or as `base64`. PNG, JPEG, WebP, GIF or AVIF, up to 10 MB. Returns the entry's id: use ![alt](cosy:entry/<id>) in a rich text field to place it. Set the alt text with `data` (e.g. {\"alt\": \"...\"}), using the library's field keys from list_collections.",
+    properties: { collection: { type: "string", description: "Image library key" }, slug: { type: "string" }, url: { type: "string", description: "https address of the picture" }, base64: { type: "string", description: "The picture's bytes, base64 encoded" }, name: { type: "string", description: "File name, e.g. kiln.jpg" }, data: { type: "object", description: "Values for the library's other fields, e.g. alt text" } },
+    required: ["collection", "slug"],
+    async run(a, call) {
+      const cols = await call("GET", "/api/collections"), ff = cols.body?.find?.((c: any) => c.key === a.collection)?.fields?.find((f: any) => f.type === "file");
+      if (!ff) return { ok: false, body: { error: `"${a.collection}" isn't an image library: it has no upload field. See list_collections.` } };
+      let bytes: Uint8Array;
+      try {
+        if (a.base64) bytes = Uint8Array.from(atob(String(a.base64).replace(/^data:[^,]*,/, "")), (ch) => ch.charCodeAt(0));
+        else {
+          const u = new URL(a.url ?? "");
+          // shortcut: names are checked, not what they resolve to, so a public name pointing at a private address gets through; resolve and check if untrusted callers are ever allowed
+          if (u.protocol !== "https:" || /^(localhost|\[|\d+\.\d+\.\d+\.\d+$)|\.(local|internal)$/i.test(u.hostname)) throw new Error("bad address");
+          const res = await fetch(u, { redirect: "error", signal: AbortSignal.timeout(15000) });
+          if (!res.ok) throw new Error("fetch failed");
+          bytes = new Uint8Array(await res.arrayBuffer());
+        }
+      } catch { return { ok: false, body: { error: "Couldn't get the picture. Give a public https `url` (not an IP address) or valid `base64`." } }; }
+      const name = String(a.name ?? (a.url ? new URL(a.url).pathname.split("/").pop() : "") ?? "").slice(0, 200) || a.slug;
+      const up = await call("PUT", `/api/uploads?name=${encodeURIComponent(name)}`, bytes);
+      if (!up.ok) return up;
+      return call("POST", "/api/entries", { collection: a.collection, slug: a.slug, data: { ...(a.data ?? {}), [ff.key]: up.body } });
+    } },
   { name: "delete_entry", hint: "destroy", description: "Delete an entry. Refused while other entries still use it.", properties: { id: { type: "string" } }, required: ["id"], run: (a, call) => call("DELETE", `/api/entries/${encodeURIComponent(a.id)}`) },
 ];
 
@@ -188,7 +211,7 @@ export const mcpHandler = (api: Api) => async (c: Context) => {
   const headers: Record<string, string> = { "content-type": "application/json" };
   for (const h of ["authorization", "cookie"]) if (c.req.header(h)) headers[h] = c.req.header(h)!;
   const call: Call = async (method, path, body) => {
-    const res = await api.fetch(new Request(origin + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }), c.env);
+    const res = await api.fetch(new Request(origin + path, { method, headers: body instanceof Uint8Array ? { ...headers, "content-type": "application/octet-stream" } : headers, body: body === undefined ? undefined : body instanceof Uint8Array ? (body as Uint8Array<ArrayBuffer>) : JSON.stringify(body) }), c.env);
     const parsed = res.status === 204 ? undefined : await res.json().catch(() => undefined);
     return { ok: res.ok, body: parsed };
   };

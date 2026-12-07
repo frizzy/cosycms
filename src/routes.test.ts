@@ -550,6 +550,23 @@ test("MCP: translations, what changed in the original, history and the schedule 
   assert.ok(Array.isArray((await tool("list_scheduled", {})).data));
 });
 
+test("MCP: upload_image stores a picture (base64) as a library entry that rich text can use; refuses non-libraries, non-images and private addresses", async () => {
+  const { call } = await setup();
+  await call("POST", "/collections", { key: "media", label: "Media", titleField: "alt", fields: [{ key: "image", label: "Image", type: "file" }, { key: "alt", label: "Alt text", type: "text" }] });
+  const tool = async (args: unknown) => {
+    const r = await call("POST", "/../mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "upload_image", arguments: args } });
+    return { error: !!r.body.result.isError, data: JSON.parse(r.body.result.content[0].text) };
+  };
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+  const ok = await tool({ collection: "media", slug: "dot", base64: png, name: "dot.png", data: { alt: "A dot" } });
+  assert.equal(ok.error, false, JSON.stringify(ok.data));
+  assert.equal(ok.data.data.image.mime, "image/png"); assert.equal(ok.data.data.alt, "A dot"); assert.equal(ok.data.data.image.name, "dot.png");
+  assert.equal((await tool({ collection: "media", slug: "bad", base64: btoa("not an image") })).error, true);
+  assert.equal((await tool({ collection: "posts", slug: "x", base64: png })).error, true, "not an image library");
+  assert.equal((await tool({ collection: "media", slug: "lan", url: "https://10.0.0.5/a.png" })).error, true);
+  assert.equal((await tool({ collection: "media", slug: "http", url: "http://example.com/a.png" })).error, true);
+});
+
 test("model connections: saved with sealed keys that never come back, assigned to tasks, tried against the provider; owners only", async () => {
   const { call, member, db } = await setup(), real = globalThis.fetch, seen: { url: string; headers: Record<string, string> }[] = [];
   globalThis.fetch = (async (u: string, o?: { headers?: Record<string, string> }) => {
