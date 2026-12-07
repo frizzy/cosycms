@@ -55,6 +55,6 @@
   <div class="chat-box">
     <textarea bind:this={input} bind:value={say} rows="2" placeholder="Message" aria-label="Message" onkeydown={keys} disabled={working}></textarea>
     <button type="button" onclick={send} disabled={working || !say.trim()}>Send</button>
-    {#if onplain}<button type="button" class="ghost" onclick={onplain} disabled={working}>Use the template as it is</button>{/if}
   </div>
+  {#if onplain}<div class="chat-alt"><button type="button" class="ghost" onclick={onplain} disabled={working}>Use the template as it is</button></div>{/if}
 </dialog>

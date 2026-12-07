@@ -459,7 +459,7 @@ tr.cur td { background:color-mix(in srgb, var(--accent) 9%, transparent); }
 dialog.aichat { width:min(40rem, calc(100vw - 2rem)); }
 .aichat .chat-text { margin:0 0 .6rem; font-size:.9rem; } .aichat .chat-text summary { cursor:pointer; color:var(--muted); }
 .aichat .chat-text div { margin-top:.4rem; padding:.5rem .7rem; max-height:9rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--surface); border:1px solid var(--line); border-radius:6px; }
-.aichat .chat-log { display:grid; gap:.6rem; align-content:start; min-height:8rem; max-height:min(22rem, 45vh); overflow:auto; padding:.2rem; }
+.aichat .chat-log { display:grid; gap:.6rem; align-content:start; min-height:8rem; max-height:min(22rem, 45vh); overflow:auto; padding:.2rem 0; }
 .aichat .chat-log p { margin:0; padding:.5rem .75rem; border-radius:8px; max-width:88%; white-space:pre-wrap; overflow-wrap:anywhere; }
 .aichat .chat-log p.muted:only-child { max-width:none; padding:0; }
 .aichat .me { justify-self:end; background:var(--accent-soft); color:var(--accent-text); }
@@ -519,3 +519,4 @@ tr:hover .rowacts, tr:focus-within .rowacts { opacity:1; }
 .navtools { display:inline-flex; align-items:center; gap:.3rem; }
 nav .ordering { display:flex; align-items:center; gap:.2rem; } nav .ordering .grow { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 nav .ordering .icon-btn { width:1.9rem; height:1.9rem; font-size:.7rem; margin:0; } nav .ordering .icon-btn:disabled { opacity:.3; }
+.aichat .chat-alt { margin-top:.6rem; }
