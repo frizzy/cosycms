@@ -363,7 +363,14 @@
         {#if store.aiTranslate && locale !== store.locales.default && translations}<button type="button" class="lang add" disabled={!!working} onclick={() => aiTranslate("all")}>Translate this draft</button>{/if}
         {#if working}<p class="muted" role="status">{working}</p>{/if}
         {#if translations?.find((x) => x.id === id)?.behind}{@const orig = translations.find((x) => x.locale === store.locales?.default)}
-          <p class="notice behind">The {langName(store.locales?.default ?? "")} version was saved after this one was made{#if orig} (<a href="#/{collection}/{orig.id}">open it</a>){/if}. <button type="button" class="ghost" onclick={seeSource}>See what changed</button> <button type="button" class="ghost" onclick={markReviewed}>This is up to date</button>{#if store.aiTranslate} <button type="button" class="ghost" disabled={!!working} onclick={() => aiTranslate("changes")}>Update with {store.aiTranslate}</button>{/if}</p>
+          <div class="notice behind">
+            <p>The {langName(store.locales?.default ?? "")} version was saved after this one was made{#if orig}&nbsp;(<a href="#/{collection}/{orig.id}">open it</a>){/if}.</p>
+            <div class="inline">
+              <button type="button" class="ghost" onclick={seeSource}>See what changed</button>
+              <button type="button" class="ghost" onclick={markReviewed}>This is up to date</button>
+              {#if store.aiTranslate}<button type="button" disabled={!!working} onclick={() => aiTranslate("changes")} title="Changes only what the original changed, using {store.aiTranslate}">Auto update</button>{/if}
+            </div>
+          </div>
         {/if}
       {:else}
         <label class="inline">Language <select bind:value={locale}>{#each store.locales.list as l (l)}<option value={l}>{langName(l)}</option>{/each}</select></label>

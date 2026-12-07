@@ -451,3 +451,4 @@ tr.cur td { background:color-mix(in srgb, var(--accent) 9%, transparent); }
 
 .tl { flex:none; font:600 .7rem var(--mono); color:var(--muted); }
 .lblrow { display:flex; align-items:center; gap:.5rem; }
+.notice.behind > p { margin:0 0 .6rem; } .notice.behind .inline { flex-wrap:wrap; }
