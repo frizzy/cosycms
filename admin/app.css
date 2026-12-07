@@ -470,7 +470,7 @@ dialog.aichat { width:min(40rem, calc(100vw - 2rem)); }
 .aichat .chat-pic { margin-top:.6rem; font-weight:400; }
 .aichat .chat-box { display:flex; gap:.5rem; align-items:flex-end; margin-top:.7rem; } .aichat .chat-box textarea { flex:1; resize:vertical; }
 button.withicon { display:inline-flex; align-items:center; gap:.4rem; }
-.toolbar .menu-pop.outline { min-width:16rem; max-width:24rem; max-height:min(22rem, 50vh); overflow:auto; } .toolbar .menu-pop.outline button { white-space:normal; }
+.toolbar .menu-pop.outline { left:auto; right:0; width:max-content; min-width:16rem; max-width:min(32rem, 90vw); max-height:min(24rem, 60vh); overflow:auto; } .toolbar .menu-pop.outline button { white-space:normal; }
 
 /* Schedule as a calendar */
 .cal-head { display:flex; align-items:center; gap:.5rem; margin:0 0 .6rem; } .cal-head strong { flex:1; text-align:center; font-size:1.05rem; }
@@ -494,3 +494,6 @@ dialog.cal-dlg { width:min(30rem, calc(100vw - 2rem)); } .cal-list { list-style:
 .toolbar { align-items:center; } .toolbar .blockmenu, .toolbar .ai { display:inline-flex; }
 .toolbar button, .toolbar .ai .icon-btn { box-sizing:border-box; height:2.1rem; display:inline-flex; align-items:center; justify-content:center; margin:0; line-height:1; }
 .toolbar .ai .icon-btn { width:2.1rem; padding:0; }
+
+/* menu items size to their text, not the 2.1rem toolbar control height */
+.toolbar .menu-pop button { height:auto; min-height:2rem; justify-content:flex-start; line-height:1.3; }
