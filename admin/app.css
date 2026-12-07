@@ -195,7 +195,7 @@ dialog input[type=search] { margin-bottom:1rem; }
 .editor pre.raw { white-space:pre-wrap; padding:.6rem .8rem; margin:1em 0; overflow-wrap:anywhere; }
 .editor code.raw { padding:.05rem .35rem; }
 .editor .ProseMirror .ProseMirror-selectednode.raw { outline:2px solid var(--accent); }
-.toolbar .md { margin-left:auto; font-weight:500; }
+.toolbar .md { padding:0; width:2.1rem; }
 .mdbox { min-height:50vh; font:400 .88rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; resize:vertical; }
 .editor .ProseMirror p { margin:.75em 0; }
 .editor .ProseMirror ul, .editor .ProseMirror ol { margin:.75em 0; padding-left:1.6rem; }

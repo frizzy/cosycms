@@ -1,4 +1,5 @@
 <script lang="ts">
+  import MarkdownIcon from "./MarkdownIcon.svelte";
   import { Editor } from "@tiptap/core";
   import { blockExtensions, richExtensions } from "./extensions";
   import BlockDialog from "./BlockDialog.svelte";
@@ -237,7 +238,7 @@
       </div>
     {/if}
     <AiAction get={aiText} use={aiUse} field="the text" />
-    <button type="button" class="md" title="View, edit or paste Markdown" onclick={openMarkdown}>Markdown</button>
+    <button type="button" class="md" title="View, edit or paste Markdown" aria-label="View, edit or paste Markdown" onclick={openMarkdown}><MarkdownIcon /></button>
   </div>
   {/if}
   <div bind:this={host}></div>
