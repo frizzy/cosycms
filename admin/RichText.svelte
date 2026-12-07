@@ -13,6 +13,7 @@
   import { blobUrl, type FileValue } from "../src/images";
   import PickerDialog from "./PickerDialog.svelte";
   import LinkDialog from "./LinkDialog.svelte";
+  import AiAction from "./AiAction.svelte";
   import { untrack } from "svelte";
 
   // `value` is Tiptap JSON. Legacy plain-text values (from the old textarea field) are converted on load.
@@ -108,28 +109,48 @@
   function portal(node: HTMLElement) { document.body.appendChild(node); return { destroy: () => node.remove() }; }
   // Library images appear in the Markdown view as ![alt](cosy:entry/<id>), so applying it keeps them linked to the library.
   function openMarkdown() { md = toMarkdown(editor!.getJSON() as never, (id, a) => ({ src: LIBRARY_PREFIX + id, alt: String(a.alt ?? "") }), { mdx: blocks.length > 0 || !!imageComponent, blocks: blockMap, imageComponent }); mdError = ""; dlg.showModal(); }
+  // Markdown to editor nodes. The preview pictures aren't in the Markdown (only entry ids are), so look them up in the libraries they come from.
+  async function nodesFrom(text: string) {
+    const nodes = fromMarkdown(text, { mdx: blocks.length > 0 || !!imageComponent, blocks, imageComponent });
+    const pics: { entry: string; src?: string }[] = [];
+    const collect = (n: { type: string; attrs?: Record<string, any>; content?: any[] }) => {
+      if (n.type === "libraryImage") pics.push(n.attrs as any);
+      else if (n.type.startsWith("block")) for (const v of Object.values(n.attrs?.props ?? {})) if (Array.isArray(v)) pics.push(...v.filter((i) => i?.entry));
+      n.content?.forEach(collect);
+    };
+    nodes.forEach(collect);
+    if (pics.length) {
+      const libs = [...new Set([library, ...blocks.flatMap((b) => b.props.flatMap((p) => (p.type === "images" ? [p.library] : [])))].filter(Boolean) as string[])];
+      const byId = new Map((await Promise.all(libs.map((l) => api.list(l)))).flat().map((e) => [e.id, e]));
+      for (const p of pics) {
+        const e = byId.get(p.entry), col = e && store.collections.find((c) => c.key === e.collection), ff = col && fileFieldOf(col), f = e && ff && (e.data[ff.key] as FileValue | undefined);
+        if (f) p.src = blobUrl(f.key);
+      }
+    }
+    return nodes;
+  }
   async function applyMarkdown() {
     try {
-      const nodes = fromMarkdown(md, { mdx: blocks.length > 0 || !!imageComponent, blocks, imageComponent });
-      // The preview pictures aren't in the Markdown (only entry ids are), so look them up in the libraries they come from.
-      const pics: { entry: string; src?: string }[] = [];
-      const collect = (n: { type: string; attrs?: Record<string, any>; content?: any[] }) => {
-        if (n.type === "libraryImage") pics.push(n.attrs as any);
-        else if (n.type.startsWith("block")) for (const v of Object.values(n.attrs?.props ?? {})) if (Array.isArray(v)) pics.push(...v.filter((i) => i?.entry));
-        n.content?.forEach(collect);
-      };
-      nodes.forEach(collect);
-      if (pics.length) {
-        const libs = [...new Set([library, ...blocks.flatMap((b) => b.props.flatMap((p) => (p.type === "images" ? [p.library] : [])))].filter(Boolean) as string[])];
-        const byId = new Map((await Promise.all(libs.map((l) => api.list(l)))).flat().map((e) => [e.id, e]));
-        for (const p of pics) {
-          const e = byId.get(p.entry), col = e && store.collections.find((c) => c.key === e.collection), ff = col && fileFieldOf(col), f = e && ff && (e.data[ff.key] as FileValue | undefined);
-          if (f) p.src = blobUrl(f.key);
-        }
-      }
+      const nodes = await nodesFrom(md);
       editor!.commands.setContent({ type: "doc", content: nodes.length ? nodes : [{ type: "paragraph" }] }, { emitUpdate: true });
       dlg.close();
     } catch (e) { mdError = (e as Error).message; }
+  }
+
+  // Language model actions work on the selection, or on the whole field when nothing is selected, as Markdown (so pictures, links and blocks survive).
+  const asMarkdown = (doc: unknown) => toMarkdown(doc as never, (id, a) => ({ src: LIBRARY_PREFIX + id, alt: String(a.alt ?? "") }), { mdx: blocks.length > 0 || !!imageComponent, blocks: blockMap, imageComponent }).trimEnd();
+  let aiRange: { from: number; to: number } | null = null;
+  function aiText() {
+    const sel = editor!.state.selection;
+    aiRange = sel.empty ? null : { from: sel.from, to: sel.to };
+    return asMarkdown(aiRange ? { type: "doc", content: sel.content().content.toJSON() } : editor!.getJSON());
+  }
+  async function aiUse(text: string) {
+    const nodes = await nodesFrom(text), ed = editor!, r = aiRange;
+    if (!r) { ed.chain().focus().setContent({ type: "doc", content: nodes.length ? nodes : [{ type: "paragraph" }] }, { emitUpdate: true }).run(); return; }
+    // A selection inside one line comes back as one line: put its words in, not a new paragraph.
+    const inline = nodes.length === 1 && ed.state.doc.resolve(r.from).sameParent(ed.state.doc.resolve(r.to)) && nodes[0].content;
+    ed.chain().focus().insertContentAt(r, inline || nodes).run();
   }
 
   // Inserts an image from the library; the entry id is what's stored.
@@ -200,6 +221,7 @@
         {/if}
       </div>
     {/if}
+    <AiAction get={aiText} use={aiUse} field="the text" />
     <button type="button" class="md" title="View, edit or paste Markdown" onclick={openMarkdown}>Markdown</button>
   </div>
   {/if}

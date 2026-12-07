@@ -9,7 +9,7 @@
   import ClockIcon from "./ClockIcon.svelte";
   import ChangeDialog, { type ChangeView } from "./ChangeDialog.svelte";
   import { fieldChanges, type Change } from "../src/diff";
-  import { entryLabel, slugify, type Field } from "../src/fields";
+  import { entryLabel, fileFieldOf, slugify, type Field } from "../src/fields";
   import { remember } from "./recent";
   import { store, refreshCounts } from "./store.svelte";
   import { toast } from "./toast.svelte";
@@ -137,13 +137,34 @@
   let usage = $state<Used[]>([]), links = $state<Used[]>([]), edited = $state<{ actor: string; at: string } | null>(null), broken = $state<LinkProblem[]>([]);
   $effect(() => { seenAt; if (id) { api.usage(id).then((r) => { usage = r.items; links = r.links; edited = r.edited; }, () => {}); api.linkCheck(id).then((r) => (broken = r), () => {}); } }); // seenAt changes on every save, so this refreshes then too
   $effect(() => { seenAt; if (id && store.locales) api.translations(id).then((t) => (translations = t), () => {}); });
-  async function translate(to: string) {
+  // `ai`: also fill the new draft with a translation made by the language model. If that fails the draft is still there, as a copy.
+  let working = $state("");
+  async function translate(to: string, ai = false) {
     if (!id) return;
     if (dirty) { error = "Save your changes first, so the new version starts from them."; return; }
-    error = "";
-    try { const e = await api.translate(id, to); refreshCounts(); toast(`Added a ${langName(to)} draft`); location.hash = `#/${collection}/${e.id}`; }
-    catch (e) { error = (e as Error).message; }
+    error = ""; working = ai ? `Translating to ${langName(to)}…` : "";
+    try {
+      const e = await api.translate(id, to);
+      if (ai) await api.aiTranslate(e.id, "all").catch((x) => toast(`Added the draft as a copy. ${(x as Error).message}`));
+      refreshCounts(); toast(`Added a ${langName(to)} draft`); location.hash = `#/${collection}/${e.id}`;
+    } catch (e) { error = (e as Error).message; }
+    working = "";
   }
+  // On a translation: write it from the original (every text field), or bring it up to date with what changed in the original.
+  async function aiTranslate(mode: "all" | "changes") {
+    if (!id) return;
+    if (dirty) { error = "Save your changes first."; return; }
+    if (mode === "all" && !(await ask({ title: "Translate this draft?", message: `The text in this draft is replaced by a translation of the ${langName(store.locales?.default ?? "")} version, made by ${store.aiTranslate}. Undo it from Activity.`, confirm: "Translate" }))) return;
+    error = ""; working = mode === "all" ? "Translating…" : "Updating the translation…";
+    try {
+      const e = await api.aiTranslate(id, mode);
+      adopt(e); rev++; translations = await api.translations(id);
+      toast(e.updated.length ? `${mode === "all" ? "Translated" : "Updated"} ${e.updated.length} field${e.updated.length === 1 ? "" : "s"}` : "Nothing needed changing");
+    } catch (e) { error = (e as Error).message; }
+    working = "";
+  }
+  // The picture of an image library entry, so its alt text can be written by a model that looks at it.
+  const imageKey = $derived.by(() => { const ff = fileFieldOf(c); return ff ? (data[ff.key] as { key?: string } | undefined)?.key : undefined; });
   let liveSlug = $state<string | undefined>();
   const pageAt = (base: string | undefined, slug: string | undefined) => {
     const t = slug && c.urlTemplate?.replace("{slug}", slug).replace(/\{locale\}/g, locale);
@@ -337,10 +358,12 @@
           {@const t = translations?.find((x) => x.locale === l)}
           {#if l === locale}<span class="lang on" aria-current="true">{langName(l)}</span>
           {:else if t}<a class="lang" href="#/{collection}/{t.id}">{langName(l)}{t.status === "draft" ? " (draft)" : ""}{t.behind ? " · review" : ""}</a>
-          {:else if translations}<button type="button" class="lang add" onclick={() => translate(l)}>Add {langName(l)}</button>{/if}
+          {:else if translations}<button type="button" class="lang add" disabled={!!working} onclick={() => translate(l)}>Add {langName(l)}</button>{#if store.aiTranslate}<button type="button" class="lang add" disabled={!!working} onclick={() => translate(l, true)}>Translate to {langName(l)}</button>{/if}{/if}
         {/each}
+        {#if store.aiTranslate && locale !== store.locales.default && translations}<button type="button" class="lang add" disabled={!!working} onclick={() => aiTranslate("all")}>Translate this draft</button>{/if}
+        {#if working}<p class="muted" role="status">{working}</p>{/if}
         {#if translations?.find((x) => x.id === id)?.behind}{@const orig = translations.find((x) => x.locale === store.locales?.default)}
-          <p class="notice behind">The {langName(store.locales?.default ?? "")} version was saved after this one was made{#if orig} (<a href="#/{collection}/{orig.id}">open it</a>){/if}. <button type="button" class="ghost" onclick={seeSource}>See what changed</button> <button type="button" class="ghost" onclick={markReviewed}>This is up to date</button></p>
+          <p class="notice behind">The {langName(store.locales?.default ?? "")} version was saved after this one was made{#if orig} (<a href="#/{collection}/{orig.id}">open it</a>){/if}. <button type="button" class="ghost" onclick={seeSource}>See what changed</button> <button type="button" class="ghost" onclick={markReviewed}>This is up to date</button>{#if store.aiTranslate} <button type="button" class="ghost" disabled={!!working} onclick={() => aiTranslate("changes")}>Update with {store.aiTranslate}</button>{/if}</p>
         {/if}
       {:else}
         <label class="inline">Language <select bind:value={locale}>{#each store.locales.list as l (l)}<option value={l}>{langName(l)}</option>{/each}</select></label>
@@ -370,7 +393,7 @@
       {#if !published && !publishAt}<small class="muted">Optional. Set a future time and Save and schedule to have it published and deployed then.</small>{/if}
       {#if publishedAt}<small class="muted">First published {new Date(publishedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{revisedAt && revisedAt !== publishedAt ? `, last revised ${new Date(revisedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""}.</small>{/if}
     {/if}
-    {#each c.fields as f (f.key)}{#key f.type === "richtext" ? rev : 0}<FieldInput field={f} {collection} bind:value={data[f.key]} />{/key}{/each}
+    {#each c.fields as f (f.key)}{#key f.type === "richtext" ? rev : 0}<FieldInput field={f} {collection} bind:value={data[f.key]} image={/alt/i.test(f.key + f.label) ? imageKey : undefined} />{/key}{/each}
     {#if broken.length}<p class="notice">{#each broken as b}{b.kind === "missing" ? "A link in this entry points at an entry that was deleted." : b.kind === "untranslated" ? `This links to “${b.targetLabel}”, which has no ${langName(b.locale)} version yet, so the ${langName(store.locales?.default ?? "")} one is used.` : `A link on the live site points at “${b.targetLabel}”, which isn't published.`} {/each}</p>{/if}
     {#if c.stats}{@const st = entryStats(c.fields, data, c.bodyField)}<p class="muted stats">{st.wordCount.toLocaleString()} {st.wordCount === 1 ? "word" : "words"}{st.readingTime ? ` · ${st.readingTime} min read` : ""}</p>{/if}
     {#if edited}{@const who = person(edited.actor)}<p class="muted stats">Last edited by {who.name}, {new Date(edited.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</p>{/if}

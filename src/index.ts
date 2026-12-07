@@ -30,7 +30,7 @@ import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts
 import type { Target } from "./targets.ts";
 import { accountRoutes, authRoutes, humanOnly, ownerOnly, requireAuth } from "./auth.ts";
 import { mcpHandler } from "./mcp.ts";
-import { BUILTIN_ACTIONS, MAX_TEXT, availableActions, runAction } from "./ai.ts";
+import { BUILTIN_ACTIONS, MAX_TEXT, availableActions, connectionFor, describeImage, runAction, translateFields } from "./ai.ts";
 import { PROVIDERS, TASKS, connectionKey, listModels, loadModels, saveModels } from "./models.ts";
 
 type Env = { Bindings: { DB: D1Database; BLOBS: R2Bucket; SETTINGS_KEY?: string; GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPO?: string; GITHUB_BRANCH?: string; GITHUB_DIR?: string; TICK_TOKEN?: string }; Variables: { user: { id: string; email: string; role: "owner" | "member"; app?: boolean; via?: string } } };
@@ -567,6 +567,13 @@ app.get("/entries/:id/translations", async (c) => {
 
 const originalOf = async (c: { env: Env["Bindings"] }, group: string, def: string) => (await db(c).select().from(entries).where(and(or(eq(entries.translationGroup, group), eq(entries.id, group)), eq(entries.locale, def))))[0];
 
+// The original's data as it was when the translation was made (or last marked up to date): the `before` of its first save after that moment (a couple of seconds' grace so the save that made it isn't counted).
+const originalThen = async (c: { env: Env["Bindings"] }, row: Row, orig: Row) => {
+  const since = (row.basedOn ?? row.updatedAt).getTime() + 2000;
+  const [first] = await db(c).select().from(activity).where(and(eq(activity.entryId, orig.id), sql`${activity.before} is not null`, sql`${activity.at} >= ${since}`)).orderBy(asc(activity.at)).limit(1);
+  return first?.before?.data;
+};
+
 // What changed in the default language since a translation was made (or last marked up to date): the original now against the original then.
 // The original then is the `before` of its first save after that moment (a couple of seconds' grace so the save that made it isn't counted). shortcut: saves within those seconds of each other count as one.
 app.get("/entries/:id/source-changes", async (c) => {
@@ -575,9 +582,8 @@ app.get("/entries/:id/source-changes", async (c) => {
   const orig = row && langs && (await originalOf(c, row.translationGroup ?? row.id, langs.default));
   if (!row || !orig || orig.id === row.id) return c.json({ error: "This isn't a translation." }, 404);
   const [col] = await db(c).select().from(collections).where(eq(collections.key, row.collection));
-  const since = (row.basedOn ?? row.updatedAt).getTime() + 2000;
-  const [first] = await db(c).select().from(activity).where(and(eq(activity.entryId, orig.id), sql`${activity.before} is not null`, sql`${activity.at} >= ${since}`)).orderBy(asc(activity.at)).limit(1);
-  return c.json({ changes: col && first?.before ? fieldChanges(col.fields, first.before.data, orig.data) : [], original: orig.id });
+  const before = await originalThen(c, row, orig);
+  return c.json({ changes: col && before ? fieldChanges(col.fields, before, orig.data) : [], original: orig.id });
 });
 
 // "This is up to date": the person has read the original's latest version and the translation says the same.
@@ -588,6 +594,31 @@ app.post("/entries/:id/reviewed", async (c) => {
   if (!row || !orig || orig.id === row.id) return c.json({ error: "This isn't a translation." }, 404);
   await db(c).update(entries).set({ basedOn: orig.updatedAt }).where(eq(entries.id, row.id));
   return c.body(null, 204);
+});
+
+// Fills a translation from its original with a language model: every text field ("all"), or only the fields the original changed since ("changes",
+// which keeps the translator's wording and leaves the page marked as behind until a person confirms it). Saved into the draft with a history entry, so Undo works.
+app.post("/entries/:id/ai-translate", humanOnly, async (c) => {
+  const body = z.object({ mode: z.enum(["all", "changes"]) }).safeParse(await c.req.json().catch(() => null));
+  const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
+  const langs = await loadLocales(c.env.DB), orig = row && langs && (await originalOf(c, row.translationGroup ?? row.id, langs.default));
+  if (!body.success || !row || !orig || orig.id === row.id) return c.json({ error: "This isn't a translation." }, 404);
+  const [col] = await db(c).select().from(collections).where(eq(collections.key, row.collection));
+  const using = await connectionFor(c.env.DB, c.env, body.data.mode === "changes" ? ["review", "translate"] : ["translate"]);
+  if (!col || !using) return c.json({ error: "Choose a model for translating pages in Settings > Language models." }, 400);
+  const before = body.data.mode === "changes" ? await originalThen(c, row, orig) : undefined;
+  if (body.data.mode === "changes" && !before) return c.json({ ...(await attach(c, [shape(row)]))[0], updated: [] });
+  let out: Record<string, unknown>;
+  try { out = await translateFields(using.conn, using.key, { fields: col.fields, format: col.format, defs: await blocksOf(c, [...new Set(col.fields.flatMap((f) => (f.type === "richtext" ? f.blocks ?? [] : [])))]), from: orig.data, mine: row.data, locale: row.locale, before }); }
+  catch (e) { return c.json({ error: (e as Error).message }, 502); }
+  const updated = Object.keys(out);
+  if (!updated.length) return c.json({ ...(await attach(c, [shape(row)]))[0], updated });
+  const ok = await parseEntry(c, { collection: row.collection, slug: row.slug, data: { ...row.data, ...out } }, false, row.keepCase);
+  if (!ok.value) return c.json({ error: "The translation didn't fit the fields. Try again." }, 502);
+  const [res] = await db(c).update(entries).set({ data: ok.value.data, updatedAt: new Date(), pending: differs(row.live, row.slug, ok.value.data), ...(body.data.mode === "all" ? { basedOn: orig.updatedAt } : {}) }).where(eq(entries.id, row.id)).returning();
+  await log(c, { action: "entry.save", collection: res.collection, entryId: res.id, label: await labelOf(c, res), detail: `${updated.join(", ")} (${body.data.mode === "all" ? "translated" : "updated"} by ${using.conn.name})`, before: { slug: row.slug, data: row.data } });
+  await indexEntry(c, res);
+  return c.json({ ...(await attach(c, [shape(res)]))[0], updated });
 });
 
 // A new version in another language: a draft that starts as a copy, to be rewritten. Its slug is the same if that is free in the language.
@@ -987,7 +1018,7 @@ app.put("/settings/models", humanOnly, ownerOnly, async (c) => {
   return c.json(await loadModels(c.env.DB));
 });
 // Actions on text: what can be run (those with a model behind them), and running one. The answer is a suggestion; nothing is saved.
-app.get("/ai/actions", humanOnly, async (c) => c.json((await availableActions(c.env.DB)).map(({ id, label }) => ({ id, label }))));
+app.get("/ai/actions", humanOnly, async (c) => c.json({ actions: (await availableActions(c.env.DB)).map(({ id, label }) => ({ id, label })), translate: (await connectionFor(c.env.DB, c.env, ["translate"]))?.conn.name ?? null, alt: !!(await connectionFor(c.env.DB, c.env, ["alt"])) }));
 app.post("/ai/run", humanOnly, async (c) => {
   const b = z.object({ action: z.string(), text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), locale: z.string().max(20).optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: `Give some text to work on (up to ${MAX_TEXT.toLocaleString("en")} characters).` }, 400);
@@ -995,6 +1026,21 @@ app.post("/ai/run", humanOnly, async (c) => {
     const r = await runAction(c.env.DB, c.env, b.data);
     await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "ai.run", label: `${b.data.action} (${r.by})`, detail: b.data.field }); // not `log`, and no text: a suggestion changes nothing
     return c.json(r);
+  } catch (e) { return c.json({ error: (e as Error).message }, 502); }
+});
+// Alt text for an uploaded picture (by its storage key), written by the model given the image job. A suggestion: nothing is saved.
+app.post("/ai/alt", humanOnly, async (c) => {
+  const b = z.object({ key: z.string().regex(KEY_RE) }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: "Give the picture's key." }, 400);
+  const using = await connectionFor(c.env.DB, c.env, ["alt"]);
+  if (!using) return c.json({ error: "Choose a model for image descriptions in Settings > Language models." }, 400);
+  const o = await r2Store(c.env.BLOBS).get(b.data.key);
+  if (!o) return c.json({ error: "That picture isn't there any more." }, 404);
+  if (o.size > 5 * 1024 * 1024) return c.json({ error: "That picture is too big to send to a model (over 5 MB). Optimise it first." }, 400);
+  try {
+    const text = await describeImage(using.conn, using.key, new Uint8Array(await new Response(o.body).arrayBuffer()), o.contentType, (await loadLocales(c.env.DB))?.default ?? "en");
+    await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "ai.run", label: `alt text (${using.conn.name})` });
+    return c.json({ text, by: using.conn.name });
   } catch (e) { return c.json({ error: (e as Error).message }, 502); }
 });
 // Tries a connection (saved, or as typed in the form) and returns the models it offers.

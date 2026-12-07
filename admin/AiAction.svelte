@@ -5,27 +5,31 @@
 
   // The little icon beside a text field: pick an action, see the model's suggestion next to the current text, and keep it or not.
   // Nothing is changed until "Use this".
-  let { value = $bindable(), field, collection = "" }: { value?: string; field: string; collection?: string } = $props();
+  // `get` reads the text to work on when an action is picked (for rich text, the selection or all of it); `use` puts the suggestion in place.
+  // With `image` (an uploaded picture's key) the menu can also describe the picture, for alt text.
+  let { get, use, field, collection = "", image }: { get: () => string; use: (text: string) => void | Promise<void>; field: string; collection?: string; image?: string } = $props();
   let open = $state(false), job = $state<{ label: string; before: string; after: string; by: string; error: string; working: boolean } | null>(null), dlg = $state<HTMLDialogElement>();
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
   $effect(() => { if (job && dlg && !dlg.open) dlg.showModal(); });
+  const ALT = { id: "alt", label: "Describe the picture" };
   async function run(a: { id: string; label: string }) {
     open = false;
-    const before = value ?? "";
+    const before = get();
     job = { label: a.label, before, after: "", by: "", error: "", working: true };
-    if (!before.trim()) { job.error = "There is no text to work on yet."; job.working = false; return; }
-    try { const r = await api.runAi({ action: a.id, text: before, field, collection }); job = { ...job, after: r.text, by: r.by, working: false }; }
+    if (a.id !== ALT.id && !before.trim()) { job.error = "There is no text to work on yet."; job.working = false; return; }
+    try { const r = a.id === ALT.id ? await api.aiAlt(image!) : await api.runAi({ action: a.id, text: before, field, collection }); job = { ...job, after: r.text, by: r.by, working: false }; }
     catch (e) { job = { ...job, error: (e as Error).message, working: false }; }
   }
-  const use = () => { if (job) value = job.after; job = null; };
+  const accept = async () => { const t = job?.after ?? ""; job = null; await use(t); };
+  const items = $derived([...(image && store.aiAlt ? [ALT] : []), ...store.aiActions]);
 </script>
 
-{#if store.aiActions.length}
+{#if items.length}
   <span class="ai">
     <button type="button" class="icon-btn quiet" aria-label="Edit {field} with a language model" aria-expanded={open} onclick={() => (open = !open)} onkeydown={(e) => e.key === "Escape" && (open = false)}><SparkleIcon /></button>
     {#if open}
       <ul role="menu" class="menu-pop ai-pop">
-        {#each store.aiActions as a (a.id)}<li role="none"><button type="button" role="menuitem" onclick={() => run(a)}>{a.label}</button></li>{/each}
+        {#each items as a (a.id)}<li role="none"><button type="button" role="menuitem" onclick={() => run(a)}>{a.label}</button></li>{/each}
       </ul>
     {/if}
   </span>
@@ -42,13 +46,14 @@
     {/if}
     <div class="dialog-actions">
       <button type="button" class="ghost" onclick={() => (job = null)} disabled={job.working}>{job.error ? "Close" : "Discard"}</button><span class="spacer"></span>
-      {#if !job.error}<button type="button" onclick={use} disabled={job.working}>Use this</button>{/if}
+      {#if !job.error}<button type="button" onclick={accept} disabled={job.working}>Use this</button>{/if}
     </div>
   </dialog>
 {/if}
 
 <style>
-  .ai { position:relative; display:inline-flex; margin-left:auto; }
+  .ai { position:relative; display:inline-flex; }
+  :global(.lblrow) .ai { margin-left:auto; }
   .ai .icon-btn { width:1.8rem; height:1.8rem; }
   .ai-pop { left:auto; right:0; top:auto; bottom:100%; margin:0 0 .25rem; white-space:nowrap; }
   .ai-pop button { display:block; width:100%; text-align:left; border-color:transparent; background:transparent; color:inherit; font-weight:500; padding:.4rem .6rem; }

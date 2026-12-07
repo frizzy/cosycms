@@ -574,10 +574,10 @@ test("language model actions: built in and admin-written, run through the assign
     return String(u).includes("/api/chat") ? Response.json({ message: { content: "  Fixed text.  " } }) : String(u).includes("/messages") ? Response.json({ content: [{ type: "text", text: "From Claude" }] }) : new Response("{}", { status: 500 });
   }) as never;
   try {
-    assert.deepEqual((await call("GET", "/ai/actions")).body, [], "nothing to run until a model is assigned");
+    assert.deepEqual((await call("GET", "/ai/actions")).body, { actions: [], translate: null, alt: false }, "nothing to run until a model is assigned");
     const o = { id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434", model: "llama3.2" }, a = { id: "a1", name: "Claude", provider: "anthropic", baseUrl: "", model: "claude-x", apiKey: "sk-secret" };
     assert.equal((await call("PUT", "/settings/models", { connections: [o, a], tasks: { rewrite: "o1" }, actions: [{ id: "tone", label: "Make it playful", prompt: "Rewrite in a playful voice.", connection: "a1" }, { id: "gone", label: "Lost", prompt: "x", connection: "zzz" }] })).status, 200);
-    const list = (await call("GET", "/ai/actions")).body as { id: string }[];
+    const list = (await call("GET", "/ai/actions")).body.actions as { id: string }[];
     assert.deepEqual(list.map((x) => x.id), ["proofread", "shorten", "clearer", "tone", "gone"], "an action whose connection is gone falls back to the rewriting job's");
     assert.equal((await call("GET", "/ai/actions", undefined, member)).status, 200, "any editor can run them");
     const r = await call("POST", "/ai/run", { action: "proofread", text: "Teh kiln is hot", field: "title", collection: "posts" }, member);
@@ -595,6 +595,47 @@ test("language model actions: built in and admin-written, run through the assign
     globalThis.fetch = (async () => new Response("{}", { status: 404 })) as never;
     const bad = await call("POST", "/ai/run", { action: "proofread", text: "x" });
     assert.equal(bad.status, 502); assert.match(bad.body.error, /Local answered 404/);
+  } finally { globalThis.fetch = real; }
+});
+
+test("language models translate a page, update a translation from the original's changes, and describe pictures", async () => {
+  const { call, env, db } = await setup(), real = globalThis.fetch, asked: string[] = [];
+  await call("PUT", "/settings/languages", { default: "en", list: ["en", "fr"] });
+  await call("POST", "/collections", { key: "docs", label: "Docs", titleField: "title", fields: [{ key: "title", label: "Title", type: "text" }, { key: "body", label: "Body", type: "richtext" }, { key: "tag", label: "Tag", type: "text" }] });
+  const doc = (t: string) => ({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: t }] }] });
+  const en = (await call("POST", "/entries", { collection: "docs", slug: "kiln", data: { title: "The kiln", body: doc("Hot inside."), tag: "pots" } })).body;
+  const fr = (await call("POST", `/entries/${en.id}/translate`, { locale: "fr" })).body;
+  assert.equal((await call("POST", `/entries/${fr.id}/ai-translate`, { mode: "all" })).status, 400, "needs a model first");
+  globalThis.fetch = (async (_u: string, o?: { body?: string }) => {
+    const b = JSON.parse(o?.body ?? "{}"), user = b.messages[1], text = typeof user.content === "string" ? user.content : "image";
+    asked.push(text);
+    const out = user.images ? "Un four en briques." : text.includes("Original now") ? "Chaud à l'intérieur, très chaud." : text.includes("The kiln") ? "Le four" : text.includes("Hot inside") ? "Chaud à l'intérieur." : "?";
+    return Response.json({ message: { content: out } });
+  }) as never;
+  try {
+    await call("PUT", "/settings/models", { connections: [{ id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434", model: "llama3.2" }], tasks: { translate: "o1", alt: "o1" } });
+    assert.deepEqual((await call("GET", "/ai/actions")).body.translate, "Local");
+    const done = await call("POST", `/entries/${fr.id}/ai-translate`, { mode: "all" });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.deepEqual(done.body.updated.sort(), ["body", "tag", "title"], "every text, textarea and rich text field that has something in it");
+    assert.equal(done.body.data.title, "Le four"); assert.equal(done.body.data.body.content[0].content[0].text, "Chaud à l'intérieur.");
+    assert.ok(asked.every((q) => /Translate into French/.test(q)));
+    assert.equal(((await call("GET", `/entries/${en.id}/translations`)).body as { locale: string; behind: boolean }[]).find((t) => t.locale === "fr")!.behind, false);
+    // The original changes: only the changed field is sent, with old, new and the current translation.
+    await new Promise((r) => setTimeout(r, 5));
+    await call("PUT", `/entries/${en.id}`, { collection: "docs", slug: "kiln", data: { title: "The kiln", body: doc("Hot inside, very hot."), tag: "pots" } });
+    db.prepare("update entries set basedOn = basedOn - 10000 where id = ?").run(fr.id);
+    asked.length = 0;
+    const upd = await call("POST", `/entries/${fr.id}/ai-translate`, { mode: "changes" });
+    assert.deepEqual(upd.body.updated, ["body"]); assert.equal(asked.length, 1); assert.match(asked[0], /Original before[\s\S]*Hot inside\.[\s\S]*Original now[\s\S]*very hot[\s\S]*Current French translation[\s\S]*Chaud à l'intérieur\./);
+    assert.equal(upd.body.data.body.content[0].content[0].text, "Chaud à l'intérieur, très chaud.");
+    assert.equal(((await call("GET", `/entries/${en.id}/translations`)).body as { locale: string; behind: boolean }[]).find((t) => t.locale === "fr")!.behind, true, "still behind until a person marks it up to date");
+    assert.equal((await call("POST", `/entries/${en.id}/ai-translate`, { mode: "all" })).status, 404, "the original isn't a translation");
+    // Pictures
+    const key = `media/${"b".repeat(64)}.png`;
+    await env.BLOBS.put(key, new Uint8Array([1, 2, 3]), { httpMetadata: { contentType: "image/png" } });
+    assert.deepEqual((await call("POST", "/ai/alt", { key })).body, { text: "Un four en briques.", by: "Local" });
+    assert.equal((await call("POST", "/ai/alt", { key: "media/x.png" })).status, 400);
   } finally { globalThis.fetch = real; }
 });
 
