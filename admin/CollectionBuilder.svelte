@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BackIcon from "./BackIcon.svelte";
   import { ask } from "./confirm.svelte";
   import { api } from "./api";
   import { store, refreshCollections } from "./store.svelte";
@@ -147,7 +148,7 @@
 {#if ckey && !existing}
   <p class="error">No such collection.</p>
 {:else}
-  <header><h1>{existing ? existing.label : "New collection"}</h1>{#if existing}<a href="#/{existing.key}">← Back</a>{/if}</header>
+  <header><h1>{existing ? existing.label : "New collection"}</h1>{#if existing}<a class="icon-btn quiet" href="#/{existing.key}" aria-label="Back to {existing.label}" title="Back to {existing.label}"><BackIcon /></a>{/if}</header>
   <form onsubmit={save} use:saveShortcut>
     {#if !existing && !rows.length}
       <p class="muted">Building a media library? <button type="button" class="link" onclick={useLibraryTemplate}>Start from an image library</button></p>

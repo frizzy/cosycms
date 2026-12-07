@@ -17,7 +17,8 @@
   import FieldInput from "./FieldInput.svelte";
   import { entryStats } from "../src/stats";
   import { pageSummary } from "../src/aichat";
-  import GearIcon from "./GearIcon.svelte";
+  import HistoryIcon from "./HistoryIcon.svelte";
+  import BackIcon from "./BackIcon.svelte";
   import PreviewDialog from "./PreviewDialog.svelte";
   import LiveIcon from "./LiveIcon.svelte";
   import { isEmpty } from "./util";
@@ -336,7 +337,7 @@
 </script>
 
 {#snippet state()}{#if id && !loading}<span class="livestate" class:edited={pending || dirty}>{#if published}<LiveIcon />{pending || dirty ? "Published · draft has changes" : "Published"}{:else}Draft{/if}</span>{/if}{/snippet}
-<div class="crumbs"><span class="muted">{c.label}</span>{@render state()}<span class="spacer"></span>{#if id}<a href="#/activity/{id}">History</a>{/if}{#if store.me?.role === "owner"}<a class="icon-btn quiet" href="#/collections/{collection}" aria-label="Collection settings" title="Collection settings"><GearIcon /></a>{/if}{#if !c.single}<a href="#/{collection}">← Back</a>{/if}</div>
+<div class="crumbs"><span class="muted">{c.label}</span>{@render state()}<span class="spacer"></span>{#if id}<a class="icon-btn quiet" href="#/activity/{id}" aria-label="History" title="History"><HistoryIcon /></a>{/if}{#if !c.single}<a class="icon-btn quiet" href="#/{collection}" aria-label="Back to {c.label}" title="Back to {c.label}"><BackIcon /></a>{/if}</div>
 {#if sched}
   <p class="notice sched" class:failed={sched.failed}>
     {#if sched.failed}<strong>Scheduled publish failed.</strong> {sched.error} Fix it and save to try again.

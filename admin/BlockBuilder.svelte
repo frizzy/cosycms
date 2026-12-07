@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BackIcon from "./BackIcon.svelte";
   import { ask } from "./confirm.svelte";
   import { api } from "./api";
   import { store, refreshCollections } from "./store.svelte";
@@ -48,7 +49,7 @@
 {#if bkey && !existing}
   <p class="error">No such block.</p>
 {:else}
-  <header><h1>{existing ? existing.label : "New block"}</h1><a href="#/blocks">← Back</a></header>
+  <header><h1>{existing ? existing.label : "New block"}</h1><a class="icon-btn quiet" href="#/blocks" aria-label="Back to blocks" title="Back to blocks"><BackIcon /></a></header>
   <form onsubmit={save} use:saveShortcut>
     <label>Name <input bind:value={label} required placeholder="Call-out box" oninput={() => !existing && !keyTouched && (key = pascal(label))} /></label>
     <label>Component name <input bind:value={key} required disabled={!!existing} pattern="[A-Z][A-Za-z0-9]*" placeholder="Callout" oninput={() => (keyTouched = true)} />

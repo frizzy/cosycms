@@ -50,7 +50,7 @@
 </script>
 
 {#snippet pick(ref: ModelRef, emptyLabel: string)}
-  <div class="pick">
+  <div class="mpick">
     <select bind:value={ref.connection} onchange={() => chose(ref)} aria-label="Connection">
       <option value="">{emptyLabel}</option>
       {#each named as r (r.id)}<option value={r.id}>{r.name}</option>{/each}
@@ -135,7 +135,7 @@
 <style>
   .conn { border:1px solid var(--edge, var(--control)); border-radius:var(--radius); padding:.7rem .9rem; margin:0; display:grid; gap:.7rem; }
   .conn legend { font-weight:600; padding:0 .3rem; }
-  .job { margin-bottom:.9rem; } .job small { display:block; font-weight:400; }
-  .pick { width:100%; display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:.5rem; } .pick:has(> select:only-child) { grid-template-columns:1fr; }
+  .job small { display:block; font-weight:400; }
+  .mpick { display:flex; gap:.5rem; width:100%; } .mpick > * { flex:1; min-width:0; }
   .builtin { margin:0; padding-left:1.1rem; display:grid; gap:.25rem; }
 </style>

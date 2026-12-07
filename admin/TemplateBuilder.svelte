@@ -1,4 +1,5 @@
 <script lang="ts">
+  import BackIcon from "./BackIcon.svelte";
   import { ask } from "./confirm.svelte";
   import { api } from "./api";
   import { store, refreshCollections } from "./store.svelte";
@@ -35,7 +36,7 @@
 {#if tkey && !existing}
   <p class="error">No such template.</p>
 {:else}
-  <header><h1>{existing ? existing.label : "New template"}</h1><a href="#/templates">← Back</a></header>
+  <header><h1>{existing ? existing.label : "New template"}</h1><a class="icon-btn quiet" href="#/templates" aria-label="Back to templates" title="Back to templates"><BackIcon /></a></header>
   <form onsubmit={save} use:saveShortcut>
     <label>Name <input bind:value={label} required placeholder="How-to article" oninput={() => !existing && !keyTouched && (key = slug(label))} /></label>
     <label>Key <input bind:value={key} required disabled={!!existing} pattern="[a-z][a-z0-9\-]*" oninput={() => (keyTouched = true)} />
