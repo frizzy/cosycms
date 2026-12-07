@@ -21,6 +21,7 @@
   import BackIcon from "./BackIcon.svelte";
   import PreviewDialog from "./PreviewDialog.svelte";
   import AiDraft from "./AiDraft.svelte";
+  import type { TemplateDef } from "../src/templates";
   import SparkleIcon from "./SparkleIcon.svelte";
   import LiveIcon from "./LiveIcon.svelte";
   import { isEmpty } from "./util";
@@ -33,7 +34,7 @@
   let locale = $state(!id && store.listLocale && store.locales?.list.includes(store.listLocale) ? store.listLocale : store.locales?.default ?? ""), translations = $state<Translation[] | null>(null); // null until fetched, so the other languages aren't offered as missing meanwhile
   let published = $state(false), pending = $state(false), sched = $state<Entry["schedule"]>(), publishAt = $state<string | null | undefined>(), unpublishAt = $state<string | null | undefined>(), publishedAt = $state<string | null | undefined>(), revisedAt = $state<string | null | undefined>(); // has a published version; the draft has moved on from it
   let previewing = $state(false), data = $state<Record<string, unknown>>({}), tidied = $state<string[]>([]), kept = $state<Record<string, string[]>>({}), rev = $state(0); // tidied: fields the server capitalised on the last save; rev remounts the editors so they show it
-  let loading = $state(!!id), drafting = $state(false), others = $state<{ email: string }[]>([]); // others: people with this entry open right now
+  let loading = $state(!!id), drafting = $state(false), tplChat = $state<{ field: string; t: TemplateDef } | null>(null), others = $state<{ email: string }[]>([]); // others: people with this entry open right now
   // Tell the server this entry is open (and hear who else has it open), while the tab is showing. Only a notice: nothing is locked.
   $effect(() => {
     if (!id) return;
@@ -363,6 +364,9 @@
 <header><h1>{id ? (c.titleField && String(data[c.titleField] ?? "").trim()) || slug || "Edit" : "New"}</h1>{#if !id && store.aiChat}<button type="button" class="ghost withicon" onclick={() => (drafting = true)}><SparkleIcon /> Start with a chat</button>{/if}</header>
 {#if others.length}<p class="notice" role="status">{others.map((o) => person(o.email).name).join(" and ")} {others.length === 1 ? "has" : "have"} this open too. Saving at the same time could overwrite each other's changes.</p>{/if}
 {#if drafting}<AiDraft collection={c.key} context={pageSummary(c.fields, data)} onclose={() => (drafting = false)} onuse={(d) => { data = { ...data, ...d }; rev++; drafting = false; }} />{/if}
+{#if tplChat}<AiDraft collection={c.key} context={pageSummary(c.fields, data)} template={{ field: tplChat.field, key: tplChat.t.key, label: tplChat.t.label }} onclose={() => (tplChat = null)}
+  onplain={() => { data = { ...data, [tplChat!.field]: tplChat!.t.body }; rev++; tplChat = null; }}
+  onuse={(d) => { if (tplChat!.field in d) data = { ...data, [tplChat!.field]: d[tplChat!.field] }; rev++; tplChat = null; }} />{/if}
 {#if loading}
   <div class="stack" aria-busy="true" aria-label="Loading">
     {#each [40, 56, 56, 220] as h}<div class="skel" style="height:{h}px"></div>{/each}
@@ -423,7 +427,7 @@
       {#if !published && !publishAt}<small class="muted">Optional. Set a future time and Save and schedule to have it published and deployed then.</small>{/if}
       {#if publishedAt}<small class="muted">First published {new Date(publishedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{revisedAt && revisedAt !== publishedAt ? `, last revised ${new Date(revisedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""}.</small>{/if}
     {/if}
-    {#each c.fields as f (f.key)}{#key f.type === "richtext" ? rev : 0}<FieldInput field={f} {collection} bind:value={data[f.key]} image={/alt/i.test(f.key + f.label) ? imageKey : undefined} />{/key}{/each}
+    {#each c.fields as f (f.key)}{#key f.type === "richtext" ? rev : 0}<FieldInput field={f} {collection} chat={store.aiChat ? (t) => (tplChat = { field: f.key, t }) : undefined} bind:value={data[f.key]} image={/alt/i.test(f.key + f.label) ? imageKey : undefined} />{/key}{/each}
     {#if broken.length}<p class="notice">{#each broken as b}{b.kind === "missing" ? "A link in this entry points at an entry that was deleted." : b.kind === "untranslated" ? `This links to “${b.targetLabel}”, which has no ${langName(b.locale)} version yet, so the ${langName(store.locales?.default ?? "")} one is used.` : `A link on the live site points at “${b.targetLabel}”, which isn't published.`} {/each}</p>{/if}
     {#if c.stats || c.fields.some((f) => f.type === "richtext")}{@const st = entryStats(c.fields, data, c.bodyField)}<p class="muted stats">{st.wordCount.toLocaleString()} {st.wordCount === 1 ? "word" : "words"}{st.readingTime ? ` · ${st.readingTime} min read` : ""}</p>{/if}
     {#if edited}{@const who = person(edited.actor)}<p class="muted stats">Last edited by {who.name}, {new Date(edited.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</p>{/if}

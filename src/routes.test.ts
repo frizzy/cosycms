@@ -789,6 +789,11 @@ test("new entry chat: the collection's fields and templates are sent, the draft 
     assert.equal(end.t, "done"); assert.equal(end.reply, "Here you go.");
     assert.deepEqual(end.draft.data.tag, ["pots"]); assert.equal(end.draft.data.kind, "news"); assert.equal(end.draft.data.title, "The kiln"); assert.ok(!("extra" in end.draft.data));
     assert.equal(end.draft.data.body.content[0].type, "heading"); assert.deepEqual(end.draft.shown.map((s: { label: string }) => s.label), ["Title", "Kind", "Tags", "Body"]);
+    // Started from a template: the chat is told which field and template, with its guidance and skeleton.
+    await call("POST", "/ai/draft", { collection: "docs", start: { field: "body", template: "story" }, messages: msgs("About the kiln") });
+    assert.match(seen.at(-1)!.messages[0].content, /chose the template "Story" to start the field "body"[\s\S]*Open with the problem\.[\s\S]*## Why/);
+    await call("POST", "/ai/draft", { collection: "docs", start: { field: "title", template: "story" }, messages: msgs("x") });
+    assert.ok(!seen.at(-1)!.messages[0].content.includes("chose the template"), "only a rich text field can be started from a template");
     assert.equal(((await call("GET", "/entries?collection=docs")).body as unknown[]).length, 0, "nothing saved");
   } finally { globalThis.fetch = real; }
 });

@@ -6,7 +6,8 @@
   // A conversation to get the gist of a new entry. The model asks a little, then proposes a draft of the fields (using their templates);
   // "Use this draft" puts it in the form, where everything can still be edited. Nothing is saved, and nothing is kept once the dialog closes.
   type Draft = { data: Record<string, unknown>; shown: { label: string; text: string }[] };
-  let { collection, context = "", onuse, onclose }: { collection: string; context?: string; onuse: (data: Record<string, unknown>) => void; onclose: () => void } = $props();
+  // Opened from a template ("Start from…"): the chat is about that field, and only it is filled in; "Use the template as it is" skips the chat.
+  let { collection, context = "", template, onuse, onplain, onclose }: { collection: string; context?: string; template?: { field: string; key: string; label: string }; onuse: (data: Record<string, unknown>) => void; onplain?: () => void; onclose: () => void } = $props();
   type Turn = { role: "user" | "assistant"; raw: string; shown: string; draft?: Draft; writing?: boolean };
   let turns = $state<Turn[]>([]), say = $state(""), working = $state(false), error = $state(""), by = $state(""), dlg = $state<HTMLDialogElement>(), log = $state<HTMLElement>(), input = $state<HTMLTextAreaElement>();
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
@@ -21,7 +22,7 @@
     await tick(); log?.scrollTo({ top: log.scrollHeight });
     const live = (raw: string) => { const s = splitDraft(raw); turns = [...next, { role: "assistant", raw, shown: s.reply, writing: s.writing }]; log?.scrollTo({ top: log.scrollHeight }); };
     try {
-      const r = await api.aiDraft({ collection, context, messages: next.map((t) => ({ role: t.role, content: t.raw })) }, live);
+      const r = await api.aiDraft({ collection, context, ...(template ? { start: { field: template.field, template: template.key } } : {}), messages: next.map((t) => ({ role: t.role, content: t.raw })) }, live);
       by = r.by; turns = [...next, { role: "assistant", raw: r.raw, shown: r.reply, draft: r.draft }];
     } catch (e) { error = (e as Error).message; turns = next.slice(0, -1); say = text; } // the message goes back in the box to try again
     working = false;
@@ -31,9 +32,9 @@
 </script>
 
 <dialog bind:this={dlg} use:portal class="aichat" aria-labelledby="draft-title" oncancel={(e) => { e.preventDefault(); onclose(); }}>
-  <header><h1 id="draft-title">Start a new entry with a chat</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={onclose}>×</button></header>
+  <header><h1 id="draft-title">{template ? `Start from “${template.label}” with a chat` : "Start a new entry with a chat"}</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={onclose}>×</button></header>
   <div class="chat-log" bind:this={log} role="log" aria-live="polite" aria-label="Conversation">
-    {#if !turns.length}<p class="muted">Say what it's about. You'll get a draft to use in the form, and you can keep chatting to change it.</p>{/if}
+    {#if !turns.length}<p class="muted">{template ? "Say what this is about. The draft follows the template, and you can keep chatting to change it." : "Say what it's about. You'll get a draft to use in the form, and you can keep chatting to change it."}</p>{/if}
     {#each turns as t, i (i)}
       {#if t.role === "user"}<p class="me">{t.shown}</p>
       {:else}
@@ -54,5 +55,6 @@
   <div class="chat-box">
     <textarea bind:this={input} bind:value={say} rows="2" placeholder="Message" aria-label="Message" onkeydown={keys} disabled={working}></textarea>
     <button type="button" onclick={send} disabled={working || !say.trim()}>Send</button>
+    {#if onplain}<button type="button" class="ghost" onclick={onplain} disabled={working}>Use the template as it is</button>{/if}
   </div>
 </dialog>

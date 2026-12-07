@@ -1088,13 +1088,13 @@ app.post("/ai/chat", humanOnly, async (c) => {
 });
 // A conversation to get the gist of a new entry; it ends in a draft of the collection's fields ({draft: {data, shown}}), which the browser puts in the form.
 app.post("/ai/draft", humanOnly, async (c) => {
-  const b = z.object({ collection: z.string().max(100), context: z.string().max(6000).optional(), messages: Turns }).safeParse(await c.req.json().catch(() => null));
+  const b = z.object({ collection: z.string().max(100), context: z.string().max(6000).optional(), start: z.object({ field: z.string().max(100), template: z.string().max(100) }).optional(), messages: Turns }).safeParse(await c.req.json().catch(() => null));
   if (!b.success || !talkOk(b.data.messages)) return c.json({ error: "That conversation is too long to continue. Start a new one." }, 400);
   const [col] = await db(c).select().from(collections).where(eq(collections.key, b.data.collection));
   if (!col) return c.json({ error: "No such collection." }, 404);
   const defs = await blocksOf(c, [...new Set(col.fields.flatMap((f) => (f.type === "richtext" ? f.blocks ?? [] : [])))]);
   let opened;
-  try { opened = await draftStream(c.env.DB, c.env, { col, defs, templates: await db(c).select().from(templates), context: b.data.context, messages: b.data.messages }); } catch (e) { return c.json({ error: (e as Error).message }, 502); }
+  try { opened = await draftStream(c.env.DB, c.env, { col, defs, templates: await db(c).select().from(templates), context: b.data.context, messages: b.data.messages, start: b.data.start }); } catch (e) { return c.json({ error: (e as Error).message }, 502); }
   return answerStream(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, opened, { label: "new entry chat", detail: col.key }, (raw) => { const s = splitDraft(raw); return { reply: s.reply, draft: parseDraft(s.draft, col, defs) }; });
 });
 // Tries a connection (saved, or as typed in the form) and returns the models it offers.

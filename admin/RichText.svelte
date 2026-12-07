@@ -18,7 +18,7 @@
   import { untrack } from "svelte";
 
   // `value` is Tiptap JSON. Legacy plain-text values (from the old textarea field) are converted on load.
-  let { value = $bindable(), library, blocks = [], imageComponent, templates = [], readonly = false }: { readonly?: boolean; value?: unknown; library?: string; blocks?: BlockDef[]; imageComponent?: string; templates?: TemplateDef[] } = $props();
+  let { value = $bindable(), library, blocks = [], imageComponent, templates = [], onchat, readonly = false }: { onchat?: (t: TemplateDef) => void; readonly?: boolean; value?: unknown; library?: string; blocks?: BlockDef[]; imageComponent?: string; templates?: TemplateDef[] } = $props();
   const blockMap = $derived(new Map(blocks.map((b) => [b.key, b])));
   const libCol = $derived(library ? store.collections.find((c) => c.key === library) : undefined);
 
@@ -230,7 +230,7 @@
         <button type="button" aria-haspopup="menu" aria-expanded={tplOpen} onclick={() => (tplOpen = !tplOpen)}>Start from… ▾</button>
         {#if tplOpen}
           <ul role="menu" class="menu-pop">
-            {#each templates as t (t.key)}<li role="none"><button type="button" role="menuitem" onclick={() => useTemplate(t)}>{t.label}</button></li>{/each}
+            {#each templates as t (t.key)}<li role="none"><button type="button" role="menuitem" onclick={() => { tplOpen = false; if (onchat) onchat(t); else useTemplate(t); }}>{t.label}</button></li>{/each}
           </ul>
         {/if}
       </div>

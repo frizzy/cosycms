@@ -152,7 +152,7 @@ export const api = {
   aiActions: () => call<{ actions: { id: string; label: string; collections: string[]; page: boolean; picture: boolean }[]; translate: string | null; chat: boolean; imageSize: number }>("/ai/actions"),
   // The answer arrives line by line; onText gets everything written so far. Resolves with the finished answer.
   aiChat: (b: { text: string; field: string; collection?: string; context?: string; image?: Picture; messages: Turn[] }, onText: (raw: string) => void) => lines<{ raw: string; reply: string; replacement?: string; by: string }>("/api/ai/chat", b, onText),
-  aiDraft: (b: { collection: string; context?: string; messages: Turn[] }, onText: (raw: string) => void) => lines<{ raw: string; reply: string; draft?: { data: Record<string, unknown>; shown: { label: string; text: string }[] }; by: string }>("/api/ai/draft", b, onText),
+  aiDraft: (b: { collection: string; context?: string; start?: { field: string; template: string }; messages: Turn[] }, onText: (raw: string) => void) => lines<{ raw: string; reply: string; draft?: { data: Record<string, unknown>; shown: { label: string; text: string }[] }; by: string }>("/api/ai/draft", b, onText),
   presence: (id: string) => call<{ others: { email: string; at: number }[] }>(`/entries/${id}/presence`, { method: "POST" }),
   leavePresence: (id: string) => call<void>(`/entries/${id}/presence`, { method: "DELETE" }),
   aiTranslate: (id: string, mode: "all" | "changes") => call<Entry & { updated: string[] }>(`/entries/${id}/ai-translate`, { method: "POST", body: JSON.stringify({ mode }) }),
