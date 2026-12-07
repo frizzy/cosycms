@@ -65,6 +65,7 @@
   .ai { position:relative; display:inline-flex; }
   :global(.lblrow) .ai { margin-left:auto; }
   :global(.inbox) .ai { position:absolute; right:.3rem; top:50%; transform:translateY(-50%); }
+  :global(.inbox) .ai .icon-btn { border-color:transparent; box-shadow:none; }
   .ai .icon-btn { width:1.8rem; height:1.8rem; }
   .ai-pop { left:auto; right:0; top:auto; bottom:100%; margin:0 0 .25rem; white-space:nowrap; }
   .ai-pop button { display:block; width:100%; text-align:left; border-color:transparent; background:transparent; color:inherit; font-weight:500; padding:.4rem .6rem; }
