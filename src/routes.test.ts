@@ -789,6 +789,9 @@ test("new entry chat: the collection's fields and templates are sent, the draft 
     assert.equal(end.t, "done"); assert.equal(end.reply, "Here you go.");
     assert.deepEqual(end.draft.data.tag, ["pots"]); assert.equal(end.draft.data.kind, "news"); assert.equal(end.draft.data.title, "The kiln"); assert.ok(!("extra" in end.draft.data));
     assert.equal(end.draft.data.body.content[0].type, "heading"); assert.deepEqual(end.draft.shown.map((s: { label: string }) => s.label), ["Title", "Kind", "Tags", "Body"]);
+    // Continuing: what the form already holds goes in (rich text as Markdown), and the model is told to build on it.
+    await call("POST", "/ai/draft", { collection: "docs", current: { title: "Kiln", body: { type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Why" }] }, { type: "paragraph", content: [{ type: "text", text: "Hot inside." }] }] } }, messages: msgs("Add a part about cost") });
+    assert.match(seen.at(-1)!.messages[0].content, /already has content[\s\S]*title:\nKiln[\s\S]*body:\n## Why\n\nHot inside\./);
     // Started from a template: the chat is told which field and template, with its guidance and skeleton.
     await call("POST", "/ai/draft", { collection: "docs", start: { field: "body", template: "story" }, messages: msgs("About the kiln") });
     assert.match(seen.at(-1)!.messages[0].content, /chose the template "Story" to start the field "body"[\s\S]*Open with the problem\.[\s\S]*## Why/);

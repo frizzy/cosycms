@@ -164,7 +164,7 @@ export async function chatStream(d1: D1Database, env: { SETTINGS_KEY?: string; B
 const DRAFT_RULES = `You help someone start a new entry on a website. Have a short conversation to get the gist: what it is about, who it is for, the points to make. Ask at most two short questions at a time, and none if you already know enough. As soon as you can write something useful (or they say to go ahead), write a draft: a JSON object inside <draft>…</draft> whose keys are the field keys listed below and whose values are strings (a list of strings for a "choose any" field). Rich text is Markdown; follow a template's skeleton and guidance when the field has one. Leave out fields you can't fill. Never invent facts, names, prices or dates you weren't given: write "[to fill in]" instead. Keep what you say outside the tags brief. When they ask for changes, send the complete draft again. Write the draft in the language the person writes in, unless they ask otherwise.`;
 const draftable = (f: Field) => f.type === "text" || f.type === "textarea" || f.type === "richtext" || f.type === "select";
 type Col = { label: string; fields: Field[]; format?: string | null };
-export async function draftStream(d1: D1Database, env: { SETTINGS_KEY?: string }, a: { col: Col; defs: BlockDef[]; templates: { key: string; label: string; body: unknown; prompt: string }[]; context?: string; messages: Turn[]; start?: { field: string; template: string } }) {
+export async function draftStream(d1: D1Database, env: { SETTINGS_KEY?: string }, a: { col: Col; defs: BlockDef[]; templates: { key: string; label: string; body: unknown; prompt: string }[]; context?: string; current?: Record<string, unknown>; messages: Turn[]; start?: { field: string; template: string } }) {
   const using = await connectionFor(d1, env, ["chat", "rewrite"]);
   if (!using) throw new Error("Choose a model for rewriting and tidying text in Settings > Language models.");
   const mdx = a.col.format === "mdx", req = (f: Field) => (f.required ? ", required" : "");
@@ -173,7 +173,14 @@ export async function draftStream(d1: D1Database, env: { SETTINGS_KEY?: string }
     if (f.type !== "richtext") return `- ${f.key} (${f.label}; ${f.type === "text" ? "one line" : "several lines"} of text${req(f)})`;
     return `- ${f.key} (${f.label}; rich text as Markdown${req(f)})` + (f.templates ?? []).flatMap((k) => a.templates.filter((t) => t.key === k)).map((t) => `\n  Template "${t.label}"${t.prompt ? `. Guidance: ${t.prompt}` : ""}${t.body ? `. Starting skeleton:\n<<<\n${mdOf(f, t.body, mdx, a.defs)}\n>>>` : ""}`).join("");
   });
-  const have = a.context?.trim() ? `\n\nAlready filled in on the form (build on it):\n<<<\n${a.context.trim()}\n>>>` : "";
+  // What the form already holds, with rich text as Markdown so its structure survives; the chat continues from it rather than from a blank page.
+  const cur = a.col.fields.filter(draftable).flatMap((f) => {
+    const v = a.current?.[f.key]; let t = "";
+    try { t = f.type === "richtext" ? (v && typeof v === "object" ? mdOf(f, v, mdx, a.defs) : "") : [v].flat().filter(Boolean).join(", "); } catch { /* an unreadable value counts as empty */ }
+    return t.trim() ? [`${f.key}:\n${t.trim().slice(0, 4000)}`] : [];
+  });
+  const have = cur.length ? `\n\nThe form already has content (each field's key, then its value). Treat it as the starting point, not a blank page: keep what is there unless they ask to change it, fill the gaps, and keep its structure. Say in a sentence what you see, then ask at most one question, or draft straight away when it is clear what is missing. Your draft includes the content you keep.\n<<<\n${cur.join("\n\n")}\n>>>`
+    : a.context?.trim() ? `\n\nAlready filled in on the form (build on it):\n<<<\n${a.context.trim()}\n>>>` : "";
   // Started from a template: the chat is about that one field, written to the template's guidance and skeleton.
   const sf = a.start ? a.col.fields.find((f): f is Extract<Field, { type: "richtext" }> => f.key === a.start!.field && f.type === "richtext") : undefined, st = a.start && a.templates.find((t) => t.key === a.start!.template);
   const focus = sf && st ? `\n\nThe person chose the template "${st.label}" to start the field "${sf.key}" (${sf.label}). Have the conversation about what goes in that field, following the template${st.prompt ? `'s guidance: ${st.prompt}` : ""}${st.body ? `\nIts skeleton:\n<<<\n${mdOf(sf, st.body, mdx, a.defs)}\n>>>` : ""}\nWrite that field in the draft; fill other fields only if the conversation covers them.` : "";
