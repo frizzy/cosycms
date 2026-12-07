@@ -168,6 +168,7 @@
   $effect(() => { store.pageContext = () => `${c.label}${locale ? ` (${langName(locale)})` : ""}\n${pageSummary(c.fields, data)}`; return () => { store.pageContext = undefined; }; });
   // The picture of an image library entry, so its alt text can be written by a model that looks at it.
   const imageKey = $derived.by(() => { const ff = fileFieldOf(c); return ff ? (data[ff.key] as { key?: string } | undefined)?.key : undefined; });
+  $effect(() => { store.pageImage = () => imageKey; return () => { store.pageImage = undefined; }; });
   let liveSlug = $state<string | undefined>();
   const pageAt = (base: string | undefined, slug: string | undefined) => {
     const t = slug && c.urlTemplate?.replace("{slug}", slug).replace(/\{locale\}/g, locale);

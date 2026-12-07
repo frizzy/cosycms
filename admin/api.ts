@@ -7,9 +7,10 @@ import type { TemplateDef } from "../src/templates";
 
 export type SavedView = { name: string; q: string; filter: string; locale: string; sort: string; dir: "asc" | "desc" };
 export type Locales = { default: string; list: string[] } | null; // the site's languages; null = none set up
-export type ModelConnection = { id: string; name: string; provider: string; baseUrl: string; model: string; hasKey?: boolean };
-export type AiAction = { id: string; label: string; prompt: string; connection: string };
-export type ModelSettings = { connections: ModelConnection[]; tasks: Record<string, string>; actions: AiAction[]; persona: string; builtinActions: { id: string; label: string; prompt: string }[]; providers: Record<string, { label: string; base: string; needsKey: boolean }>; taskList: { key: string; label: string; hint: string }[] };
+export type ModelConnection = { id: string; name: string; provider: string; baseUrl: string; hasKey?: boolean };
+export type ModelRef = { connection: string; model: string };
+export type AiAction = ModelRef & { id: string; label: string; prompt: string; collections: string[]; page: boolean; picture: boolean };
+export type ModelSettings = { connections: ModelConnection[]; tasks: Record<string, ModelRef>; actions: AiAction[]; persona: string; builtinActions: { id: string; label: string; prompt: string }[]; providers: Record<string, { label: string; base: string; needsKey: boolean }>; taskList: { key: string; label: string; hint: string }[] };
 export type Translation = { id: string; locale: string; slug: string; status: "draft" | "published"; pending: boolean; behind: boolean }; // behind: the default language's version was saved after this one
 export type Entry = {
   id: string; collection: string; slug: string;
@@ -122,10 +123,10 @@ export const api = {
   saveLocales: (l: Locales) => call<Locales>("/settings/languages", { method: "PUT", body: JSON.stringify(l) }),
   translations: (id: string) => call<Translation[]>(`/entries/${id}/translations`),
   models: () => call<ModelSettings>("/settings/models"),
-  saveModels: (b: { connections: (ModelConnection & { apiKey?: string })[]; tasks: Record<string, string>; actions: AiAction[]; persona: string }) => call<Pick<ModelSettings, "connections" | "tasks" | "actions" | "persona">>("/settings/models", { method: "PUT", body: JSON.stringify({ ...b, connections: b.connections.map(({ hasKey: _, ...c }) => c) }) }),
-  aiActions: () => call<{ actions: { id: string; label: string }[]; translate: string | null; alt: boolean; chat: boolean }>("/ai/actions"),
+  saveModels: (b: { connections: (ModelConnection & { apiKey?: string })[]; tasks: Record<string, ModelRef>; actions: AiAction[]; persona: string }) => call<Pick<ModelSettings, "connections" | "tasks" | "actions" | "persona">>("/settings/models", { method: "PUT", body: JSON.stringify({ ...b, connections: b.connections.map(({ hasKey: _, ...c }) => c) }) }),
+  aiActions: () => call<{ actions: { id: string; label: string; collections: string[]; page: boolean; picture: boolean }[]; translate: string | null; alt: boolean; chat: boolean }>("/ai/actions"),
   // The answer arrives line by line; onText gets everything written so far. Resolves with the finished answer.
-  aiChat: async (b: { text: string; field: string; collection?: string; context?: string; messages: { role: "user" | "assistant"; content: string }[] }, onText: (raw: string) => void) => {
+  aiChat: async (b: { text: string; field: string; collection?: string; context?: string; image?: string; messages: { role: "user" | "assistant"; content: string }[] }, onText: (raw: string) => void) => {
     const res = await fetch("/api/ai/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
     if (res.status === 401) hooks.unauthorized();
     if (!res.ok || !res.body) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Request failed (${res.status})`);
@@ -147,7 +148,7 @@ export const api = {
   },
   aiAlt: (key: string) => call<{ text: string; by: string }>("/ai/alt", { method: "POST", body: JSON.stringify({ key }) }),
   aiTranslate: (id: string, mode: "all" | "changes") => call<Entry & { updated: string[] }>(`/entries/${id}/ai-translate`, { method: "POST", body: JSON.stringify({ mode }) }),
-  runAi: (b: { action: string; text: string; field: string; collection?: string }) => call<{ text: string; by: string }>("/ai/run", { method: "POST", body: JSON.stringify(b) }),
+  runAi: (b: { action: string; text: string; field: string; collection?: string; context?: string; image?: string }) => call<{ text: string; by: string }>("/ai/run", { method: "POST", body: JSON.stringify(b) }),
   testModel: (c: { id?: string; provider: string; baseUrl: string; apiKey?: string }) => call<{ models: string[] }>("/settings/models/test", { method: "POST", body: JSON.stringify(c) }),
   sourceChanges: (id: string) => call<{ changes: Change[]; original: string }>(`/entries/${id}/source-changes`),
   reviewed: (id: string) => call<void>(`/entries/${id}/reviewed`, { method: "POST" }),

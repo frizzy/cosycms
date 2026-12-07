@@ -575,13 +575,13 @@ test("language model actions: built in and admin-written, run through the assign
   }) as never;
   try {
     assert.deepEqual((await call("GET", "/ai/actions")).body, { actions: [], translate: null, alt: false, chat: false }, "nothing to run until a model is assigned");
-    const o = { id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434", model: "llama3.2" }, a = { id: "a1", name: "Claude", provider: "anthropic", baseUrl: "", model: "claude-x", apiKey: "sk-secret" };
-    assert.equal((await call("PUT", "/settings/models", { connections: [o, a], tasks: { rewrite: "o1" }, actions: [{ id: "tone", label: "Make it playful", prompt: "Rewrite in a playful voice.", connection: "a1" }, { id: "gone", label: "Lost", prompt: "x", connection: "zzz" }] })).status, 200);
+    const o = { id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434" }, a = { id: "a1", name: "Claude", provider: "anthropic", baseUrl: "", apiKey: "sk-secret" };
+    assert.equal((await call("PUT", "/settings/models", { connections: [o, a], tasks: { rewrite: { connection: "o1", model: "llama3.2" } }, actions: [{ id: "tone", label: "Make it playful", prompt: "Rewrite in a playful voice.", connection: "a1", model: "claude-x", collections: [], page: false, picture: false }, { id: "gone", label: "Lost", prompt: "x", connection: "zzz", model: "x", collections: [], page: false, picture: false }] })).status, 200);
     const list = (await call("GET", "/ai/actions")).body.actions as { id: string }[];
     assert.deepEqual(list.map((x) => x.id), ["proofread", "shorten", "clearer", "tone", "gone"], "an action whose connection is gone falls back to the rewriting job's");
     assert.equal((await call("GET", "/ai/actions", undefined, member)).status, 200, "any editor can run them");
     const r = await call("POST", "/ai/run", { action: "proofread", text: "Teh kiln is hot", field: "title", collection: "posts" }, member);
-    assert.equal(r.status, 200, JSON.stringify(r.body)); assert.deepEqual(r.body, { text: "Fixed text.", by: "Local" });
+    assert.equal(r.status, 200, JSON.stringify(r.body)); assert.deepEqual(r.body, { text: "Fixed text.", by: "Local · llama3.2" });
     assert.match(seen[0].body.messages[1].content, /Teh kiln is hot/); assert.match(seen[0].body.messages[1].content, /field "title"/);
     const t = await call("POST", "/ai/run", { action: "tone", text: "Hello" });
     assert.equal(t.body.text, "From Claude"); assert.equal(seen[1].headers["x-api-key"], "sk-secret"); assert.match(seen[1].body.messages[0].content, /playful/);
@@ -591,7 +591,7 @@ test("language model actions: built in and admin-written, run through the assign
     assert.ok(!JSON.stringify(db.prepare("select * from activity where action = 'ai.run'").all()).includes("Teh kiln"), "the text isn't logged");
     // An admin-only matter: editors can't write actions, and the model's complaint reaches the editor in plain words.
     assert.equal((await call("PUT", "/settings/models", { connections: [], tasks: {} }, member)).status, 403);
-    await call("PUT", "/settings/models", { connections: [o], tasks: { rewrite: "o1" } });
+    await call("PUT", "/settings/models", { connections: [o], tasks: { rewrite: { connection: "o1", model: "llama3.2" } } });
     globalThis.fetch = (async () => new Response("{}", { status: 404 })) as never;
     const bad = await call("POST", "/ai/run", { action: "proofread", text: "x" });
     assert.equal(bad.status, 502); assert.match(bad.body.error, /Local answered 404/);
@@ -613,7 +613,7 @@ test("language models translate a page, update a translation from the original's
     return Response.json({ message: { content: out } });
   }) as never;
   try {
-    await call("PUT", "/settings/models", { connections: [{ id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434", model: "llama3.2" }], tasks: { translate: "o1", alt: "o1" } });
+    await call("PUT", "/settings/models", { connections: [{ id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434" }], tasks: { translate: { connection: "o1", model: "llama3.2" }, alt: { connection: "o1", model: "llama3.2" } } });
     assert.deepEqual((await call("GET", "/ai/actions")).body.translate, "Local");
     const done = await call("POST", `/entries/${fr.id}/ai-translate`, { mode: "all" });
     assert.equal(done.status, 200, JSON.stringify(done.body));
@@ -634,7 +634,7 @@ test("language models translate a page, update a translation from the original's
     // Pictures
     const key = `media/${"b".repeat(64)}.png`;
     await env.BLOBS.put(key, new Uint8Array([1, 2, 3]), { httpMetadata: { contentType: "image/png" } });
-    assert.deepEqual((await call("POST", "/ai/alt", { key })).body, { text: "Un four en briques.", by: "Local" });
+    assert.deepEqual((await call("POST", "/ai/alt", { key })).body, { text: "Un four en briques.", by: "Local · llama3.2" });
     assert.equal((await call("POST", "/ai/alt", { key: "media/x.png" })).status, 400);
   } finally { globalThis.fetch = real; }
 });
@@ -649,14 +649,14 @@ test("language model chat: streams in pieces, the conversation and the page are 
   try {
     const body = { text: "It is hot inside, it is really hot inside.", field: "body", collection: "posts", context: "Title: The kiln\nDescription: Firing pots" };
     assert.equal((await call("POST", "/ai/chat", { ...body, messages: [{ role: "user", content: "shorter?" }] })).status, 502, "no model yet");
-    await call("PUT", "/settings/models", { connections: [{ id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434", model: "llama3.2" }], tasks: { rewrite: "o1" }, persona: "A friendly pottery studio. Plain words, no hype." });
+    await call("PUT", "/settings/models", { connections: [{ id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434" }], tasks: { rewrite: { connection: "o1", model: "llama3.2" } }, persona: "A friendly pottery studio. Plain words, no hype." });
     assert.equal((await call("GET", "/ai/actions")).body.chat, true);
     const first = await call("POST", "/ai/chat", { ...body, messages: [{ role: "user", content: "Make it shorter" }] });
     assert.equal(first.status, 200, JSON.stringify(first.body));
     const lines = first.body.lines as { t: string; text?: string; raw?: string; reply?: string; replacement?: string; by?: string }[];
     assert.equal(lines.filter((l) => l.t === "delta").length, 3, "the answer arrives in pieces");
     const done = lines.at(-1)!;
-    assert.deepEqual([done.t, done.reply, done.replacement, done.by], ["done", "It's a bit long. How about this?", "Hot inside.", "Local"]);
+    assert.deepEqual([done.t, done.reply, done.replacement, done.by], ["done", "It's a bit long. How about this?", "Hot inside.", "Local · llama3.2"]);
     const sys = seen[0].messages[0].content;
     assert.ok(seen[0].stream); assert.match(sys, /It is hot inside, it is really hot inside\./); assert.match(sys, /field "body"/); assert.match(sys, /Description: Firing pots/); assert.match(sys, /friendly pottery studio/);
     const second = await call("POST", "/ai/chat", { ...body, messages: [{ role: "user", content: "Make it shorter" }, { role: "assistant", content: done.raw }, { role: "user", content: "Why did you cut it?" }] });
@@ -674,6 +674,45 @@ test("language model chat: streams in pieces, the conversation and the page are 
   } finally { globalThis.fetch = real; }
 });
 
+test("connections and models are separate: one connection serves several models; old settings are carried over; actions can be limited to collections and send the page and the picture", async () => {
+  const { call, env, db } = await setup(), real = globalThis.fetch, seen: { model: string; messages: any[] }[] = [];
+  // Settings saved before the split: each connection had a model, and jobs and actions named a connection.
+  db.prepare("insert into settings (key, value) values ('models.list', ?), ('models.tasks', ?), ('models.actions', ?)").run(
+    JSON.stringify([{ id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434", model: "llama3.2" }]), JSON.stringify({ rewrite: "o1" }),
+    JSON.stringify([{ id: "tone", label: "Playful", prompt: "Be playful.", connection: "o1" }]));
+  const old = (await call("GET", "/settings/models")).body;
+  assert.deepEqual(old.connections.map((c: object) => Object.keys(c).sort()), [["baseUrl", "hasKey", "id", "name", "provider"]], "a connection no longer carries a model");
+  assert.deepEqual(old.tasks.rewrite, { connection: "o1", model: "llama3.2" });
+  assert.deepEqual([old.actions[0].model, old.actions[0].collections, old.actions[0].page, old.actions[0].picture], ["llama3.2", [], false, false]);
+  globalThis.fetch = (async (_u: string, o?: { body?: string }) => { const b = JSON.parse(o?.body ?? "{}"); seen.push(b); return Response.json({ message: { content: `by ${b.model}` } }); }) as never;
+  try {
+    const conn = { id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434" }, on = (model: string) => ({ connection: "o1", model });
+    const key = `media/${"c".repeat(64)}.png`;
+    await env.BLOBS.put(key, new Uint8Array([1, 2, 3]), { httpMetadata: { contentType: "image/png" } });
+    const act = (id: string, extra: object) => ({ id, label: id, prompt: `Do ${id}.`, connection: "", model: "", collections: [], page: false, picture: false, ...extra });
+    assert.equal((await call("PUT", "/settings/models", { connections: [conn], tasks: { rewrite: on("small"), chat: on("big") }, actions: [
+      act("everywhere", { ...on("mid") }), act("posts-only", { collections: ["posts"] }), act("alt", { ...on("vision"), collections: ["media"], page: true, picture: true })] })).status, 200);
+    const list = (await call("GET", "/ai/actions")).body.actions as { id: string; collections: string[]; picture: boolean }[];
+    assert.deepEqual(list.filter((a) => a.collections.length).map((a) => [a.id, a.collections, a.picture]), [["posts-only", ["posts"], false], ["alt", ["media"], true]]);
+    const run = (action: string, extra: object = {}) => call("POST", "/ai/run", { action, text: "Hello", collection: "posts", ...extra });
+    assert.equal((await run("everywhere")).body.by, "Local · mid", "an action's own model");
+    assert.equal((await run("posts-only")).body.by, "Local · small", "no model of its own: the one for rewriting");
+    assert.equal((await run("alt")).status, 502, "not available in other collections");
+    assert.equal((await run("alt", { collection: "media" })).status, 502, "needs the entry's picture");
+    seen.length = 0;
+    const r = await run("alt", { collection: "media", image: key, context: "Title: Red kiln" });
+    assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(seen[0].model, "vision");
+    assert.deepEqual(seen[0].messages[1].images?.length, 1, "the picture is sent");
+    assert.match(seen[0].messages[1].content, /Title: Red kiln/);
+    // Chat has its own model; the page and picture can go with it too.
+    const chat = await call("POST", "/ai/chat", { text: "Hello", field: "body", image: key, messages: [{ role: "user", content: "What is this?" }] });
+    assert.equal(seen.at(-1)!.model, "big"); assert.equal(seen.at(-1)!.messages.at(-1).images.length, 1); assert.equal(chat.body.lines.at(-1).by, "Local · big");
+    // A job whose model was left empty has none; removing a connection removes what used it.
+    await call("PUT", "/settings/models", { connections: [], tasks: { rewrite: on("small") }, actions: [] });
+    assert.deepEqual((await call("GET", "/settings/models")).body.tasks, {});
+  } finally { globalThis.fetch = real; }
+});
+
 test("model connections: saved with sealed keys that never come back, assigned to tasks, tried against the provider; owners only", async () => {
   const { call, member, db } = await setup(), real = globalThis.fetch, seen: { url: string; headers: Record<string, string> }[] = [];
   globalThis.fetch = (async (u: string, o?: { headers?: Record<string, string> }) => {
@@ -681,18 +720,18 @@ test("model connections: saved with sealed keys that never come back, assigned t
     return String(u).includes("/api/tags") ? Response.json({ models: [{ name: "llama3.2" }, { name: "gemma3" }] }) : String(u).includes("anthropic") ? Response.json({ data: [{ id: "claude-x" }] }) : new Response("no", { status: 401 });
   }) as never;
   try {
-    const a = { id: "a1", name: "Claude", provider: "anthropic", baseUrl: "", model: "claude-x", apiKey: "sk-ant-secret" }, o = { id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434", model: "llama3.2" };
+    const a = { id: "a1", name: "Claude", provider: "anthropic", baseUrl: "", apiKey: "sk-ant-secret" }, o = { id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434" };
     assert.equal((await call("PUT", "/settings/models", { connections: [{ ...a, apiKey: undefined }], tasks: {} })).status, 400, "Anthropic needs a key");
     assert.equal((await call("PUT", "/settings/models", { connections: [{ ...o, provider: "compatible", baseUrl: "" }], tasks: {} })).status, 400, "an OpenAI-compatible server needs an address");
-    const saved = await call("PUT", "/settings/models", { connections: [a, o], tasks: { translate: "o1", summary: "a1", alt: "gone", bogus: "a1" } });
+    const saved = await call("PUT", "/settings/models", { connections: [a, o], tasks: { translate: { connection: "o1", model: "llama3.2" }, summary: { connection: "a1", model: "claude-x" }, alt: { connection: "gone", model: "x" }, chat: { connection: "a1", model: " " }, bogus: { connection: "a1", model: "x" } } });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
-    assert.deepEqual(saved.body.tasks, { translate: "o1", summary: "a1" }, "unknown tasks and missing connections are dropped");
+    assert.deepEqual(saved.body.tasks, { translate: { connection: "o1", model: "llama3.2" }, summary: { connection: "a1", model: "claude-x" } }, "unknown tasks, missing connections and empty models are dropped");
     assert.deepEqual(saved.body.connections.map((c: { hasKey: boolean }) => c.hasKey), [true, false]);
     assert.ok(!JSON.stringify(saved.body).includes("sk-ant-secret"), "the key is never returned");
     const stored = (db.prepare("select value from settings where key = 'models.key.a1'").get() as { value: string }).value;
     assert.match(stored, /^enc:v1:/, "and stored sealed");
     // Saving without a key keeps the one it has; removing a connection removes its key and its assignments.
-    assert.equal((await call("PUT", "/settings/models", { connections: [{ ...a, apiKey: undefined, name: "Claude 2" }], tasks: { translate: "a1" } })).body.connections[0].hasKey, true);
+    assert.equal((await call("PUT", "/settings/models", { connections: [{ ...a, apiKey: undefined, name: "Claude 2" }], tasks: { translate: { connection: "a1", model: "claude-y" } } })).body.connections[0].hasKey, true);
     assert.equal((db.prepare("select count(*) as n from settings where key like 'models.key.%'").get() as { n: number }).n, 1);
     // Testing: the saved key is used, the model list comes back, and a refusal is said plainly.
     assert.deepEqual((await call("POST", "/settings/models/test", { id: "a1", provider: "anthropic", baseUrl: "" })).body.models, ["claude-x"]);

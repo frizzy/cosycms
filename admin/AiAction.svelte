@@ -14,17 +14,19 @@
   $effect(() => { if (job && dlg && !dlg.open) dlg.showModal(); });
   const ALT = { id: "alt", label: "Describe the picture" }, CHAT = { id: "chat", label: "Chat about this…" };
   let talk = $state<string | null>(null), context = $state(""); // the text a conversation is about, while one is open
-  async function run(a: { id: string; label: string }) {
+  async function run(a: { id: string; label: string; page?: boolean; picture?: boolean }) {
     open = false;
     const before = get();
     if (a.id === CHAT.id) { if (before.trim()) { context = store.pageContext?.() ?? ""; talk = before; } else { job = { label: a.label, before, after: "", by: "", error: "There is no text to talk about yet.", working: false }; } return; }
     job = { label: a.label, before, after: "", by: "", error: "", working: true };
     if (a.id !== ALT.id && !before.trim()) { job.error = "There is no text to work on yet."; job.working = false; return; }
-    try { const r = a.id === ALT.id ? await api.aiAlt(image!) : await api.runAi({ action: a.id, text: before, field, collection }); job = { ...job, after: r.text, by: r.by, working: false }; }
+    const pic = a.picture ? store.pageImage?.() : undefined;
+    if (a.picture && !pic) { job.error = "This entry has no picture to send."; job.working = false; return; }
+    try { const r = a.id === ALT.id ? await api.aiAlt(image!) : await api.runAi({ action: a.id, text: before, field, collection, context: a.page ? store.pageContext?.() : undefined, image: pic }); job = { ...job, after: r.text, by: r.by, working: false }; }
     catch (e) { job = { ...job, error: (e as Error).message, working: false }; }
   }
   const accept = async () => { const t = job?.after ?? ""; job = null; await use(t); };
-  const items = $derived([...(image && store.aiAlt ? [ALT] : []), ...store.aiActions, ...(store.aiChat ? [CHAT] : [])]);
+  const items = $derived([...(image && store.aiAlt ? [ALT] : []), ...store.aiActions.filter((a) => !a.collections.length || a.collections.includes(collection)), ...(store.aiChat ? [CHAT] : [])]);
 </script>
 
 {#if items.length}
@@ -38,7 +40,7 @@
   </span>
 {/if}
 
-{#if talk !== null}<AiChat text={talk} {field} {collection} {context} onuse={async (t) => { talk = null; await use(t); }} onclose={() => (talk = null)} />{/if}
+{#if talk !== null}<AiChat text={talk} {field} {collection} {context} image={store.pageImage?.()} onuse={async (t) => { talk = null; await use(t); }} onclose={() => (talk = null)} />{/if}
 
 {#if job}
   <dialog bind:this={dlg} use:portal aria-labelledby="ai-title" oncancel={(e) => { e.preventDefault(); if (!job?.working) job = null; }}>

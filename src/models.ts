@@ -18,24 +18,41 @@ export const TASKS = [
   { key: "translate", label: "Translating pages", hint: "A first draft of a page in another language." },
   { key: "review", label: "Checking translations", hint: "Comparing a translation with the changed original." },
   { key: "rewrite", label: "Rewriting and tidying text", hint: "Edits to text you select in the editor." },
+  { key: "chat", label: "Chatting about text", hint: "Conversations about a selection. Uses the model for rewriting if you leave it empty." },
   { key: "summary", label: "Summaries and descriptions", hint: "Page descriptions, excerpts and similar short texts." },
   { key: "alt", label: "Image descriptions", hint: "Alt text for images." },
 ] as const;
 
-/** An action an admin wrote: a name and an instruction, run by one connection (or the "rewrite" job's, if none is named). */
-export type ActionDef = { id: string; label: string; prompt: string; connection: string };
-export type Connection = { id: string; name: string; provider: ProviderKey; baseUrl: string; model: string };
+/** A model to use: one of the connections, and which of its models. */
+export type ModelRef = { connection: string; model: string };
+/** An action an admin wrote: a name and an instruction, for some collections (none listed = all), run by a model (none = the one for rewriting).
+ *  `page`: also send the rest of the entry as background; `picture`: also send the entry's picture (the model has to be able to read images). */
+export type ActionDef = ModelRef & { id: string; label: string; prompt: string; collections: string[]; page: boolean; picture: boolean };
+export type Connection = { id: string; name: string; provider: ProviderKey; baseUrl: string };
+/** A connection together with the model chosen on it: what a call to a model needs. */
+export type Using = Connection & { model: string };
 type Env = { SETTINGS_KEY?: string };
 const keyName = (id: string) => `models.key.${id}`;
 
 export async function loadModels(d1: D1Database) {
   const db = drizzle(d1), rows = await db.select().from(settings).where(like(settings.key, "models.%"));
   const by = Object.fromEntries(rows.map((r) => [r.key, r.value]));
-  const connections: Connection[] = by["models.list"] ? JSON.parse(by["models.list"]) : [];
-  const tasks: Record<string, string> = by["models.tasks"] ? JSON.parse(by["models.tasks"]) : {};
-  const actions: ActionDef[] = by["models.actions"] ? JSON.parse(by["models.actions"]) : [];
-  return { connections: connections.map((c) => ({ ...c, hasKey: keyName(c.id) in by })), tasks, actions, persona: by["models.persona"] ?? "" };
+  // Settings saved before connections and models were separated: each connection had one model, and jobs and actions named a connection.
+  const raw: (Connection & { model?: string })[] = by["models.list"] ? JSON.parse(by["models.list"]) : [], old = Object.fromEntries(raw.map((c) => [c.id, c.model ?? ""]));
+  const ref = (v: unknown): ModelRef => (typeof v === "string" ? { connection: v, model: old[v] ?? "" } : (v as ModelRef));
+  const tasks: Record<string, ModelRef> = Object.fromEntries(Object.entries(by["models.tasks"] ? (JSON.parse(by["models.tasks"]) as Record<string, unknown>) : {}).map(([k, v]) => [k, ref(v)]));
+  const actions: ActionDef[] = (by["models.actions"] ? (JSON.parse(by["models.actions"]) as (Partial<ActionDef> & { connection?: unknown })[]) : []).map((a) => {
+    const r = a.connection && typeof a.model !== "string" ? ref(a.connection) : { connection: String(a.connection ?? ""), model: a.model ?? "" };
+    return { id: a.id!, label: a.label!, prompt: a.prompt!, ...r, collections: a.collections ?? [], page: a.page ?? false, picture: a.picture ?? false };
+  });
+  return { connections: raw.map(({ model: _, ...c }) => ({ ...c, hasKey: keyName(c.id) in by })), tasks, actions, persona: by["models.persona"] ?? "" };
 }
+
+/** The connection a model reference names, with that model; undefined if either is missing. */
+export const pick = (m: { connections: Connection[] }, r?: ModelRef): Using | undefined => {
+  const c = r && m.connections.find((x) => x.id === r.connection);
+  return c && r.model ? { ...c, model: r.model } : undefined;
+};
 
 /** A saved connection's API key, for whatever will call the model. */
 export async function connectionKey(d1: D1Database, env: Env, id: string) {
@@ -46,8 +63,8 @@ export async function connectionKey(d1: D1Database, env: Env, id: string) {
   return unseal(r.value, env.SETTINGS_KEY, keyName(id));
 }
 
-/** Replaces the list. A connection sent without `apiKey` keeps the key it has; dropped connections lose theirs and their assignments. */
-export async function saveModels(d1: D1Database, env: Env, input: { connections: (Connection & { apiKey?: string })[]; tasks: Record<string, string>; actions?: ActionDef[]; persona?: string }) {
+/** Replaces the list. A connection sent without `apiKey` keeps the key it has; dropped connections lose theirs and whatever used them. */
+export async function saveModels(d1: D1Database, env: Env, input: { connections: (Connection & { apiKey?: string })[]; tasks: Record<string, ModelRef>; actions?: ActionDef[]; persona?: string }) {
   const db = drizzle(d1), was = await loadModels(d1), put = (key: string, value: string) => db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
   const ids = new Set(input.connections.map((c) => c.id));
   if (ids.size !== input.connections.length) throw new Error("Two connections have the same id.");
@@ -61,10 +78,11 @@ export async function saveModels(d1: D1Database, env: Env, input: { connections:
     }
   }
   for (const old of was.connections) if (!ids.has(old.id)) await db.delete(settings).where(eq(settings.key, keyName(old.id)));
-  const tasks = Object.fromEntries(Object.entries(input.tasks).filter(([k, id]) => TASKS.some((t) => t.key === k) && ids.has(id)));
+  const usable = (r: ModelRef) => ids.has(r.connection) && !!r.model.trim();
+  const tasks = Object.fromEntries(Object.entries(input.tasks).filter(([k, r]) => TASKS.some((t) => t.key === k) && usable(r)));
   if (input.actions) {
     if (new Set(input.actions.map((a) => a.id)).size !== input.actions.length) throw new Error("Two actions have the same id.");
-    await put("models.actions", JSON.stringify(input.actions.map((a) => ({ ...a, connection: ids.has(a.connection) ? a.connection : "" }))));
+    await put("models.actions", JSON.stringify(input.actions.map((a) => ({ ...a, ...(usable(a) ? {} : { connection: "", model: "" }) }))));
   }
   if (input.persona !== undefined) await put("models.persona", input.persona.trim());
   await put("models.list", JSON.stringify(input.connections.map(({ apiKey: _, ...c }) => c)));

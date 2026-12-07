@@ -1,4 +1,6 @@
-import { baseOf, connectionKey, loadModels, type Connection } from "./models.ts";
+import { baseOf, connectionKey, loadModels, pick, type Using } from "./models.ts";
+import { r2Store } from "./blobs.ts";
+import { KEY_RE } from "./images.ts";
 import { toMarkdown, type Node } from "./markdown.ts";
 import { fromMarkdown, LIBRARY_PREFIX } from "./markdown-import.ts";
 import type { BlockDef } from "./blocks.ts";
@@ -18,25 +20,33 @@ export const MAX_TEXT = 20_000;
 /** What an admin wrote about the site and its voice, added to every request so the model writes like the site. */
 export const voice = (persona?: string) => persona?.trim() ? `\n\nAbout this website and the voice to write in (follow it):\n<<<\n${persona.trim()}\n>>>` : "";
 
-/** The connection doing a job (the first of `tasks` that has one), with its key. */
+/** The model doing a job (the first of `tasks` that has one), with its key. */
 export async function connectionFor(d1: D1Database, env: { SETTINGS_KEY?: string }, tasks: string[]) {
-  const m = await loadModels(d1), id = tasks.map((t) => m.tasks[t]).find((x) => x && m.connections.some((c) => c.id === x)), conn = m.connections.find((c) => c.id === id);
+  const m = await loadModels(d1), conn = tasks.map((t) => pick(m, m.tasks[t])).find(Boolean);
   return conn && { conn, key: await connectionKey(d1, env, conn.id), persona: m.persona };
 }
 
 /** The actions someone can run now: those with a model behind them (their own, or the one given the rewriting job). */
 export async function availableActions(d1: D1Database) {
-  const m = await loadModels(d1), ids = new Set(m.connections.map((c) => c.id)), fallback = ids.has(m.tasks.rewrite) ? m.tasks.rewrite : "";
-  return [...BUILTIN_ACTIONS.map((a) => ({ ...a, connection: "" })), ...m.actions]
-    .map((a) => ({ ...a, connection: ids.has(a.connection) ? a.connection : fallback }))
-    .filter((a) => a.connection).map((a) => ({ ...a, conn: m.connections.find((c) => c.id === a.connection)!, persona: m.persona }));
+  const m = await loadModels(d1), fallback = pick(m, m.tasks.rewrite);
+  return [...BUILTIN_ACTIONS.map((a) => ({ ...a, collections: [] as string[], page: false, picture: false, conn: fallback })), ...m.actions.map((a) => ({ ...a, conn: pick(m, a) ?? fallback }))]
+    .flatMap((a) => (a.conn ? [{ ...a, conn: a.conn, persona: m.persona }] : []));
 }
+
+/** A picture from the media store, ready to send to a model that can read images. */
+export async function loadImage(bucket: R2Bucket, key: string) {
+  const o = KEY_RE.test(key) ? await r2Store(bucket).get(key) : null;
+  if (!o) throw new Error("That picture isn't there any more.");
+  if (o.size > 5 * 1024 * 1024) throw new Error("That picture is too big to send to a model (over 5 MB). Optimise it first.");
+  return { bytes: new Uint8Array(await new Response(o.body).arrayBuffer()), mime: o.contentType };
+}
+export function b64(bytes: Uint8Array) { let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(bin); }
 
 type Turn = { role: "user" | "assistant"; content: string };
 type Image = { mime: string; base64: string };
 
 /** Sends one request to the provider (as a stream if asked) and returns the open response, or says plainly what went wrong. */
-async function open(conn: Connection, apiKey: string | undefined, system: string, user: string, image: Image | undefined, history: Turn[], stream: boolean) {
+async function open(conn: Using, apiKey: string | undefined, system: string, user: string, image: Image | undefined, history: Turn[], stream: boolean) {
   const base = baseOf(conn), json = (body: unknown, headers: Record<string, string>) => ({ method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(stream ? 120_000 : 25_000) });
   const msgs = [{ role: "system", content: system }, ...history, image && conn.provider === "ollama" ? { role: "user", content: user, images: [image.base64] } : { role: "user", content: image ? [{ type: "text", text: user }, { type: "image_url", image_url: { url: `data:${image.mime};base64,${image.base64}` } }] : user }];
   const [url, init] = conn.provider === "anthropic" ? [`${base}/v1/messages`, json({ model: conn.model, max_tokens: 4096, stream, system, messages: [...history, { role: "user", content: image ? [{ type: "image", source: { type: "base64", media_type: image.mime, data: image.base64 } }, { type: "text", text: user }] : user }] }, { "x-api-key": apiKey ?? "", "anthropic-version": "2023-06-01" })]
@@ -53,7 +63,7 @@ async function open(conn: Connection, apiKey: string | undefined, system: string
 }
 
 /** One question to a model, answered with text. Plain error messages: they're shown to editors. */
-export async function complete(conn: Connection, apiKey: string | undefined, system: string, user: string, image?: Image, history: Turn[] = []): Promise<string> {
+export async function complete(conn: Using, apiKey: string | undefined, system: string, user: string, image?: Image, history: Turn[] = []): Promise<string> {
   const b = (await (await open(conn, apiKey, system, user, image, history, false)).json().catch(() => null)) as { content?: { type: string; text?: string }[]; choices?: { message?: { content?: string } }[]; message?: { content?: string } } | null;
   const text = (conn.provider === "anthropic" ? b?.content?.filter((x) => x.type === "text").map((x) => x.text).join("") : conn.provider === "ollama" ? b?.message?.content : b?.choices?.[0]?.message?.content)?.trim();
   if (!text) throw new Error(`${conn.name} sent back nothing. Try again, or check the model name in Language models.`);
@@ -61,8 +71,8 @@ export async function complete(conn: Connection, apiKey: string | undefined, sys
 }
 
 /** The same, as it is written: the pieces of text in the order they arrive. Connecting and key problems throw before the first piece. */
-export async function completeStream(conn: Connection, apiKey: string | undefined, system: string, user: string, history: Turn[] = []) {
-  const res = await open(conn, apiKey, system, user, undefined, history, true), reader = res.body!.getReader(), dec = new TextDecoder();
+export async function completeStream(conn: Using, apiKey: string | undefined, system: string, user: string, history: Turn[] = [], image?: Image) {
+  const res = await open(conn, apiKey, system, user, image, history, true), reader = res.body!.getReader(), dec = new TextDecoder();
   // Anthropic and OpenAI send server-sent events ("data: {json}" lines); Ollama sends one JSON object per line.
   const piece = (line: string): string => {
     const l = line.startsWith("data:") ? line.slice(5).trim() : line.trim();
@@ -84,12 +94,15 @@ export async function completeStream(conn: Connection, apiKey: string | undefine
   })();
 }
 
-export async function runAction(d1: D1Database, env: { SETTINGS_KEY?: string }, a: { action: string; text: string; field: string; collection?: string; locale?: string }) {
+export async function runAction(d1: D1Database, env: { SETTINGS_KEY?: string; BLOBS: R2Bucket }, a: { action: string; text: string; field: string; collection?: string; locale?: string; context?: string; image?: string }) {
   const found = (await availableActions(d1)).find((x) => x.id === a.action);
-  if (!found) throw new Error("That action isn't available. It may have been removed, or has no model assigned in Settings > Language models.");
+  if (!found || (found.collections.length && !found.collections.includes(a.collection ?? ""))) throw new Error("That action isn't available here. It may have been removed, or has no model assigned in Settings > Language models.");
   const ctx = [a.field && `field "${a.field}"`, a.collection && `in the "${a.collection}" collection`, a.locale && `language: ${a.locale}`].filter(Boolean).join(", ");
-  const text = await complete(found.conn, await connectionKey(d1, env, found.connection), RULES + voice(found.persona), `Instruction: ${found.prompt}${ctx ? `\n(The text is for ${ctx}.)` : ""}\n\nText:\n<<<\n${a.text}\n>>>`);
-  return { text, by: found.conn.name };
+  if (found.picture && !a.image) throw new Error("This entry has no picture to send.");
+  const pic = found.picture ? await loadImage(env.BLOBS, a.image!) : undefined;
+  const page = found.page && a.context?.trim() ? `\n\nThe entry this text belongs to (background only):\n<<<\n${a.context.trim()}\n>>>` : "";
+  const text = await complete(found.conn, await connectionKey(d1, env, found.conn.id), RULES + voice(found.persona), `Instruction: ${found.prompt}${ctx ? `\n(The text is for ${ctx}.)` : ""}${page}${pic ? "\n(A picture is attached.)" : ""}\n\nText:\n<<<\n${a.text}\n>>>`, pic && { mime: pic.mime, base64: b64(pic.bytes) });
+  return { text, by: `${found.conn.name} · ${found.conn.model}` };
 }
 
 const langName = (code: string) => { try { return new Intl.DisplayNames("en", { type: "language" }).of(code) ?? code; } catch { return code; } };
@@ -101,7 +114,7 @@ export const translatable = (f: Field) => f.type === "text" || f.type === "texta
  * changed since are done, and the model is shown the old original, the new one and the current translation, to change only what needs it.
  * shortcut: a field longer than the model can answer in 25 seconds fails the whole run; split long text by paragraph if that happens.
  */
-export async function translateFields(conn: Connection, key: string | undefined, a: { fields: Field[]; format?: string | null; defs: BlockDef[]; from: Record<string, unknown>; mine: Record<string, unknown>; locale: string; before?: Record<string, unknown>; persona?: string }) {
+export async function translateFields(conn: Using, key: string | undefined, a: { fields: Field[]; format?: string | null; defs: BlockDef[]; from: Record<string, unknown>; mine: Record<string, unknown>; locale: string; before?: Record<string, unknown>; persona?: string }) {
   const mdx = a.format === "mdx", lang = langName(a.locale);
   const md = (f: Field, v: unknown) => !v ? "" : f.type !== "richtext" ? String(v) : toMarkdown(v as Node, (id, at) => ({ src: LIBRARY_PREFIX + id, alt: String(at.alt ?? "") }), { mdx, imageComponent: f.imageComponent, blocks: new Map(a.defs.filter((d) => f.blocks?.includes(d.key)).map((d) => [d.key, d])) }).trimEnd();
   // A word like "kiln" is easily mistranslated on its own, so each field is sent with the start of the page's longest text as background.
@@ -121,9 +134,8 @@ export async function translateFields(conn: Connection, key: string | undefined,
 }
 
 /** Alt text for a picture: what it shows, in a sentence, for someone who can't see it. The model must be able to read images. */
-export async function describeImage(conn: Connection, key: string | undefined, bytes: Uint8Array, mime: string, lang: string, persona?: string) {
-  let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return complete(conn, key, "You write alt text for images on a website. Reply with only the alt text: one plain sentence (two at most) saying what the picture shows, as you would to someone who can't see it. No 'image of' or 'picture of', no quotation marks." + voice(persona), `Write the alt text in ${langName(lang)}.`, { mime, base64: btoa(bin) });
+export async function describeImage(conn: Using, key: string | undefined, bytes: Uint8Array, mime: string, lang: string, persona?: string) {
+  return complete(conn, key, "You write alt text for images on a website. Reply with only the alt text: one plain sentence (two at most) saying what the picture shows, as you would to someone who can't see it. No 'image of' or 'picture of', no quotation marks." + voice(persona), `Write the alt text in ${langName(lang)}.`, { mime, base64: b64(bytes) });
 }
 
 // A conversation about a piece of text. The model puts any new wording for the whole text inside <replacement>…</replacement>; everything else is talk.
@@ -131,12 +143,13 @@ const CHAT_RULES = `${RULES}
 You are in a conversation with the person editing the text below. Discuss it, answer their questions and make the changes they ask for. Whenever you propose new wording, put the COMPLETE replacement text (not a fragment) inside <replacement>…</replacement> and keep your comments outside the tags. When you are only discussing, don't use the tags. Be brief. The rule about replying with only the edited text applies inside the tags, not outside them.`;
 export const MAX_CHAT = 40;
 /** Opens the conversation with the model assigned to rewriting: throws if it can't, otherwise gives the pieces of the answer as they arrive. */
-export async function chatStream(d1: D1Database, env: { SETTINGS_KEY?: string }, a: { text: string; field: string; collection?: string; context?: string; messages: Turn[] }) {
-  const using = await connectionFor(d1, env, ["rewrite"]);
+export async function chatStream(d1: D1Database, env: { SETTINGS_KEY?: string; BLOBS: R2Bucket }, a: { text: string; field: string; collection?: string; context?: string; image?: string; messages: Turn[] }) {
+  const using = await connectionFor(d1, env, ["chat", "rewrite"]);
   if (!using) throw new Error("Choose a model for rewriting and tidying text in Settings > Language models.");
   const ctx = [a.field && `field "${a.field}"`, a.collection && `in the "${a.collection}" collection`].filter(Boolean).join(" ");
   const page = a.context?.trim() ? `\n\nThe page this text belongs to (background only; the person is working on the text below, not on this):\n<<<\n${a.context.trim()}\n>>>` : "";
   const system = `${CHAT_RULES}${voice(using.persona)}${page}\n\nThe text${ctx ? ` (${ctx})` : ""}:\n<<<\n${a.text}\n>>>`;
-  return { by: using.conn.name, pieces: await completeStream(using.conn, using.key, system, a.messages.at(-1)!.content, a.messages.slice(0, -1)) };
+  const pic = a.image ? await loadImage(env.BLOBS, a.image) : undefined;
+  return { by: `${using.conn.name} · ${using.conn.model}`, pieces: await completeStream(using.conn, using.key, system + (pic ? "\n\n(The entry's picture is attached to the person's latest message.)" : ""), a.messages.at(-1)!.content, a.messages.slice(0, -1), pic && { mime: pic.mime, base64: b64(pic.bytes) }) };
 }
 export { splitReply };

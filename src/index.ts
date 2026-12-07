@@ -30,7 +30,7 @@ import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts
 import type { Target } from "./targets.ts";
 import { accountRoutes, authRoutes, humanOnly, ownerOnly, requireAuth } from "./auth.ts";
 import { mcpHandler } from "./mcp.ts";
-import { BUILTIN_ACTIONS, MAX_CHAT, MAX_TEXT, chatStream, splitReply, availableActions, connectionFor, describeImage, runAction, translateFields } from "./ai.ts";
+import { BUILTIN_ACTIONS, MAX_CHAT, MAX_TEXT, chatStream, splitReply, availableActions, connectionFor, describeImage, loadImage, runAction, translateFields } from "./ai.ts";
 import { PROVIDERS, TASKS, connectionKey, listModels, loadModels, saveModels } from "./models.ts";
 
 type Env = { Bindings: { DB: D1Database; BLOBS: R2Bucket; SETTINGS_KEY?: string; GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPO?: string; GITHUB_BRANCH?: string; GITHUB_DIR?: string; TICK_TOKEN?: string }; Variables: { user: { id: string; email: string; role: "owner" | "member"; app?: boolean; via?: string } } };
@@ -1004,24 +1004,24 @@ app.delete("/settings/content-tokens/:id", humanOnly, ownerOnly, async (c) => {
 const ModelSettings = z.object({
   connections: z.array(z.object({
     id: z.string().regex(/^[A-Za-z0-9-]{1,40}$/), name: z.string().trim().min(1).max(60), provider: z.enum(Object.keys(PROVIDERS) as [keyof typeof PROVIDERS]),
-    baseUrl: z.union([z.literal(""), z.url({ protocol: /^https?$/ })]), model: z.string().trim().min(1).max(100), apiKey: z.string().trim().max(500).optional(),
+    baseUrl: z.union([z.literal(""), z.url({ protocol: /^https?$/ })]), apiKey: z.string().trim().max(500).optional(),
   })).max(20),
-  tasks: z.record(z.string(), z.string()),
+  tasks: z.record(z.string(), z.object({ connection: z.string(), model: z.string().trim().max(100) })),
   persona: z.string().max(2000).optional(),
-  actions: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9-]{1,40}$/), label: z.string().trim().min(1).max(60), prompt: z.string().trim().min(1).max(2000), connection: z.string() })).max(30).optional(),
+  actions: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9-]{1,40}$/), label: z.string().trim().min(1).max(60), prompt: z.string().trim().min(1).max(2000), connection: z.string(), model: z.string().trim().max(100), collections: z.array(z.string().max(100)).max(100), page: z.boolean(), picture: z.boolean() })).max(30).optional(),
 });
 app.get("/settings/models", humanOnly, ownerOnly, async (c) => c.json({ ...(await loadModels(c.env.DB)), providers: PROVIDERS, taskList: TASKS, builtinActions: BUILTIN_ACTIONS }));
 app.put("/settings/models", humanOnly, ownerOnly, async (c) => {
   const input = ModelSettings.safeParse(await c.req.json().catch(() => null));
-  if (!input.success) return c.json({ error: "Each connection needs a name, a provider and a model; an address, if given, has to be a web address." }, 400);
+  if (!input.success) return c.json({ error: "Each connection needs a name and a provider; an address, if given, has to be a web address." }, 400);
   try { await saveModels(c.env.DB, c.env, input.data); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
   await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Language models" }); // not `log`: this doesn't change the site, so it shouldn't queue a deploy
   return c.json(await loadModels(c.env.DB));
 });
 // Actions on text: what can be run (those with a model behind them), and running one. The answer is a suggestion; nothing is saved.
-app.get("/ai/actions", humanOnly, async (c) => c.json({ actions: (await availableActions(c.env.DB)).map(({ id, label }) => ({ id, label })), translate: (await connectionFor(c.env.DB, c.env, ["translate"]))?.conn.name ?? null, alt: !!(await connectionFor(c.env.DB, c.env, ["alt"])), chat: !!(await connectionFor(c.env.DB, c.env, ["rewrite"])) }));
+app.get("/ai/actions", humanOnly, async (c) => c.json({ actions: (await availableActions(c.env.DB)).map(({ id, label, collections, page, picture }) => ({ id, label, collections, page, picture })), translate: (await connectionFor(c.env.DB, c.env, ["translate"]))?.conn.name ?? null, alt: !!(await connectionFor(c.env.DB, c.env, ["alt"])), chat: !!(await connectionFor(c.env.DB, c.env, ["chat", "rewrite"])) }));
 app.post("/ai/run", humanOnly, async (c) => {
-  const b = z.object({ action: z.string(), text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), locale: z.string().max(20).optional() }).safeParse(await c.req.json().catch(() => null));
+  const b = z.object({ action: z.string(), text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), locale: z.string().max(20).optional(), context: z.string().max(6000).optional(), image: z.string().regex(KEY_RE).optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: `Give some text to work on (up to ${MAX_TEXT.toLocaleString("en")} characters).` }, 400);
   try {
     const r = await runAction(c.env.DB, c.env, b.data);
@@ -1032,7 +1032,7 @@ app.post("/ai/run", humanOnly, async (c) => {
 // A back-and-forth about a piece of text. The browser keeps the conversation and sends it all each time; nothing is stored. The answer streams back as
 // lines of JSON: {t:"delta",text} while the model writes, then {t:"done",raw,reply,replacement,by} (or {t:"error",error}).
 app.post("/ai/chat", humanOnly, async (c) => {
-  const b = z.object({ text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), context: z.string().max(6000).optional(),
+  const b = z.object({ text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), context: z.string().max(6000).optional(), image: z.string().regex(KEY_RE).optional(),
     messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().min(1).max(MAX_TEXT) })).min(1).max(MAX_CHAT) }).safeParse(await c.req.json().catch(() => null));
   if (!b.success || b.data.messages.at(-1)!.role !== "user" || b.data.messages.reduce((n, m) => n + m.content.length, 0) > 60_000) return c.json({ error: "That conversation is too long to continue. Start a new one." }, 400);
   let opened;
@@ -1057,13 +1057,10 @@ app.post("/ai/alt", humanOnly, async (c) => {
   if (!b.success) return c.json({ error: "Give the picture's key." }, 400);
   const using = await connectionFor(c.env.DB, c.env, ["alt"]);
   if (!using) return c.json({ error: "Choose a model for image descriptions in Settings > Language models." }, 400);
-  const o = await r2Store(c.env.BLOBS).get(b.data.key);
-  if (!o) return c.json({ error: "That picture isn't there any more." }, 404);
-  if (o.size > 5 * 1024 * 1024) return c.json({ error: "That picture is too big to send to a model (over 5 MB). Optimise it first." }, 400);
   try {
-    const text = await describeImage(using.conn, using.key, new Uint8Array(await new Response(o.body).arrayBuffer()), o.contentType, (await loadLocales(c.env.DB))?.default ?? "en", using.persona);
-    await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "ai.run", label: `alt text (${using.conn.name})` });
-    return c.json({ text, by: using.conn.name });
+    const pic = await loadImage(c.env.BLOBS, b.data.key), text = await describeImage(using.conn, using.key, pic.bytes, pic.mime, (await loadLocales(c.env.DB))?.default ?? "en", using.persona);
+    await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "ai.run", label: `alt text (${using.conn.name} · ${using.conn.model})` });
+    return c.json({ text, by: `${using.conn.name} · ${using.conn.model}` });
   } catch (e) { return c.json({ error: (e as Error).message }, 502); }
 });
 // Tries a connection (saved, or as typed in the form) and returns the models it offers.
