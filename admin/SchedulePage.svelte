@@ -48,6 +48,10 @@
     api.schedulePublished(first, end, keys).then((r) => { if (!stale) published = r; }, () => {});
     return () => { stale = true; };
   });
+  const SHOWN = 3; // a day shows this many lines (the last being "⋯ n more"); the rest are in a window
+  let openDay = $state<Date | null>(null), dlg = $state<HTMLDialogElement>();
+  const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
+  $effect(() => { if (openDay && dlg && !dlg.open) dlg.showModal(); });
   const on = (d: Date) => marks.filter((m) => dayKey(new Date(m.at)) === dayKey(d)).sort((a, b) => a.at.localeCompare(b.at));
   const step = (n: number) => (month = new Date(month.getFullYear(), month.getMonth() + n, 1));
   const today = dayKey(new Date()), weekdays = Array.from({ length: 7 }, (_, i) => new Date(2024, 0, 1 + i).toLocaleDateString(undefined, { weekday: "short" })); // 1 Jan 2024 is a Monday
@@ -81,7 +85,10 @@
     {#each days as d (d.getTime())}
       <div class="cal-day" role="gridcell" class:other={d.getMonth() !== month.getMonth()} class:today={dayKey(d) === today}>
         <span class="cal-n">{d.getDate()}</span>
-        {#each on(d) as m}<a class="cal-chip" class:done={m.done} class:live={m.live} class:failed={m.failed} href={m.href} title="{m.what}: {m.label}, {clock(m.at)}"><span class="cal-t">{clock(m.at)}</span> {m.label}</a>{/each}
+        {#each [on(d)] as all}
+        {#each (all.length > SHOWN ? all.slice(0, SHOWN - 1) : all) as m}<a class="cal-chip" class:done={m.done} class:live={m.live} class:failed={m.failed} href={m.href} title="{m.what}: {m.label}, {clock(m.at)}"><span class="cal-t">{clock(m.at)}</span> {m.label}</a>{/each}
+        {#if all.length > SHOWN}<button type="button" class="cal-more" onclick={() => (openDay = d)} aria-label="Show all {all.length} on {d.toLocaleDateString(undefined, { dateStyle: 'long' })}">⋯ {all.length - (SHOWN - 1)} more</button>{/if}
+        {/each}
       </div>
     {/each}
   </div>
@@ -114,3 +121,15 @@
     {:else}<p class="muted">Nothing has run on a schedule yet.</p>{/if}
   </section>
 {/if}
+
+{#if openDay}
+  <dialog bind:this={dlg} use:portal class="cal-dlg" aria-labelledby="cal-dlg-title" oncancel={(e) => { e.preventDefault(); openDay = null; }}>
+    <header><h1 id="cal-dlg-title">{openDay.toLocaleDateString(undefined, { dateStyle: "full" })}</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => (openDay = null)}>×</button></header>
+    <ul class="cal-list">
+      {#each on(openDay) as m}
+        <li><a href={m.href} onclick={() => (openDay = null)} class:done={m.done} class:failed={m.failed}><span class="cal-t">{clock(m.at)}</span><span class="grow"><span class="title">{m.label}</span><span class="snip">{m.what}</span></span></a></li>
+      {/each}
+    </ul>
+  </dialog>
+{/if}
+
