@@ -629,7 +629,13 @@ test("language models translate a page, update a translation from the original's
     const upd = await call("POST", `/entries/${fr.id}/ai-translate`, { mode: "changes" });
     assert.deepEqual(upd.body.updated, ["body"]); assert.equal(asked.length, 1); assert.match(asked[0], /Original before[\s\S]*Hot inside\.[\s\S]*Original now[\s\S]*very hot[\s\S]*Current French translation[\s\S]*Chaud à l'intérieur\./);
     assert.equal(upd.body.data.body.content[0].content[0].text, "Chaud à l'intérieur, très chaud.");
-    assert.equal(((await call("GET", `/entries/${en.id}/translations`)).body as { locale: string; behind: boolean }[]).find((t) => t.locale === "fr")!.behind, true, "still behind until a person marks it up to date");
+    assert.equal(((await call("GET", `/entries/${en.id}/translations`)).body as { locale: string; behind: boolean }[]).find((t) => t.locale === "fr")!.behind, false, "updated, so no longer behind");
+    // The original was touched but no saved change can be found (nothing to translate): it still counts as up to date.
+    db.prepare("update entries set updatedAt = updatedAt + 60000 where id = ?").run(en.id);
+    assert.equal(((await call("GET", `/entries/${en.id}/translations`)).body as { locale: string; behind: boolean }[]).find((t) => t.locale === "fr")!.behind, true);
+    asked.length = 0;
+    assert.deepEqual((await call("POST", `/entries/${fr.id}/ai-translate`, { mode: "changes" })).body.updated, []); assert.equal(asked.length, 0);
+    assert.equal(((await call("GET", `/entries/${en.id}/translations`)).body as { locale: string; behind: boolean }[]).find((t) => t.locale === "fr")!.behind, false);
     assert.equal((await call("POST", `/entries/${en.id}/ai-translate`, { mode: "all" })).status, 404, "the original isn't a translation");
     // Pictures
     const key = `media/${"b".repeat(64)}.png`;

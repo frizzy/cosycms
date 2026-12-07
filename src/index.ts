@@ -597,7 +597,7 @@ app.post("/entries/:id/reviewed", async (c) => {
 });
 
 // Fills a translation from its original with a language model: every text field ("all"), or only the fields the original changed since ("changes",
-// which keeps the translator's wording and leaves the page marked as behind until a person confirms it). Saved into the draft with a history entry, so Undo works.
+// which keeps the translator's wording). Either way the translation then counts as up to date with the original. Saved into the draft with a history entry, so Undo works.
 app.post("/entries/:id/ai-translate", humanOnly, async (c) => {
   const body = z.object({ mode: z.enum(["all", "changes"]) }).safeParse(await c.req.json().catch(() => null));
   const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
@@ -607,15 +607,16 @@ app.post("/entries/:id/ai-translate", humanOnly, async (c) => {
   const using = await connectionFor(c.env.DB, c.env, body.data.mode === "changes" ? ["review", "translate"] : ["translate"]);
   if (!col || !using) return c.json({ error: "Choose a model for translating pages in Settings > Language models." }, 400);
   const before = body.data.mode === "changes" ? await originalThen(c, row, orig) : undefined;
-  if (body.data.mode === "changes" && !before) return c.json({ ...(await attach(c, [shape(row)]))[0], updated: [] });
+  const upToDate = () => db(c).update(entries).set({ basedOn: orig.updatedAt }).where(eq(entries.id, row.id));
+  if (body.data.mode === "changes" && !before) { await upToDate(); return c.json({ ...(await attach(c, [shape(row)]))[0], updated: [] }); }
   let out: Record<string, unknown>;
   try { out = await translateFields(using.conn, using.key, { fields: col.fields, format: col.format, defs: await blocksOf(c, [...new Set(col.fields.flatMap((f) => (f.type === "richtext" ? f.blocks ?? [] : [])))]), from: orig.data, mine: row.data, locale: row.locale, before, persona: using.persona }); }
   catch (e) { return c.json({ error: (e as Error).message }, 502); }
   const updated = Object.keys(out);
-  if (!updated.length) return c.json({ ...(await attach(c, [shape(row)]))[0], updated });
+  if (!updated.length) { await upToDate(); return c.json({ ...(await attach(c, [shape(row)]))[0], updated }); } // nothing in the text needed changing
   const ok = await parseEntry(c, { collection: row.collection, slug: row.slug, data: { ...row.data, ...out } }, false, row.keepCase);
   if (!ok.value) return c.json({ error: "The translation didn't fit the fields. Try again." }, 502);
-  const [res] = await db(c).update(entries).set({ data: ok.value.data, updatedAt: new Date(), pending: differs(row.live, row.slug, ok.value.data), ...(body.data.mode === "all" ? { basedOn: orig.updatedAt } : {}) }).where(eq(entries.id, row.id)).returning();
+  const [res] = await db(c).update(entries).set({ data: ok.value.data, updatedAt: new Date(), pending: differs(row.live, row.slug, ok.value.data), basedOn: orig.updatedAt }).where(eq(entries.id, row.id)).returning();
   await log(c, { action: "entry.save", collection: res.collection, entryId: res.id, label: await labelOf(c, res), detail: `${updated.join(", ")} (${body.data.mode === "all" ? "translated" : "updated"} by ${using.conn.name})`, before: { slug: row.slug, data: row.data } });
   await indexEntry(c, res);
   return c.json({ ...(await attach(c, [shape(res)]))[0], updated });
