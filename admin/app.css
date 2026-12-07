@@ -520,3 +520,7 @@ tr:hover .rowacts, tr:focus-within .rowacts { opacity:1; }
 nav .ordering { display:flex; align-items:center; gap:.2rem; } nav .ordering .grow { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 nav .ordering .icon-btn { width:1.9rem; height:1.9rem; font-size:.7rem; margin:0; } nav .ordering .icon-btn:disabled { opacity:.3; }
 .aichat .chat-alt { margin-top:.6rem; }
+.aichat .bot:has(.spin) { display:flex; align-items:center; gap:.55rem; }
+.spin { flex:none; width:.95rem; height:.95rem; border:2px solid var(--line-strong, var(--line)); border-top-color:var(--accent); border-radius:50%; animation:spin .8s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration:2.5s; } }

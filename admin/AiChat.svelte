@@ -53,7 +53,7 @@
         {/if}
       {/if}
     {/each}
-    {#if working && turns.at(-1)?.role === "user"}<p class="bot muted" role="status">{by || "The model"} is thinking…</p>{/if}
+    {#if working && turns.at(-1)?.role === "user"}<p class="bot muted" role="status"><span class="spin" aria-hidden="true"></span>{by || "The model"} is thinking…</p>{/if}
   </div>
   {#if error}<p class="error">{error}</p>{/if}
   {#if image}<label class="check chat-pic"><input type="checkbox" bind:checked={withPicture} disabled={working} />Send the entry's picture with each message <small class="muted">(needs a model that can read images)</small></label>{/if}

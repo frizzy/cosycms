@@ -39,7 +39,7 @@
       {#if t.role === "user"}<p class="me">{t.shown}</p>
       {:else}
         {#if t.shown}<p class="bot">{t.shown}</p>{/if}
-        {#if t.writing}<p class="bot muted" role="status">Writing the draft…</p>{/if}
+        {#if t.writing}<p class="bot muted" role="status"><span class="spin" aria-hidden="true"></span>Writing the draft…</p>{/if}
         {#if t.draft}
           <div class="chat-sugg" class:old={i !== latest}>
             <small class="muted">Draft</small>
@@ -49,7 +49,7 @@
         {/if}
       {/if}
     {/each}
-    {#if working && turns.at(-1)?.role === "user"}<p class="bot muted" role="status">{by || "The model"} is thinking…</p>{/if}
+    {#if working && turns.at(-1)?.role === "user"}<p class="bot muted" role="status"><span class="spin" aria-hidden="true"></span>{by || "The model"} is thinking…</p>{/if}
   </div>
   {#if error}<p class="error">{error}</p>{/if}
   <div class="chat-box">

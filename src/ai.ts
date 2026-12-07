@@ -3,7 +3,7 @@ import { r2Store } from "./blobs.ts";
 import { IMAGE_TYPES, KEY_RE, sniffImage, type ImageMime } from "./images.ts";
 import { toMarkdown, type Node } from "./markdown.ts";
 import { fromMarkdown, LIBRARY_PREFIX } from "./markdown-import.ts";
-import type { BlockDef } from "./blocks.ts";
+import { isBlockNode, type BlockDef } from "./blocks.ts";
 import type { Field } from "./fields.ts";
 import { splitReply } from "./aichat.ts";
 
@@ -179,7 +179,7 @@ export async function draftStream(d1: D1Database, env: { SETTINGS_KEY?: string }
     try { t = f.type === "richtext" ? (v && typeof v === "object" ? mdOf(f, v, mdx, a.defs) : "") : [v].flat().filter(Boolean).join(", "); } catch { /* an unreadable value counts as empty */ }
     return t.trim() ? [`${f.key}:\n${t.trim().slice(0, 4000)}`] : [];
   });
-  const have = cur.length ? `\n\nThe form already has content (each field's key, then its value). Treat it as the starting point, not a blank page: keep what is there unless they ask to change it, fill the gaps, and keep its structure. Say in a sentence what you see, then ask at most one question, or draft straight away when it is clear what is missing. Your draft includes the content you keep.\n<<<\n${cur.join("\n\n")}\n>>>`
+  const have = cur.length ? `\n\nThe form already has content (each field's key, then its value). Treat it as the starting point, not a blank page: keep what is there unless they ask to change it, fill the gaps, and keep its structure. Say in a sentence what you see, then ask at most one question, or draft straight away when it is clear what is missing. Image lines like ![alt](cosy:entry/<id>) and components such as <Figure …/> stay exactly as written and in place. Your draft includes the content you keep.\n<<<\n${cur.join("\n\n")}\n>>>`
     : a.context?.trim() ? `\n\nAlready filled in on the form (build on it):\n<<<\n${a.context.trim()}\n>>>` : "";
   // Started from a template: the chat is about that one field, written to the template's guidance and skeleton.
   const sf = a.start ? a.col.fields.find((f): f is Extract<Field, { type: "richtext" }> => f.key === a.start!.field && f.type === "richtext") : undefined, st = a.start && a.templates.find((t) => t.key === a.start!.template);
@@ -188,7 +188,15 @@ export async function draftStream(d1: D1Database, env: { SETTINGS_KEY?: string }
   return { by: `${using.conn.name} · ${using.conn.model}`, pieces: await completeStream(using.conn, using.key, system, a.messages.at(-1)!.content, a.messages.slice(0, -1)) };
 }
 /** The draft's JSON as field values (rich text through Markdown) and as text for showing; only fields of the collection, and only options a select has. */
-export function parseDraft(draft: string | undefined, col: Col, defs: BlockDef[]) {
+const media = (n: any): any[] => [...(n.type === "libraryImage" || n.type === "image" || isBlockNode(n.type) ? [n] : []), ...(n.content ?? []).flatMap(media)];
+const mediaKey = (n: any) => n.type === "libraryImage" ? "l:" + n.attrs?.entry : n.type === "image" ? "i:" + n.attrs?.src : "b:" + JSON.stringify(n.attrs);
+/** Pictures and blocks the model left out of a rewrite of existing content go back at the end, so a draft never silently drops them. */
+function keepMedia(old: unknown, next: { content: any[] }) {
+  if (!old || typeof old !== "object") return;
+  const have = new Set(media(next).map(mediaKey));
+  for (const n of media(old)) if (!have.has(mediaKey(n))) { have.add(mediaKey(n)); next.content.push(n.type === "image" ? { type: "paragraph", content: [n] } : n); }
+}
+export function parseDraft(draft: string | undefined, col: Col, defs: BlockDef[], current?: Record<string, unknown>) {
   let j: unknown;
   try { j = draft && JSON.parse(draft); } catch { return undefined; }
   if (!j || typeof j !== "object" || Array.isArray(j)) return undefined;
@@ -198,7 +206,7 @@ export function parseDraft(draft: string | undefined, col: Col, defs: BlockDef[]
     if (f.type === "select") {
       const vals = [v].flat().filter((x): x is string => typeof x === "string" && (!!f.allowCustom || f.options.includes(x)));
       if (vals.length) { data[f.key] = f.multiple ? vals : vals[0]; shown.push({ label: f.label, text: vals.join(", ") }); }
-    } else if (typeof v === "string" && v.trim()) { data[f.key] = f.type === "richtext" ? docOf(f, v.trim(), col.format === "mdx", defs) : v.trim(); shown.push({ label: f.label, text: v.trim() }); }
+    } else if (typeof v === "string" && v.trim()) { if (f.type === "richtext") { const doc = docOf(f, v.trim(), col.format === "mdx", defs); keepMedia(current?.[f.key], doc); data[f.key] = doc; } else data[f.key] = v.trim(); shown.push({ label: f.label, text: v.trim() }); }
   }
   return shown.length ? { data, shown } : undefined;
 }

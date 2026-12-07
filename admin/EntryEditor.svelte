@@ -51,6 +51,11 @@
   type Snap = { slug: string; publishAt: string | null; unpublishAt?: string | null; data: Record<string, unknown> };
   let snap = $state<Snap | null>(null), liveSnap = $state<Snap | null>(null), view = $state<ChangeView | null>(null), createdId = "";
   const copy = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
+  // A draft from the chat replaces those fields in the form (nothing is saved); Undo puts back what was there.
+  function applyDraft(next: Record<string, unknown>) {
+    const before = copy(data); data = { ...data, ...next }; rev++;
+    toast("Draft added to the form", "ok", { label: "Undo", run: () => { data = before; rev++; } });
+  }
   const cleanData = () => Object.fromEntries(Object.entries(data).filter(([, v]) => !isEmpty(v))); // empty values dropped, so optional fields don't fail validation
   const nowSnap = (): Snap => ({ slug, publishAt: publishAt ?? null, unpublishAt: unpublishAt ?? null, data: copy(cleanData()) });
   const local = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }) : "—");
@@ -364,10 +369,10 @@
 {/if}
 <header><h1>{id ? (c.titleField && String(data[c.titleField] ?? "").trim()) || slug || "Edit" : "New"}</h1>{#if !id && store.aiChat}<button type="button" class="ghost withicon" onclick={() => (drafting = true)}><SparkleIcon /> {started ? "Continue with a chat" : "Start with a chat"}</button>{/if}</header>
 {#if others.length}<p class="notice" role="status">{others.map((o) => person(o.email).name).join(" and ")} {others.length === 1 ? "has" : "have"} this open too. Saving at the same time could overwrite each other's changes.</p>{/if}
-{#if drafting}<AiDraft collection={c.key} current={data} continuing={started} onclose={() => (drafting = false)} onuse={(d) => { data = { ...data, ...d }; rev++; drafting = false; }} />{/if}
+{#if drafting}<AiDraft collection={c.key} current={data} continuing={started} onclose={() => (drafting = false)} onuse={(d) => { applyDraft(d); drafting = false; }} />{/if}
 {#if tplChat}<AiDraft collection={c.key} current={data} template={{ field: tplChat.field, key: tplChat.t.key, label: tplChat.t.label }} onclose={() => (tplChat = null)}
   onplain={() => { data = { ...data, [tplChat!.field]: tplChat!.t.body }; rev++; tplChat = null; }}
-  onuse={(d) => { if (tplChat!.field in d) data = { ...data, [tplChat!.field]: d[tplChat!.field] }; rev++; tplChat = null; }} />{/if}
+  onuse={(d) => { applyDraft(tplChat!.field in d ? { [tplChat!.field]: d[tplChat!.field] } : {}); tplChat = null; }} />{/if}
 {#if loading}
   <div class="stack" aria-busy="true" aria-label="Loading">
     {#each [40, 56, 56, 220] as h}<div class="skel" style="height:{h}px"></div>{/each}
