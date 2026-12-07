@@ -14,7 +14,7 @@
   <div class="pages" role="navigation" aria-label="Help pages">
     {#each pages as p (p.slug)}<a href="#/help/{p.slug}" class:active={p.slug === current.slug} aria-current={p.slug === current.slug ? "page" : undefined}>{p.title}</a>{/each}
   </div>
-  <article onclick={go}>
+  <article role="presentation" onclick={go}>
     <h2>{current.title}</h2>
     {#key current.slug}<RichText value={docOf(current)} readonly />{/key}
   </article>
