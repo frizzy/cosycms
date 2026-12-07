@@ -516,6 +516,6 @@ tr:hover .rowacts, tr:focus-within .rowacts { opacity:1; }
 .rowacts button { padding:.15rem .5rem; font-size:.8rem; font-weight:500; background:transparent; border-color:transparent; color:var(--muted); }
 .rowacts button:hover { background:var(--accent-soft); color:var(--ink); } .rowacts button.danger:hover { color:var(--danger); }
 @media (hover:none), (max-width:600px) { .rowacts { display:none; } }
-.navtools { display:inline-flex; align-items:center; gap:.3rem; } .navtools .ghost { padding:.15rem .5rem; font-size:.8rem; }
+.navtools { display:inline-flex; align-items:center; gap:.3rem; }
 nav .ordering { display:flex; align-items:center; gap:.2rem; } nav .ordering .grow { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 nav .ordering .icon-btn { width:1.9rem; height:1.9rem; font-size:.7rem; margin:0; } nav .ordering .icon-btn:disabled { opacity:.3; }

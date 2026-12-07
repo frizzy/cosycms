@@ -46,6 +46,7 @@
   import HelpPage from "./HelpPage.svelte";
   import LogoutIcon from "./LogoutIcon.svelte";
   import PlusIcon from "./PlusIcon.svelte";
+  import OrderIcon from "./OrderIcon.svelte";
   import { toast } from "./toast.svelte";
   import "./app.css";
 
@@ -140,7 +141,7 @@
           <a href="#/settings/{t.id}" class:active={t.id === (b ?? settingsTabs(owner)[0].id)}>{t.label}{#if t.id === "signin" && owner && store.signIn === 0} <span class="dot" title="Needs setup"></span>{/if}</a>
         {/each}
       {:else}
-        <div class="navhead"><span>Collections</span>{#if owner}<span class="navtools">{#if store.collections.length > 1}<button type="button" class="ghost" onclick={() => (reordering = !reordering)} aria-pressed={reordering} title="Change the order of the collections">{reordering ? "Done" : "Order"}</button>{/if}<a href="#/collections/new" class="icon-btn" aria-label="New collection" title="New collection"><PlusIcon /></a></span>{/if}</div>
+        <div class="navhead"><span>Collections</span>{#if owner}<span class="navtools">{#if store.collections.length > 1}<button type="button" class="icon-btn" onclick={() => (reordering = !reordering)} aria-pressed={reordering} aria-label={reordering ? "Done ordering" : "Change the order"} title={reordering ? "Done" : "Change the order of the collections"}><OrderIcon done={reordering} /></button>{/if}<a href="#/collections/new" class="icon-btn" aria-label="New collection" title="New collection"><PlusIcon /></a></span>{/if}</div>
         {#each store.collections as c, i (c.key)}
           {@const n = (store.counts[c.key]?.drafts ?? 0) + (store.counts[c.key]?.edited ?? 0)}
         {#if reordering}
