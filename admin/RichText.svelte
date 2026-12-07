@@ -108,7 +108,7 @@
   const headings = $derived.by(() => { tick; const out: { text: string; level: number; pos: number }[] = []; editor?.state.doc.descendants((n, pos) => { if (n.type.name === "heading") out.push({ text: n.textContent.trim() || "(empty heading)", level: Number(n.attrs.level), pos }); }); return out; });
   // Nest by level; a skipped level (H2 then H4) just nests one deep.
   const tree = $derived.by(() => { const root: Node[] = [], stack: Node[] = []; for (const h of headings) { const n: Node = { h, kids: [] }; while (stack.length && stack[stack.length - 1].h.level >= h.level) stack.pop(); (stack.length ? stack[stack.length - 1].kids : root).push(n); stack.push(n); } return root; });
-  const jump = (pos: number) => { olDlg.close(); editor?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run(); };
+  const jump = (pos: number) => { olDlg.close(); editor?.chain().focus().setTextSelection(pos + 1).run(); (editor?.view.nodeDOM(pos) as HTMLElement | null)?.scrollIntoView({ block: "start" }); };
 
   const isActive = (a: unknown) => { tick; return Array.isArray(a) ? editor?.isActive(a[0], a[1]) : editor?.isActive(a as string); };
 
