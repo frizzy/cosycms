@@ -66,6 +66,29 @@ export type Trashed = { id: string; at: string; actor: string; collection: strin
 export type Counts = Record<string, { drafts: number; edited: number }>;
 export type Connection = { id: string; name: string; lastActive: number };
 
+type Turn = { role: "user" | "assistant"; content: string };
+// An answer that arrives line by line; onText gets everything written so far. Resolves with the closing line.
+async function lines<T>(url: string, body: unknown, onText: (raw: string) => void): Promise<T> {
+  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (res.status === 401) hooks.unauthorized();
+  if (!res.ok || !res.body) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Request failed (${res.status})`);
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = "", raw = "", end: T | undefined;
+  const take = (line: string) => {
+    if (!line.trim()) return;
+    const e = JSON.parse(line) as { t: string; text?: string; error?: string };
+    if (e.t === "delta") { raw += e.text; onText(raw); } else if (e.t === "error") throw new Error(e.error); else end = e as T;
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    buf += dec.decode(value, { stream: !done });
+    const parts = buf.split("\n"); buf = done ? "" : parts.pop()!;
+    parts.forEach(take); if (done) break;
+  }
+  if (!end) throw new Error("The answer was cut off. Try again.");
+  return end;
+}
+
 export const api = {
   me: async (): Promise<Me | null> => { const r = await fetch("/api/session"); return r.ok ? r.json() : null; },
   authInfo: () => call<{ needsSetup: boolean; setup: "local" | "token" | "blocked"; providers: { id: string; name: string }[] }>("/auth"),
@@ -127,26 +150,8 @@ export const api = {
   saveModels: (b: { connections: (ModelConnection & { apiKey?: string })[]; tasks: Record<string, ModelRef>; actions: AiAction[]; persona: string; imageSize: number }) => call<Pick<ModelSettings, "connections" | "tasks" | "actions" | "persona" | "imageSize">>("/settings/models", { method: "PUT", body: JSON.stringify({ ...b, connections: b.connections.map(({ hasKey: _, ...c }) => c) }) }),
   aiActions: () => call<{ actions: { id: string; label: string; collections: string[]; page: boolean; picture: boolean }[]; translate: string | null; chat: boolean; imageSize: number }>("/ai/actions"),
   // The answer arrives line by line; onText gets everything written so far. Resolves with the finished answer.
-  aiChat: async (b: { text: string; field: string; collection?: string; context?: string; image?: Picture; messages: { role: "user" | "assistant"; content: string }[] }, onText: (raw: string) => void) => {
-    const res = await fetch("/api/ai/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
-    if (res.status === 401) hooks.unauthorized();
-    if (!res.ok || !res.body) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Request failed (${res.status})`);
-    const reader = res.body.getReader(), dec = new TextDecoder();
-    let buf = "", raw = "", end: { raw: string; reply: string; replacement?: string; by: string } | undefined;
-    const take = (line: string) => {
-      if (!line.trim()) return;
-      const e = JSON.parse(line) as { t: string; text?: string; error?: string; raw: string; reply: string; replacement?: string; by: string };
-      if (e.t === "delta") { raw += e.text; onText(raw); } else if (e.t === "error") throw new Error(e.error); else end = e;
-    };
-    for (;;) {
-      const { value, done } = await reader.read();
-      buf += dec.decode(value, { stream: !done });
-      const lines = buf.split("\n"); buf = done ? "" : lines.pop()!;
-      lines.forEach(take); if (done) break;
-    }
-    if (!end) throw new Error("The answer was cut off. Try again.");
-    return end;
-  },
+  aiChat: (b: { text: string; field: string; collection?: string; context?: string; image?: Picture; messages: Turn[] }, onText: (raw: string) => void) => lines<{ raw: string; reply: string; replacement?: string; by: string }>("/api/ai/chat", b, onText),
+  aiDraft: (b: { collection: string; context?: string; messages: Turn[] }, onText: (raw: string) => void) => lines<{ raw: string; reply: string; draft?: { data: Record<string, unknown>; shown: { label: string; text: string }[] }; by: string }>("/api/ai/draft", b, onText),
   aiTranslate: (id: string, mode: "all" | "changes") => call<Entry & { updated: string[] }>(`/entries/${id}/ai-translate`, { method: "POST", body: JSON.stringify({ mode }) }),
   runAi: (b: { action: string; text: string; field: string; collection?: string; context?: string; image?: Picture }) => call<{ text: string; by: string }>("/ai/run", { method: "POST", body: JSON.stringify(b) }),
   testModel: (c: { id?: string; provider: string; baseUrl: string; apiKey?: string }) => call<{ models: string[] }>("/settings/models/test", { method: "POST", body: JSON.stringify(c) }),

@@ -115,6 +115,9 @@ export async function runAction(d1: D1Database, env: { SETTINGS_KEY?: string; BL
 }
 
 const langName = (code: string) => { try { return new Intl.DisplayNames("en", { type: "language" }).of(code) ?? code; } catch { return code; } };
+type RichField = Extract<Field, { type: "richtext" }>;
+const mdOf = (f: RichField, doc: unknown, mdx: boolean, defs: BlockDef[]) => toMarkdown(doc as Node, (id, at) => ({ src: LIBRARY_PREFIX + id, alt: String(at.alt ?? "") }), { mdx, imageComponent: f.imageComponent, blocks: new Map(defs.filter((d) => f.blocks?.includes(d.key)).map((d) => [d.key, d])) }).trimEnd();
+const docOf = (f: RichField, text: string, mdx: boolean, defs: BlockDef[]) => ({ type: "doc", content: fromMarkdown(text, { mdx, imageComponent: f.imageComponent, blocks: defs.filter((d) => f.blocks?.includes(d.key)) }) });
 export const translatable = (f: Field) => f.type === "text" || f.type === "textarea" || f.type === "richtext";
 
 /**
@@ -125,7 +128,7 @@ export const translatable = (f: Field) => f.type === "text" || f.type === "texta
  */
 export async function translateFields(conn: Using, key: string | undefined, a: { fields: Field[]; format?: string | null; defs: BlockDef[]; from: Record<string, unknown>; mine: Record<string, unknown>; locale: string; before?: Record<string, unknown>; persona?: string }) {
   const mdx = a.format === "mdx", lang = langName(a.locale);
-  const md = (f: Field, v: unknown) => !v ? "" : f.type !== "richtext" ? String(v) : toMarkdown(v as Node, (id, at) => ({ src: LIBRARY_PREFIX + id, alt: String(at.alt ?? "") }), { mdx, imageComponent: f.imageComponent, blocks: new Map(a.defs.filter((d) => f.blocks?.includes(d.key)).map((d) => [d.key, d])) }).trimEnd();
+  const md = (f: Field, v: unknown) => !v ? "" : f.type !== "richtext" ? String(v) : mdOf(f, v, mdx, a.defs);
   // A word like "kiln" is easily mistranslated on its own, so each field is sent with the start of the page's longest text as background.
   const gist = a.fields.filter(translatable).map((f) => md(f, a.from[f.key])).sort((x, y) => y.length - x.length)[0]?.slice(0, 300) ?? "";
   const out: Record<string, unknown> = {};
@@ -137,7 +140,7 @@ export async function translateFields(conn: Using, key: string | undefined, a: {
       ? `Instruction: The original text changed, and its ${lang} translation needs to follow. Change the translation only where the original changed and keep the rest of it exactly as it is.\n\nOriginal before:\n<<<\n${was}\n>>>\n\nOriginal now:\n<<<\n${now}\n>>>\n\nCurrent ${lang} translation (reply with the updated translation):\n<<<\n${mine}\n>>>`
       : `Instruction: Translate into ${lang}. Keep the tone and meaning.\n(The text is for field "${f.label}" of a page that begins: ${JSON.stringify(gist)}. That is background only: don't translate it.)\n\nText:\n<<<\n${now}\n>>>`;
     const text = await complete(conn, key, RULES + voice(a.persona), ask);
-    out[f.key] = f.type === "richtext" ? { type: "doc", content: fromMarkdown(text, { mdx, imageComponent: f.imageComponent, blocks: a.defs.filter((d) => f.blocks?.includes(d.key)) }) } : text;
+    out[f.key] = f.type === "richtext" ? docOf(f, text, mdx, a.defs) : text;
   }));
   return out;
 }
@@ -155,5 +158,38 @@ export async function chatStream(d1: D1Database, env: { SETTINGS_KEY?: string; B
   const system = `${CHAT_RULES}${voice(using.persona)}${page}\n\nThe text${ctx ? ` (${ctx})` : ""}:\n<<<\n${a.text}\n>>>`;
   const pic = a.image ? await readImage(env.BLOBS, a.image) : undefined;
   return { by: `${using.conn.name} · ${using.conn.model}`, pieces: await completeStream(using.conn, using.key, system + (pic ? "\n\n(The entry's picture is attached to the person's latest message.)" : ""), a.messages.at(-1)!.content, a.messages.slice(0, -1), pic) };
+}
+
+// A conversation to get the gist of a new entry, ending in a draft of its fields (JSON inside <draft>…</draft>), shaped by the collection's fields and templates.
+const DRAFT_RULES = `You help someone start a new entry on a website. Have a short conversation to get the gist: what it is about, who it is for, the points to make. Ask at most two short questions at a time, and none if you already know enough. As soon as you can write something useful (or they say to go ahead), write a draft: a JSON object inside <draft>…</draft> whose keys are the field keys listed below and whose values are strings (a list of strings for a "choose any" field). Rich text is Markdown; follow a template's skeleton and guidance when the field has one. Leave out fields you can't fill. Never invent facts, names, prices or dates you weren't given: write "[to fill in]" instead. Keep what you say outside the tags brief. When they ask for changes, send the complete draft again. Write the draft in the language the person writes in, unless they ask otherwise.`;
+const draftable = (f: Field) => f.type === "text" || f.type === "textarea" || f.type === "richtext" || f.type === "select";
+type Col = { label: string; fields: Field[]; format?: string | null };
+export async function draftStream(d1: D1Database, env: { SETTINGS_KEY?: string }, a: { col: Col; defs: BlockDef[]; templates: { key: string; label: string; body: unknown; prompt: string }[]; context?: string; messages: Turn[] }) {
+  const using = await connectionFor(d1, env, ["chat", "rewrite"]);
+  if (!using) throw new Error("Choose a model for rewriting and tidying text in Settings > Language models.");
+  const mdx = a.col.format === "mdx", req = (f: Field) => (f.required ? ", required" : "");
+  const fields = a.col.fields.filter(draftable).map((f) => {
+    if (f.type === "select") return `- ${f.key} (${f.label}; ${f.multiple ? "choose any of" : "choose one of"}: ${f.options.join(", ")}${f.allowCustom ? "; other values are allowed" : ""})`;
+    if (f.type !== "richtext") return `- ${f.key} (${f.label}; ${f.type === "text" ? "one line" : "several lines"} of text${req(f)})`;
+    return `- ${f.key} (${f.label}; rich text as Markdown${req(f)})` + (f.templates ?? []).flatMap((k) => a.templates.filter((t) => t.key === k)).map((t) => `\n  Template "${t.label}"${t.prompt ? `. Guidance: ${t.prompt}` : ""}${t.body ? `. Starting skeleton:\n<<<\n${mdOf(f, t.body, mdx, a.defs)}\n>>>` : ""}`).join("");
+  });
+  const have = a.context?.trim() ? `\n\nAlready filled in on the form (build on it):\n<<<\n${a.context.trim()}\n>>>` : "";
+  const system = `${DRAFT_RULES}${voice(using.persona)}\n\nThe entry is for the "${a.col.label}" collection. Its fields:\n${fields.join("\n")}${have}`;
+  return { by: `${using.conn.name} · ${using.conn.model}`, pieces: await completeStream(using.conn, using.key, system, a.messages.at(-1)!.content, a.messages.slice(0, -1)) };
+}
+/** The draft's JSON as field values (rich text through Markdown) and as text for showing; only fields of the collection, and only options a select has. */
+export function parseDraft(draft: string | undefined, col: Col, defs: BlockDef[]) {
+  let j: unknown;
+  try { j = draft && JSON.parse(draft); } catch { return undefined; }
+  if (!j || typeof j !== "object" || Array.isArray(j)) return undefined;
+  const data: Record<string, unknown> = {}, shown: { label: string; text: string }[] = [];
+  for (const f of col.fields.filter(draftable)) {
+    const v = (j as Record<string, unknown>)[f.key];
+    if (f.type === "select") {
+      const vals = [v].flat().filter((x): x is string => typeof x === "string" && (!!f.allowCustom || f.options.includes(x)));
+      if (vals.length) { data[f.key] = f.multiple ? vals : vals[0]; shown.push({ label: f.label, text: vals.join(", ") }); }
+    } else if (typeof v === "string" && v.trim()) { data[f.key] = f.type === "richtext" ? docOf(f, v.trim(), col.format === "mdx", defs) : v.trim(); shown.push({ label: f.label, text: v.trim() }); }
+  }
+  return shown.length ? { data, shown } : undefined;
 }
 export { splitReply };

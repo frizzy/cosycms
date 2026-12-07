@@ -765,3 +765,30 @@ test("model connections: saved with sealed keys that never come back, assigned t
     assert.equal((await call("GET", "/settings/models", undefined, member)).status, 403, "owners only");
   } finally { globalThis.fetch = real; }
 });
+
+test("new entry chat: the collection's fields and templates are sent, the draft comes back as field values (rich text as a document, only real options), nothing is saved", async () => {
+  const { call } = await setup(), real = globalThis.fetch, seen: { messages: { role: string; content: string }[] }[] = [];
+  const stream = (...parts: string[]) => new Response(parts.map((p) => JSON.stringify({ message: { content: p } }) + "\n").join("") + '{"done":true}\n');
+  globalThis.fetch = (async (_u: string, o?: { body?: string }) => {
+    seen.push(JSON.parse(o?.body ?? "{}"));
+    return seen.length === 1 ? stream("Who is it for?") : stream("Here you go.\n<dr", 'aft>{"title":"The kiln","tag":["pots","bogus"],"kind":"news","body":"## Why\\n\\nHot **inside**.","extra":"x"}</draft>');
+  }) as never;
+  try {
+    assert.equal((await call("PUT", "/templates/story", { key: "story", label: "Story", body: { type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Why" }] }] }, prompt: "Open with the problem." })).status, 201);
+    assert.equal((await call("POST", "/collections", { key: "docs", label: "Docs", fields: [{ key: "title", label: "Title", type: "text", required: true }, { key: "kind", label: "Kind", type: "select", options: ["news", "guide"] }, { key: "tag", label: "Tags", type: "select", options: ["pots"], multiple: true }, { key: "body", label: "Body", type: "richtext", templates: ["story"] }, { key: "n", label: "N", type: "number" }] })).status, 201);
+    const msgs = (...m: string[]) => m.map((content, i) => ({ role: i % 2 ? "assistant" : "user", content }));
+    assert.equal((await call("POST", "/ai/draft", { collection: "docs", messages: msgs("hi") })).status, 502, "no model yet");
+    await call("PUT", "/settings/models", { connections: [{ id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434" }], tasks: { rewrite: { connection: "o1", model: "llama3.2" } } });
+    assert.equal((await call("POST", "/ai/draft", { collection: "nope", messages: msgs("hi") })).status, 404);
+    await call("POST", "/ai/draft", { collection: "docs", context: "Title: Kiln", messages: msgs("A page about our kiln") });
+    const sys = seen[0].messages[0].content;
+    assert.match(sys, /- title \(Title; one line of text, required\)/); assert.match(sys, /- kind \(Kind; choose one of: news, guide\)/); assert.match(sys, /Guidance: Open with the problem\.[\s\S]*## Why/);
+    assert.ok(!sys.includes("(N;"), "numbers aren't drafted"); assert.match(sys, /Already filled in[\s\S]*Title: Kiln/);
+    const r = await call("POST", "/ai/draft", { collection: "docs", messages: msgs("A page about our kiln", "Who is it for?", "Potters") });
+    const end = r.body.lines.at(-1);
+    assert.equal(end.t, "done"); assert.equal(end.reply, "Here you go.");
+    assert.deepEqual(end.draft.data.tag, ["pots"]); assert.equal(end.draft.data.kind, "news"); assert.equal(end.draft.data.title, "The kiln"); assert.ok(!("extra" in end.draft.data));
+    assert.equal(end.draft.data.body.content[0].type, "heading"); assert.deepEqual(end.draft.shown.map((s: { label: string }) => s.label), ["Title", "Kind", "Tags", "Body"]);
+    assert.equal(((await call("GET", "/entries?collection=docs")).body as unknown[]).length, 0, "nothing saved");
+  } finally { globalThis.fetch = real; }
+});

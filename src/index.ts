@@ -30,7 +30,8 @@ import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts
 import type { Target } from "./targets.ts";
 import { accountRoutes, authRoutes, humanOnly, ownerOnly, requireAuth } from "./auth.ts";
 import { mcpHandler } from "./mcp.ts";
-import { BUILTIN_ACTIONS, MAX_CHAT, MAX_TEXT, chatStream, splitReply, availableActions, connectionFor, runAction, translateFields } from "./ai.ts";
+import { BUILTIN_ACTIONS, MAX_CHAT, MAX_TEXT, chatStream, draftStream, parseDraft, splitReply, availableActions, connectionFor, runAction, translateFields } from "./ai.ts";
+import { splitDraft } from "./aichat.ts";
 import { PROVIDERS, TASKS, connectionKey, listModels, loadModels, saveModels } from "./models.ts";
 
 type Env = { Bindings: { DB: D1Database; BLOBS: R2Bucket; SETTINGS_KEY?: string; GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPO?: string; GITHUB_BRANCH?: string; GITHUB_DIR?: string; TICK_TOKEN?: string }; Variables: { user: { id: string; email: string; role: "owner" | "member"; app?: boolean; via?: string } } };
@@ -1034,25 +1035,40 @@ app.post("/ai/run", humanOnly, async (c) => {
 });
 // A back-and-forth about a piece of text. The browser keeps the conversation and sends it all each time; nothing is stored. The answer streams back as
 // lines of JSON: {t:"delta",text} while the model writes, then {t:"done",raw,reply,replacement,by} (or {t:"error",error}).
-app.post("/ai/chat", humanOnly, async (c) => {
-  const b = z.object({ text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), context: z.string().max(6000).optional(), image: PictureIn.optional(),
-    messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().min(1).max(MAX_TEXT) })).min(1).max(MAX_CHAT) }).safeParse(await c.req.json().catch(() => null));
-  if (!b.success || b.data.messages.at(-1)!.role !== "user" || b.data.messages.reduce((n, m) => n + m.content.length, 0) > 60_000) return c.json({ error: "That conversation is too long to continue. Start a new one." }, 400);
-  let opened;
-  try { opened = await chatStream(c.env.DB, c.env, b.data); } catch (e) { return c.json({ error: (e as Error).message }, 502); }
-  const who = { email: c.get("user").email, via: c.get("user").via }, enc = new TextEncoder(), line = (o: unknown) => enc.encode(JSON.stringify(o) + "\n");
-  const body = new ReadableStream({ async start(ctl) {
+const Turns = z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().min(1).max(MAX_TEXT) })).min(1).max(MAX_CHAT);
+const talkOk = (m: z.infer<typeof Turns>) => m.at(-1)!.role === "user" && m.reduce((n, t) => n + t.content.length, 0) <= 60_000;
+// The answer as it is written, one JSON line at a time; `finish` adds to the closing line (what the whole answer means).
+const answerStream = (d1: D1Database, who: Parameters<typeof logActivity>[1], opened: { by: string; pieces: AsyncIterable<string> }, log: { label: string; detail?: string }, finish: (raw: string) => object) => {
+  const enc = new TextEncoder(), line = (o: unknown) => enc.encode(JSON.stringify(o) + "\n");
+  return new Response(new ReadableStream({ async start(ctl) {
     let raw = "";
     try {
       for await (const t of opened.pieces) { raw += t; ctl.enqueue(line({ t: "delta", text: t })); }
       if (!raw.trim()) throw new Error(`${opened.by} sent back nothing. Try again.`);
       raw = raw.trim();
-      ctl.enqueue(line({ t: "done", raw, ...splitReply(raw), by: opened.by }));
-      await logActivity(c.env.DB, who, { action: "ai.run", label: `chat (${opened.by})`, detail: b.data.field });
+      ctl.enqueue(line({ t: "done", raw, ...finish(raw), by: opened.by }));
+      await logActivity(d1, who, { action: "ai.run", label: `${log.label} (${opened.by})`, detail: log.detail });
     } catch (e) { ctl.enqueue(line({ t: "error", error: (e as Error).message })); }
     ctl.close();
-  } });
-  return new Response(body, { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
+  } }), { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
+};
+app.post("/ai/chat", humanOnly, async (c) => {
+  const b = z.object({ text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), context: z.string().max(6000).optional(), image: PictureIn.optional(), messages: Turns }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success || !talkOk(b.data.messages)) return c.json({ error: "That conversation is too long to continue. Start a new one." }, 400);
+  let opened;
+  try { opened = await chatStream(c.env.DB, c.env, b.data); } catch (e) { return c.json({ error: (e as Error).message }, 502); }
+  return answerStream(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, opened, { label: "chat", detail: b.data.field }, splitReply);
+});
+// A conversation to get the gist of a new entry; it ends in a draft of the collection's fields ({draft: {data, shown}}), which the browser puts in the form.
+app.post("/ai/draft", humanOnly, async (c) => {
+  const b = z.object({ collection: z.string().max(100), context: z.string().max(6000).optional(), messages: Turns }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success || !talkOk(b.data.messages)) return c.json({ error: "That conversation is too long to continue. Start a new one." }, 400);
+  const [col] = await db(c).select().from(collections).where(eq(collections.key, b.data.collection));
+  if (!col) return c.json({ error: "No such collection." }, 404);
+  const defs = await blocksOf(c, [...new Set(col.fields.flatMap((f) => (f.type === "richtext" ? f.blocks ?? [] : [])))]);
+  let opened;
+  try { opened = await draftStream(c.env.DB, c.env, { col, defs, templates: await db(c).select().from(templates), context: b.data.context, messages: b.data.messages }); } catch (e) { return c.json({ error: (e as Error).message }, 502); }
+  return answerStream(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, opened, { label: "new entry chat", detail: col.key }, (raw) => { const s = splitDraft(raw); return { reply: s.reply, draft: parseDraft(s.draft, col, defs) }; });
 });
 // Tries a connection (saved, or as typed in the form) and returns the models it offers.
 app.post("/settings/models/test", humanOnly, ownerOnly, async (c) => {

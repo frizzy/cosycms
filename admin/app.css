@@ -453,3 +453,19 @@ tr.cur td { background:color-mix(in srgb, var(--accent) 9%, transparent); }
 .lblrow { display:flex; align-items:center; gap:.5rem; }
 .inbox { position:relative; display:block; } .inbox input { padding-right:2.4rem; }
 .notice.behind > p { margin:0 0 .6rem; } .notice.behind .inline { flex-wrap:wrap; }
+
+/* the language-model chat dialogs (AiChat, AiDraft) */
+dialog.aichat { width:min(40rem, calc(100vw - 2rem)); }
+.aichat .chat-text { margin:0 0 .6rem; font-size:.9rem; } .aichat .chat-text summary { cursor:pointer; color:var(--muted); }
+.aichat .chat-text div { margin-top:.4rem; padding:.5rem .7rem; max-height:9rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--surface); border:1px solid var(--line); border-radius:6px; }
+.aichat .chat-log { display:grid; gap:.6rem; align-content:start; min-height:8rem; max-height:min(22rem, 45vh); overflow:auto; padding:.2rem; }
+.aichat .chat-log p { margin:0; padding:.5rem .75rem; border-radius:8px; max-width:88%; white-space:pre-wrap; overflow-wrap:anywhere; }
+.aichat .chat-log p.muted:only-child { max-width:none; padding:0; }
+.aichat .me { justify-self:end; background:var(--accent-soft); color:var(--accent-text); }
+.aichat .bot { justify-self:start; background:var(--surface); border:1px solid var(--line); }
+.aichat .chat-sugg { display:grid; gap:.4rem; justify-items:start; max-width:88%; } .aichat .chat-sugg.old { opacity:.6; }
+.aichat .chat-sugg .chg { width:100%; } .aichat .chat-sugg .add { padding:.5rem .75rem; border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.aichat .chat-sugg .add b { display:block; font-size:.8rem; color:var(--muted); margin-top:.5rem; } .aichat .chat-sugg .add b:first-child { margin-top:0; }
+.aichat .chat-pic { margin-top:.6rem; font-weight:400; }
+.aichat .chat-box { display:flex; gap:.5rem; align-items:flex-end; margin-top:.7rem; } .aichat .chat-box textarea { flex:1; resize:vertical; }
+button.withicon { display:inline-flex; align-items:center; gap:.4rem; }

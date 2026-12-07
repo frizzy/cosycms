@@ -17,3 +17,9 @@ export function pageSummary(fields: Field[], data: Record<string, unknown>, max 
   }
   return out.join("\n").slice(0, max);
 }
+
+/** Splits a new-entry chat answer into the talk and the draft (JSON inside <draft>…</draft>); `writing` while the draft is still arriving. */
+export function splitDraft(raw: string) {
+  const m = raw.match(/<draft>([\s\S]*?)(?:<\/draft>|$)/i);
+  return { reply: raw.replace(/<draft>[\s\S]*?(?:<\/draft>|$)/gi, "").replace(/<\/?[a-z]*$/i, "").trim(), draft: m?.[1].trim() || undefined, writing: !!m && !/<\/draft>/i.test(raw) };
+}

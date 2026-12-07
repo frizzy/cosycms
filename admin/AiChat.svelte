@@ -62,20 +62,3 @@
     <button type="button" onclick={send} disabled={working || !draft.trim()}>Send</button>
   </div>
 </dialog>
-
-<style>
-  .aichat { width:min(40rem, calc(100vw - 2rem)); }
-  .chat-text { margin:0 0 .6rem; font-size:.9rem; }
-  .chat-text summary { cursor:pointer; color:var(--muted); }
-  .chat-text div { margin-top:.4rem; padding:.5rem .7rem; max-height:9rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--surface); border:1px solid var(--line); border-radius:6px; }
-  .chat-log { display:grid; gap:.6rem; align-content:start; min-height:8rem; max-height:min(22rem, 45vh); overflow:auto; padding:.2rem; }
-  .chat-log p { margin:0; padding:.5rem .75rem; border-radius:8px; max-width:88%; white-space:pre-wrap; overflow-wrap:anywhere; }
-  .chat-log p.muted:only-child { max-width:none; padding:0; }
-  .me { justify-self:end; background:var(--accent-soft); color:var(--accent-text); }
-  .bot { justify-self:start; background:var(--surface); border:1px solid var(--line); }
-  .chat-sugg { display:grid; gap:.4rem; justify-items:start; max-width:88%; }
-  .chat-sugg :global(.chg) { width:100%; } .chat-sugg :global(.add) { padding:.5rem .75rem; border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere; }
-  .chat-sugg.old { opacity:.6; }
-  .chat-pic { margin-top:.6rem; font-weight:400; }
-  .chat-box { display:flex; gap:.5rem; align-items:flex-end; margin-top:.7rem; } .chat-box textarea { flex:1; resize:vertical; }
-</style>

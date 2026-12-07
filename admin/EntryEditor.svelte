@@ -20,6 +20,8 @@
   import HistoryIcon from "./HistoryIcon.svelte";
   import BackIcon from "./BackIcon.svelte";
   import PreviewDialog from "./PreviewDialog.svelte";
+  import AiDraft from "./AiDraft.svelte";
+  import SparkleIcon from "./SparkleIcon.svelte";
   import LiveIcon from "./LiveIcon.svelte";
   import { isEmpty } from "./util";
   let { collection, id }: { collection: string; id?: string } = $props();
@@ -31,7 +33,7 @@
   let locale = $state(!id && store.listLocale && store.locales?.list.includes(store.listLocale) ? store.listLocale : store.locales?.default ?? ""), translations = $state<Translation[] | null>(null); // null until fetched, so the other languages aren't offered as missing meanwhile
   let published = $state(false), pending = $state(false), sched = $state<Entry["schedule"]>(), publishAt = $state<string | null | undefined>(), unpublishAt = $state<string | null | undefined>(), publishedAt = $state<string | null | undefined>(), revisedAt = $state<string | null | undefined>(); // has a published version; the draft has moved on from it
   let previewing = $state(false), data = $state<Record<string, unknown>>({}), tidied = $state<string[]>([]), kept = $state<Record<string, string[]>>({}), rev = $state(0); // tidied: fields the server capitalised on the last save; rev remounts the editors so they show it
-  let loading = $state(!!id);
+  let loading = $state(!!id), drafting = $state(false);
   let saving = $state(false);
   let error = $state("");
 
@@ -344,7 +346,8 @@
     {:else}<ClockIcon />Scheduled: publishes and deploys {new Date(sched.at).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" })}. Clear the go-live time to cancel it.{/if}
   </p>
 {/if}
-<header><h1>{id ? (c.titleField && String(data[c.titleField] ?? "").trim()) || slug || "Edit" : "New"}</h1></header>
+<header><h1>{id ? (c.titleField && String(data[c.titleField] ?? "").trim()) || slug || "Edit" : "New"}</h1>{#if !id && store.aiChat}<button type="button" class="ghost withicon" onclick={() => (drafting = true)}><SparkleIcon /> Start with a chat</button>{/if}</header>
+{#if drafting}<AiDraft collection={c.key} context={pageSummary(c.fields, data)} onclose={() => (drafting = false)} onuse={(d) => { data = { ...data, ...d }; rev++; drafting = false; }} />{/if}
 {#if loading}
   <div class="stack" aria-busy="true" aria-label="Loading">
     {#each [40, 56, 56, 220] as h}<div class="skel" style="height:{h}px"></div>{/each}
