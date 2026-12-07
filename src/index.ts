@@ -17,7 +17,7 @@ import { CollectionCreate, CollectionDef, dataSchema, entryLabel, fileFieldOf, n
 import { bodyLimit } from "hono/body-limit";
 import { githubCheck, githubFailedStep, githubRuns, githubTarget } from "./github.ts";
 import { r2Store } from "./blobs.ts";
-import { KEY_RE, MAX_IMAGE_BYTES, blobKey, blobUrl, sniffImage, type FileValue } from "./images.ts";
+import { IMAGE_TYPES, KEY_RE, MAX_IMAGE_BYTES, blobKey, blobUrl, sniffImage, type FileValue, type ImageMime } from "./images.ts";
 import { weakAlt } from "./alt.ts";
 import { Destination, getPassword, getPubkey, getTest, jobScript, loadDest, publicView, saveDest, setPubkey, setTest } from "./backup.ts";
 import { docBlockNames, docImageIds, docLinkIds, fillPictures } from "./markdown.ts";
@@ -30,7 +30,7 @@ import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts
 import type { Target } from "./targets.ts";
 import { accountRoutes, authRoutes, humanOnly, ownerOnly, requireAuth } from "./auth.ts";
 import { mcpHandler } from "./mcp.ts";
-import { BUILTIN_ACTIONS, MAX_CHAT, MAX_TEXT, chatStream, splitReply, availableActions, connectionFor, describeImage, loadImage, runAction, translateFields } from "./ai.ts";
+import { BUILTIN_ACTIONS, MAX_CHAT, MAX_TEXT, chatStream, splitReply, availableActions, connectionFor, describeImage, readImage, runAction, translateFields } from "./ai.ts";
 import { PROVIDERS, TASKS, connectionKey, listModels, loadModels, saveModels } from "./models.ts";
 
 type Env = { Bindings: { DB: D1Database; BLOBS: R2Bucket; SETTINGS_KEY?: string; GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPO?: string; GITHUB_BRANCH?: string; GITHUB_DIR?: string; TICK_TOKEN?: string }; Variables: { user: { id: string; email: string; role: "owner" | "member"; app?: boolean; via?: string } } };
@@ -1007,7 +1007,7 @@ const ModelSettings = z.object({
     baseUrl: z.union([z.literal(""), z.url({ protocol: /^https?$/ })]), apiKey: z.string().trim().max(500).optional(),
   })).max(20),
   tasks: z.record(z.string(), z.object({ connection: z.string(), model: z.string().trim().max(100) })),
-  persona: z.string().max(2000).optional(),
+  persona: z.string().max(2000).optional(), imageSize: z.number().int().min(0).max(4096).optional(),
   actions: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9-]{1,40}$/), label: z.string().trim().min(1).max(60), prompt: z.string().trim().min(1).max(2000), connection: z.string(), model: z.string().trim().max(100), collections: z.array(z.string().max(100)).max(100), page: z.boolean(), picture: z.boolean() })).max(30).optional(),
 });
 app.get("/settings/models", humanOnly, ownerOnly, async (c) => c.json({ ...(await loadModels(c.env.DB)), providers: PROVIDERS, taskList: TASKS, builtinActions: BUILTIN_ACTIONS }));
@@ -1018,10 +1018,12 @@ app.put("/settings/models", humanOnly, ownerOnly, async (c) => {
   await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Language models" }); // not `log`: this doesn't change the site, so it shouldn't queue a deploy
   return c.json(await loadModels(c.env.DB));
 });
+// A picture sent to a model: the key of one in the media store, or the picture itself, scaled down by the browser.
+const PictureIn = z.union([z.string().regex(KEY_RE), z.object({ mime: z.enum(Object.keys(IMAGE_TYPES) as [ImageMime, ...ImageMime[]]), base64: z.string().max(7_000_000) })]);
 // Actions on text: what can be run (those with a model behind them), and running one. The answer is a suggestion; nothing is saved.
-app.get("/ai/actions", humanOnly, async (c) => c.json({ actions: (await availableActions(c.env.DB)).map(({ id, label, collections, page, picture }) => ({ id, label, collections, page, picture })), translate: (await connectionFor(c.env.DB, c.env, ["translate"]))?.conn.name ?? null, alt: !!(await connectionFor(c.env.DB, c.env, ["alt"])), chat: !!(await connectionFor(c.env.DB, c.env, ["chat", "rewrite"])) }));
+app.get("/ai/actions", humanOnly, async (c) => c.json({ actions: (await availableActions(c.env.DB)).map(({ id, label, collections, page, picture }) => ({ id, label, collections, page, picture })), translate: (await connectionFor(c.env.DB, c.env, ["translate"]))?.conn.name ?? null, alt: !!(await connectionFor(c.env.DB, c.env, ["alt"])), chat: !!(await connectionFor(c.env.DB, c.env, ["chat", "rewrite"])), imageSize: (await loadModels(c.env.DB)).imageSize }));
 app.post("/ai/run", humanOnly, async (c) => {
-  const b = z.object({ action: z.string(), text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), locale: z.string().max(20).optional(), context: z.string().max(6000).optional(), image: z.string().regex(KEY_RE).optional() }).safeParse(await c.req.json().catch(() => null));
+  const b = z.object({ action: z.string(), text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), locale: z.string().max(20).optional(), context: z.string().max(6000).optional(), image: PictureIn.optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: `Give some text to work on (up to ${MAX_TEXT.toLocaleString("en")} characters).` }, 400);
   try {
     const r = await runAction(c.env.DB, c.env, b.data);
@@ -1032,7 +1034,7 @@ app.post("/ai/run", humanOnly, async (c) => {
 // A back-and-forth about a piece of text. The browser keeps the conversation and sends it all each time; nothing is stored. The answer streams back as
 // lines of JSON: {t:"delta",text} while the model writes, then {t:"done",raw,reply,replacement,by} (or {t:"error",error}).
 app.post("/ai/chat", humanOnly, async (c) => {
-  const b = z.object({ text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), context: z.string().max(6000).optional(), image: z.string().regex(KEY_RE).optional(),
+  const b = z.object({ text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), context: z.string().max(6000).optional(), image: PictureIn.optional(),
     messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().min(1).max(MAX_TEXT) })).min(1).max(MAX_CHAT) }).safeParse(await c.req.json().catch(() => null));
   if (!b.success || b.data.messages.at(-1)!.role !== "user" || b.data.messages.reduce((n, m) => n + m.content.length, 0) > 60_000) return c.json({ error: "That conversation is too long to continue. Start a new one." }, 400);
   let opened;
@@ -1053,12 +1055,12 @@ app.post("/ai/chat", humanOnly, async (c) => {
 });
 // Alt text for an uploaded picture (by its storage key), written by the model given the image job. A suggestion: nothing is saved.
 app.post("/ai/alt", humanOnly, async (c) => {
-  const b = z.object({ key: z.string().regex(KEY_RE) }).safeParse(await c.req.json().catch(() => null));
-  if (!b.success) return c.json({ error: "Give the picture's key." }, 400);
+  const b = z.object({ image: PictureIn }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: "Give a picture." }, 400);
   const using = await connectionFor(c.env.DB, c.env, ["alt"]);
   if (!using) return c.json({ error: "Choose a model for image descriptions in Settings > Language models." }, 400);
   try {
-    const pic = await loadImage(c.env.BLOBS, b.data.key), text = await describeImage(using.conn, using.key, pic.bytes, pic.mime, (await loadLocales(c.env.DB))?.default ?? "en", using.persona);
+    const pic = await readImage(c.env.BLOBS, b.data.image), text = await describeImage(using.conn, using.key, pic, (await loadLocales(c.env.DB))?.default ?? "en", using.persona);
     await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "ai.run", label: `alt text (${using.conn.name} · ${using.conn.model})` });
     return c.json({ text, by: `${using.conn.name} · ${using.conn.model}` });
   } catch (e) { return c.json({ error: (e as Error).message }, 502); }

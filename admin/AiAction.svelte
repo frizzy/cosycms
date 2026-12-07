@@ -3,6 +3,7 @@
   import { store } from "./store.svelte";
   import SparkleIcon from "./SparkleIcon.svelte";
   import AiChat from "./AiChat.svelte";
+  import { pictureForModel } from "./aiPicture";
 
   // The little icon beside a text field: pick an action, see the model's suggestion next to the current text, and keep it or not.
   // Nothing is changed until "Use this".
@@ -22,7 +23,7 @@
     if (a.id !== ALT.id && !before.trim()) { job.error = "There is no text to work on yet."; job.working = false; return; }
     const pic = a.picture ? store.pageImage?.() : undefined;
     if (a.picture && !pic) { job.error = "This entry has no picture to send."; job.working = false; return; }
-    try { const r = a.id === ALT.id ? await api.aiAlt(image!) : await api.runAi({ action: a.id, text: before, field, collection, context: a.page ? store.pageContext?.() : undefined, image: pic }); job = { ...job, after: r.text, by: r.by, working: false }; }
+    try { const r = a.id === ALT.id ? await api.aiAlt(await pictureForModel(image!, store.aiImageSize)) : await api.runAi({ action: a.id, text: before, field, collection, context: a.page ? store.pageContext?.() : undefined, image: pic ? await pictureForModel(pic, store.aiImageSize) : undefined }); job = { ...job, after: r.text, by: r.by, working: false }; }
     catch (e) { job = { ...job, error: (e as Error).message, working: false }; }
   }
   const accept = async () => { const t = job?.after ?? ""; job = null; await use(t); };
@@ -40,7 +41,7 @@
   </span>
 {/if}
 
-{#if talk !== null}<AiChat text={talk} {field} {collection} {context} image={store.pageImage?.()} onuse={async (t) => { talk = null; await use(t); }} onclose={() => (talk = null)} />{/if}
+{#if talk !== null}<AiChat text={talk} {field} {collection} {context} image={store.pageImage?.()} size={store.aiImageSize} onuse={async (t) => { talk = null; await use(t); }} onclose={() => (talk = null)} />{/if}
 
 {#if job}
   <dialog bind:this={dlg} use:portal aria-labelledby="ai-title" oncancel={(e) => { e.preventDefault(); if (!job?.working) job = null; }}>

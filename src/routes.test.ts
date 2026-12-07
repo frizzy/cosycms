@@ -574,7 +574,7 @@ test("language model actions: built in and admin-written, run through the assign
     return String(u).includes("/api/chat") ? Response.json({ message: { content: "  Fixed text.  " } }) : String(u).includes("/messages") ? Response.json({ content: [{ type: "text", text: "From Claude" }] }) : new Response("{}", { status: 500 });
   }) as never;
   try {
-    assert.deepEqual((await call("GET", "/ai/actions")).body, { actions: [], translate: null, alt: false, chat: false }, "nothing to run until a model is assigned");
+    assert.deepEqual((await call("GET", "/ai/actions")).body, { actions: [], translate: null, alt: false, chat: false, imageSize: 1024 }, "nothing to run until a model is assigned");
     const o = { id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434" }, a = { id: "a1", name: "Claude", provider: "anthropic", baseUrl: "", apiKey: "sk-secret" };
     assert.equal((await call("PUT", "/settings/models", { connections: [o, a], tasks: { rewrite: { connection: "o1", model: "llama3.2" } }, actions: [{ id: "tone", label: "Make it playful", prompt: "Rewrite in a playful voice.", connection: "a1", model: "claude-x", collections: [], page: false, picture: false }, { id: "gone", label: "Lost", prompt: "x", connection: "zzz", model: "x", collections: [], page: false, picture: false }] })).status, 200);
     const list = (await call("GET", "/ai/actions")).body.actions as { id: string }[];
@@ -634,8 +634,8 @@ test("language models translate a page, update a translation from the original's
     // Pictures
     const key = `media/${"b".repeat(64)}.png`;
     await env.BLOBS.put(key, new Uint8Array([1, 2, 3]), { httpMetadata: { contentType: "image/png" } });
-    assert.deepEqual((await call("POST", "/ai/alt", { key })).body, { text: "Un four en briques.", by: "Local · llama3.2" });
-    assert.equal((await call("POST", "/ai/alt", { key: "media/x.png" })).status, 400);
+    assert.deepEqual((await call("POST", "/ai/alt", { image: key })).body, { text: "Un four en briques.", by: "Local · llama3.2" });
+    assert.equal((await call("POST", "/ai/alt", { image: "media/x.png" })).status, 400);
   } finally { globalThis.fetch = real; }
 });
 
@@ -704,6 +704,17 @@ test("connections and models are separate: one connection serves several models;
     assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(seen[0].model, "vision");
     assert.deepEqual(seen[0].messages[1].images?.length, 1, "the picture is sent");
     assert.match(seen[0].messages[1].content, /Title: Red kiln/);
+    // A picture the browser scaled down goes as it is, if it really is that kind of image.
+    const dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    seen.length = 0;
+    assert.equal((await run("alt", { collection: "media", image: { mime: "image/png", base64: dot } })).status, 200);
+    assert.equal(seen[0].messages[1].images[0], dot);
+    assert.equal((await run("alt", { collection: "media", image: { mime: "image/jpeg", base64: dot } })).status, 502, "the bytes have to be what they say");
+    assert.equal((await run("alt", { collection: "media", image: { mime: "image/png", base64: btoa("not an image") } })).status, 502);
+    assert.equal((await call("PUT", "/settings/models", { connections: [conn], tasks: {}, imageSize: 512 })).status, 200);
+    assert.equal((await call("GET", "/ai/actions")).body.imageSize, 512); assert.equal((await call("GET", "/settings/models")).body.imageSize, 512);
+    await call("PUT", "/settings/models", { connections: [conn], tasks: { rewrite: on("small"), chat: on("big") }, actions: [
+      act("everywhere", { ...on("mid") }), act("posts-only", { collections: ["posts"] }), act("alt", { ...on("vision"), collections: ["media"], page: true, picture: true })] });
     // Chat has its own model; the page and picture can go with it too.
     const chat = await call("POST", "/ai/chat", { text: "Hello", field: "body", image: key, messages: [{ role: "user", content: "What is this?" }] });
     assert.equal(seen.at(-1)!.model, "big"); assert.equal(seen.at(-1)!.messages.at(-1).images.length, 1); assert.equal(chat.body.lines.at(-1).by, "Local · big");

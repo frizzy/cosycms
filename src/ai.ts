@@ -1,6 +1,6 @@
 import { baseOf, connectionKey, loadModels, pick, type Using } from "./models.ts";
 import { r2Store } from "./blobs.ts";
-import { KEY_RE } from "./images.ts";
+import { IMAGE_TYPES, KEY_RE, sniffImage, type ImageMime } from "./images.ts";
 import { toMarkdown, type Node } from "./markdown.ts";
 import { fromMarkdown, LIBRARY_PREFIX } from "./markdown-import.ts";
 import type { BlockDef } from "./blocks.ts";
@@ -33,12 +33,20 @@ export async function availableActions(d1: D1Database) {
     .flatMap((a) => (a.conn ? [{ ...a, conn: a.conn, persona: m.persona }] : []));
 }
 
-/** A picture from the media store, ready to send to a model that can read images. */
-export async function loadImage(bucket: R2Bucket, key: string) {
-  const o = KEY_RE.test(key) ? await r2Store(bucket).get(key) : null;
+/** A picture for a model: a key in the media store, or the picture itself as the browser scaled it down (base64). Either way it has to be an image, and not huge. */
+export type PictureIn = string | { mime: ImageMime; base64: string };
+export const MAX_PICTURE = 5 * 1024 * 1024;
+export async function readImage(bucket: R2Bucket, img: PictureIn): Promise<{ mime: string; base64: string }> {
+  if (typeof img !== "string") {
+    let bytes: Uint8Array;
+    try { bytes = Uint8Array.from(atob(img.base64), (c) => c.charCodeAt(0)); } catch { throw new Error("That picture couldn't be read."); }
+    if (bytes.length > MAX_PICTURE || sniffImage(bytes) !== img.mime) throw new Error("That isn't a picture a model can be sent.");
+    return img;
+  }
+  const o = KEY_RE.test(img) ? await r2Store(bucket).get(img) : null;
   if (!o) throw new Error("That picture isn't there any more.");
-  if (o.size > 5 * 1024 * 1024) throw new Error("That picture is too big to send to a model (over 5 MB). Optimise it first.");
-  return { bytes: new Uint8Array(await new Response(o.body).arrayBuffer()), mime: o.contentType };
+  if (o.size > MAX_PICTURE) throw new Error("That picture is too big to send to a model (over 5 MB). Choose a smaller size for pictures in Settings > Language models, or optimise it first.");
+  return { mime: o.contentType, base64: b64(new Uint8Array(await new Response(o.body).arrayBuffer())) };
 }
 export function b64(bytes: Uint8Array) { let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(bin); }
 
@@ -94,14 +102,14 @@ export async function completeStream(conn: Using, apiKey: string | undefined, sy
   })();
 }
 
-export async function runAction(d1: D1Database, env: { SETTINGS_KEY?: string; BLOBS: R2Bucket }, a: { action: string; text: string; field: string; collection?: string; locale?: string; context?: string; image?: string }) {
+export async function runAction(d1: D1Database, env: { SETTINGS_KEY?: string; BLOBS: R2Bucket }, a: { action: string; text: string; field: string; collection?: string; locale?: string; context?: string; image?: PictureIn }) {
   const found = (await availableActions(d1)).find((x) => x.id === a.action);
   if (!found || (found.collections.length && !found.collections.includes(a.collection ?? ""))) throw new Error("That action isn't available here. It may have been removed, or has no model assigned in Settings > Language models.");
   const ctx = [a.field && `field "${a.field}"`, a.collection && `in the "${a.collection}" collection`, a.locale && `language: ${a.locale}`].filter(Boolean).join(", ");
   if (found.picture && !a.image) throw new Error("This entry has no picture to send.");
-  const pic = found.picture ? await loadImage(env.BLOBS, a.image!) : undefined;
+  const pic = found.picture ? await readImage(env.BLOBS, a.image!) : undefined;
   const page = found.page && a.context?.trim() ? `\n\nThe entry this text belongs to (background only):\n<<<\n${a.context.trim()}\n>>>` : "";
-  const text = await complete(found.conn, await connectionKey(d1, env, found.conn.id), RULES + voice(found.persona), `Instruction: ${found.prompt}${ctx ? `\n(The text is for ${ctx}.)` : ""}${page}${pic ? "\n(A picture is attached.)" : ""}\n\nText:\n<<<\n${a.text}\n>>>`, pic && { mime: pic.mime, base64: b64(pic.bytes) });
+  const text = await complete(found.conn, await connectionKey(d1, env, found.conn.id), RULES + voice(found.persona), `Instruction: ${found.prompt}${ctx ? `\n(The text is for ${ctx}.)` : ""}${page}${pic ? "\n(A picture is attached.)" : ""}\n\nText:\n<<<\n${a.text}\n>>>`, pic);
   return { text, by: `${found.conn.name} · ${found.conn.model}` };
 }
 
@@ -134,8 +142,8 @@ export async function translateFields(conn: Using, key: string | undefined, a: {
 }
 
 /** Alt text for a picture: what it shows, in a sentence, for someone who can't see it. The model must be able to read images. */
-export async function describeImage(conn: Using, key: string | undefined, bytes: Uint8Array, mime: string, lang: string, persona?: string) {
-  return complete(conn, key, "You write alt text for images on a website. Reply with only the alt text: one plain sentence (two at most) saying what the picture shows, as you would to someone who can't see it. No 'image of' or 'picture of', no quotation marks." + voice(persona), `Write the alt text in ${langName(lang)}.`, { mime, base64: b64(bytes) });
+export async function describeImage(conn: Using, key: string | undefined, pic: { mime: string; base64: string }, lang: string, persona?: string) {
+  return complete(conn, key, "You write alt text for images on a website. Reply with only the alt text: one plain sentence (two at most) saying what the picture shows, as you would to someone who can't see it. No 'image of' or 'picture of', no quotation marks." + voice(persona), `Write the alt text in ${langName(lang)}.`, pic);
 }
 
 // A conversation about a piece of text. The model puts any new wording for the whole text inside <replacement>…</replacement>; everything else is talk.
@@ -143,13 +151,13 @@ const CHAT_RULES = `${RULES}
 You are in a conversation with the person editing the text below. Discuss it, answer their questions and make the changes they ask for. Whenever you propose new wording, put the COMPLETE replacement text (not a fragment) inside <replacement>…</replacement> and keep your comments outside the tags. When you are only discussing, don't use the tags. Be brief. The rule about replying with only the edited text applies inside the tags, not outside them.`;
 export const MAX_CHAT = 40;
 /** Opens the conversation with the model assigned to rewriting: throws if it can't, otherwise gives the pieces of the answer as they arrive. */
-export async function chatStream(d1: D1Database, env: { SETTINGS_KEY?: string; BLOBS: R2Bucket }, a: { text: string; field: string; collection?: string; context?: string; image?: string; messages: Turn[] }) {
+export async function chatStream(d1: D1Database, env: { SETTINGS_KEY?: string; BLOBS: R2Bucket }, a: { text: string; field: string; collection?: string; context?: string; image?: PictureIn; messages: Turn[] }) {
   const using = await connectionFor(d1, env, ["chat", "rewrite"]);
   if (!using) throw new Error("Choose a model for rewriting and tidying text in Settings > Language models.");
   const ctx = [a.field && `field "${a.field}"`, a.collection && `in the "${a.collection}" collection`].filter(Boolean).join(" ");
   const page = a.context?.trim() ? `\n\nThe page this text belongs to (background only; the person is working on the text below, not on this):\n<<<\n${a.context.trim()}\n>>>` : "";
   const system = `${CHAT_RULES}${voice(using.persona)}${page}\n\nThe text${ctx ? ` (${ctx})` : ""}:\n<<<\n${a.text}\n>>>`;
-  const pic = a.image ? await loadImage(env.BLOBS, a.image) : undefined;
-  return { by: `${using.conn.name} · ${using.conn.model}`, pieces: await completeStream(using.conn, using.key, system + (pic ? "\n\n(The entry's picture is attached to the person's latest message.)" : ""), a.messages.at(-1)!.content, a.messages.slice(0, -1), pic && { mime: pic.mime, base64: b64(pic.bytes) }) };
+  const pic = a.image ? await readImage(env.BLOBS, a.image) : undefined;
+  return { by: `${using.conn.name} · ${using.conn.model}`, pieces: await completeStream(using.conn, using.key, system + (pic ? "\n\n(The entry's picture is attached to the person's latest message.)" : ""), a.messages.at(-1)!.content, a.messages.slice(0, -1), pic) };
 }
 export { splitReply };

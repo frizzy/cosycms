@@ -7,11 +7,11 @@
   // Connections (a provider, its address and key) are set up once. Which model does a job is chosen separately for each job and each action,
   // from the models its connection offers. A key is typed once and never shown again: an empty key box on a saved connection keeps the key it has.
   type Row = ModelConnection & { apiKey: string; models: string[]; tested: string; testing: boolean };
-  let info = $state<Pick<ModelSettings, "providers" | "taskList" | "builtinActions"> | null>(null), rows = $state<Row[]>([]), tasks = $state<Record<string, ModelRef>>({}), actions = $state<AiAction[]>([]), persona = $state(""), error = $state(""), saving = $state(false);
+  let info = $state<Pick<ModelSettings, "providers" | "taskList" | "builtinActions"> | null>(null), rows = $state<Row[]>([]), tasks = $state<Record<string, ModelRef>>({}), actions = $state<AiAction[]>([]), persona = $state(""), imageSize = $state(1024), error = $state(""), saving = $state(false);
   const row = (c: ModelConnection): Row => ({ ...c, apiKey: "", models: [], tested: "", testing: false });
   const none = (): ModelRef => ({ connection: "", model: "" });
   $effect(() => { api.models().then((m) => {
-    info = m; rows = m.connections.map(row); actions = m.actions; persona = m.persona;
+    info = m; rows = m.connections.map(row); actions = m.actions; persona = m.persona; imageSize = m.imageSize;
     tasks = Object.fromEntries(m.taskList.map((t) => [t.key, m.tasks[t.key] ?? none()]));
     rows.filter((r) => r.hasKey || !m.providers[r.provider]?.needsKey).forEach((r) => load(r, true)); // fill the model suggestions quietly
   }, (e) => (error = e.message)); });
@@ -39,9 +39,9 @@
   async function save() {
     error = ""; saving = true;
     try {
-      const m = await api.saveModels({ connections: rows.map(({ models: _m, tested: _t, testing: _g, apiKey, ...c }) => ({ ...c, apiKey: apiKey || undefined })), tasks: Object.fromEntries(Object.entries(tasks).filter(([, r]) => r.connection)), actions, persona });
+      const m = await api.saveModels({ connections: rows.map(({ models: _m, tested: _t, testing: _g, apiKey, ...c }) => ({ ...c, apiKey: apiKey || undefined })), tasks: Object.fromEntries(Object.entries(tasks).filter(([, r]) => r.connection)), actions, persona, imageSize });
       const keep = new Map(rows.map((r) => [r.id, r.models]));
-      rows = m.connections.map((c) => ({ ...row(c), models: keep.get(c.id) ?? [] })); actions = m.actions; persona = m.persona;
+      rows = m.connections.map((c) => ({ ...row(c), models: keep.get(c.id) ?? [] })); actions = m.actions; persona = m.persona; imageSize = m.imageSize;
       tasks = Object.fromEntries(info!.taskList.map((t) => [t.key, m.tasks[t.key] ?? none()]));
       refreshCollections(); toast("Saved");
     } catch (e) { error = (e as Error).message; }
@@ -97,6 +97,13 @@
     <h2>About your site</h2>
     <label>Voice and background <small class="muted">(sent with every request, so the model writes like your site)</small>
       <textarea rows="5" bind:value={persona} maxlength="2000" placeholder="We're a small pottery studio. Friendly and plain: short sentences, no hype. We say &quot;fired&quot;, not &quot;baked&quot;. Our customers are hobbyists."></textarea>
+    </label>
+
+    <h2>Pictures</h2>
+    <label>Size of pictures sent to models <small class="muted">(scaled down in your browser first: smaller pictures are cheaper and faster, and plenty to describe)</small>
+      <select bind:value={imageSize}>
+        <option value={512}>Up to 512 px</option><option value={768}>Up to 768 px</option><option value={1024}>Up to 1024 px</option><option value={1536}>Up to 1536 px</option><option value={2048}>Up to 2048 px</option><option value={0}>As they are</option>
+      </select>
     </label>
 
     <h2>Actions on text</h2>

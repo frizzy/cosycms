@@ -23,6 +23,8 @@ export const TASKS = [
   { key: "alt", label: "Image descriptions", hint: "Alt text for images." },
 ] as const;
 
+/** The longest side, in pixels, a picture is scaled down to before it goes to a model (0: sent as it is). */
+export const IMAGE_SIZE = 1024;
 /** A model to use: one of the connections, and which of its models. */
 export type ModelRef = { connection: string; model: string };
 /** An action an admin wrote: a name and an instruction, for some collections (none listed = all), run by a model (none = the one for rewriting).
@@ -45,7 +47,7 @@ export async function loadModels(d1: D1Database) {
     const r = a.connection && typeof a.model !== "string" ? ref(a.connection) : { connection: String(a.connection ?? ""), model: a.model ?? "" };
     return { id: a.id!, label: a.label!, prompt: a.prompt!, ...r, collections: a.collections ?? [], page: a.page ?? false, picture: a.picture ?? false };
   });
-  return { connections: raw.map(({ model: _, ...c }) => ({ ...c, hasKey: keyName(c.id) in by })), tasks, actions, persona: by["models.persona"] ?? "" };
+  return { connections: raw.map(({ model: _, ...c }) => ({ ...c, hasKey: keyName(c.id) in by })), tasks, actions, persona: by["models.persona"] ?? "", imageSize: "models.imageSize" in by ? Number(by["models.imageSize"]) : IMAGE_SIZE };
 }
 
 /** The connection a model reference names, with that model; undefined if either is missing. */
@@ -64,7 +66,7 @@ export async function connectionKey(d1: D1Database, env: Env, id: string) {
 }
 
 /** Replaces the list. A connection sent without `apiKey` keeps the key it has; dropped connections lose theirs and whatever used them. */
-export async function saveModels(d1: D1Database, env: Env, input: { connections: (Connection & { apiKey?: string })[]; tasks: Record<string, ModelRef>; actions?: ActionDef[]; persona?: string }) {
+export async function saveModels(d1: D1Database, env: Env, input: { connections: (Connection & { apiKey?: string })[]; tasks: Record<string, ModelRef>; actions?: ActionDef[]; persona?: string; imageSize?: number }) {
   const db = drizzle(d1), was = await loadModels(d1), put = (key: string, value: string) => db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
   const ids = new Set(input.connections.map((c) => c.id));
   if (ids.size !== input.connections.length) throw new Error("Two connections have the same id.");
@@ -85,6 +87,7 @@ export async function saveModels(d1: D1Database, env: Env, input: { connections:
     await put("models.actions", JSON.stringify(input.actions.map((a) => ({ ...a, ...(usable(a) ? {} : { connection: "", model: "" }) }))));
   }
   if (input.persona !== undefined) await put("models.persona", input.persona.trim());
+  if (input.imageSize !== undefined) await put("models.imageSize", String(input.imageSize));
   await put("models.list", JSON.stringify(input.connections.map(({ apiKey: _, ...c }) => c)));
   await put("models.tasks", JSON.stringify(tasks));
 }
