@@ -484,3 +484,5 @@ button.withicon { display:inline-flex; align-items:center; gap:.4rem; }
 .cal-t { font-variant-numeric:tabular-nums; opacity:.75; }
 @media (max-width:760px) { .cal-day { min-height:4.2rem; } .cal-t { display:none; } }
 :root[data-style=retro] { .cal-chip { border-radius:0; } }
+.cal-show { position:relative; } .cal-show .menu-pop { right:0; left:auto; min-width:12rem; max-height:50vh; overflow:auto; } .cal-show .menu-pop label { display:flex; gap:.5rem; padding:.3rem .5rem; font-weight:400; margin:0; }
+.cal-chip.live { background:transparent; color:var(--ink); border:1px solid var(--accent); }

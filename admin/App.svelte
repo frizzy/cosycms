@@ -42,6 +42,7 @@
   import { settingsTabs } from "./settingsTabs";
   import GearIcon from "./GearIcon.svelte";
   import HelpIcon from "./HelpIcon.svelte";
+  import CalendarIcon from "./CalendarIcon.svelte";
   import HelpPage from "./HelpPage.svelte";
   import LogoutIcon from "./LogoutIcon.svelte";
   import PlusIcon from "./PlusIcon.svelte";
@@ -101,6 +102,7 @@
   <button type="button" class="tb-search" onclick={() => palette.show()} aria-label="Search" title="Search everything"><SearchIcon /><span>Search</span><kbd>{modKey}</kbd></button>
   <span class="spacer"></span>
   {#if store.deploy || store.preview}<button class="publish" onclick={() => deploy.open()} title="Build what is published and send it to the site">Deploy</button>{/if}
+  <a href="#/schedule/calendar" class="icon-btn quiet" class:on={a === "schedule"} aria-label="Calendar" title="Calendar"><CalendarIcon /></a>
   <a href="#/notifications" class="icon-btn quiet tb-bell" class:on={a === "notifications"} aria-label="Notifications{store.unread ? `, ${store.unread} unread` : ""}" title="Notifications"><BellIcon />{#if store.unread}<span class="tb-badge">{store.unread > 9 ? "9+" : store.unread}</span>{/if}</a>
   <ThemeToggle />
   <div class="acct" bind:this={acctEl}>
@@ -162,7 +164,7 @@
     {:else if a === "link-check"}
       <LinksPage />
     {:else if a === "schedule"}
-      <SchedulePage />
+      <SchedulePage start={b} />
     {:else if a === "trash"}
       <TrashPage />
     {:else if a === "activity"}

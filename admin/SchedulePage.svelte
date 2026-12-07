@@ -1,7 +1,9 @@
 <script lang="ts">
   import { api, type Activity } from "./api";
   import ClockIcon from "./ClockIcon.svelte";
+  import { store } from "./store.svelte";
 
+  let { start }: { start?: string } = $props(); // #/schedule/calendar or #/schedule/list picks the view; plain #/schedule uses the last one
   // What is coming up (go-lives, take-downs and, for owners, deploys) and what the scheduler has done lately.
   let upcoming = $state<Awaited<ReturnType<typeof api.schedule>>>([]), recent = $state<Activity[]>([]), loading = $state(true), error = $state("");
   $effect(() => {
@@ -20,12 +22,17 @@
     return f.format(0, "second");
   };
   // The same jobs as a month: upcoming ones and what was done lately, on their days.
-  let view = $state<"list" | "calendar">(localStorage.getItem("cosy:schedule-view") === "calendar" ? "calendar" : "list"), month = $state(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
-  $effect(() => { localStorage.setItem("cosy:schedule-view", view); });
+  let stored = $state<"list" | "calendar">(localStorage.getItem("cosy:schedule-view") === "calendar" ? "calendar" : "list"), month = $state(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const view = $derived(start === "calendar" || start === "list" ? start : stored);
+  const show = (v: "list" | "calendar") => { stored = v; localStorage.setItem("cosy:schedule-view", v); location.hash = `#/schedule/${v}`; };
+  // Collections whose publish dates (when an entry first went live) are marked on the calendar too: a choice, kept in this browser.
+  let shown = $state<string[]>(JSON.parse(localStorage.getItem("cosy:schedule-collections") ?? "[]")), picking = $state(false), published = $state<{ id: string; collection: string; label: string; at: string }[]>([]), menu = $state<HTMLElement>();
+  const toggle = (k: string) => { shown = shown.includes(k) ? shown.filter((x) => x !== k) : [...shown, k]; localStorage.setItem("cosy:schedule-collections", JSON.stringify(shown)); };
   const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-  type Mark = { at: string; label: string; what: string; href: string; failed?: boolean; done?: boolean };
+  type Mark = { at: string; label: string; what: string; href: string; failed?: boolean; done?: boolean; live?: boolean };
   const marks = $derived<Mark[]>([
     ...upcoming.map((j) => ({ at: j.at, label: j.entry?.label ?? "The site", what: WHAT[j.kind] ?? j.kind, href: j.entry ? `#/${j.entry.collection}/${j.entry.id}` : "#/settings/publishing", failed: j.status === "failed" })),
+    ...published.map((e) => ({ at: e.at, label: e.label, what: "Published", href: `#/${e.collection}/${e.id}`, live: true })),
     ...recent.map((a) => ({ at: a.at, label: a.label ?? "The site", what: DID[a.action] ?? a.action, href: a.entryId && a.collection ? `#/${a.collection}/${a.entryId}` : "#/activity", done: true })),
   ]);
   const days = $derived.by(() => {
@@ -34,6 +41,13 @@
     const weeks = Math.ceil(((first.getDay() + 6) % 7 + last.getDate()) / 7);
     return Array.from({ length: weeks * 7 }, (_, i) => new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
   });
+  $effect(() => {
+    const keys = shown.filter((k) => store.collections.some((c) => c.key === k)), first = days[0], end = new Date(days[days.length - 1].getTime() + 86400000);
+    if (view !== "calendar" || !keys.length) { published = []; return; }
+    let stale = false;
+    api.schedulePublished(first, end, keys).then((r) => { if (!stale) published = r; }, () => {});
+    return () => { stale = true; };
+  });
   const on = (d: Date) => marks.filter((m) => dayKey(new Date(m.at)) === dayKey(d)).sort((a, b) => a.at.localeCompare(b.at));
   const step = (n: number) => (month = new Date(month.getFullYear(), month.getMonth() + n, 1));
   const today = dayKey(new Date()), weekdays = Array.from({ length: 7 }, (_, i) => new Date(2024, 0, 1 + i).toLocaleDateString(undefined, { weekday: "short" })); // 1 Jan 2024 is a Monday
@@ -41,8 +55,9 @@
   const detail = (d: string | null) => (d ?? "").replace(/\s*\(scheduled\)\s*/, "").trim();
 </script>
 
+<svelte:window onpointerdown={(e) => picking && menu && !menu.contains(e.target as Node) && (picking = false)} />
 <header><h1>Schedule</h1>
-  <span class="seg" role="group" aria-label="View"><button type="button" class="ghost" aria-pressed={view === "list"} onclick={() => (view = "list")}>List</button><button type="button" class="ghost" aria-pressed={view === "calendar"} onclick={() => (view = "calendar")}>Calendar</button></span>
+  <span class="seg" role="group" aria-label="View"><button type="button" class="ghost" aria-pressed={view === "list"} onclick={() => show("list")}>List</button><button type="button" class="ghost" aria-pressed={view === "calendar"} onclick={() => show("calendar")}>Calendar</button></span>
 </header>
 {#if error}<p class="error">{error}</p>
 {:else if loading}<div class="stack" aria-busy="true" aria-label="Loading"><div class="skel" style="height:44px"></div><div class="skel" style="height:44px"></div></div>
@@ -52,17 +67,25 @@
     <strong>{month.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</strong>
     <button type="button" class="ghost" aria-label="Next month" onclick={() => step(1)}>›</button>
     <button type="button" class="ghost" onclick={() => (month = new Date(new Date().getFullYear(), new Date().getMonth(), 1))}>Today</button>
+    <span class="cal-show" bind:this={menu}>
+      <button type="button" class="ghost" aria-haspopup="menu" aria-expanded={picking} onclick={() => (picking = !picking)}>Publish dates{shown.length ? ` (${shown.length})` : ""} ▾</button>
+      {#if picking}
+        <div class="menu-pop" role="menu" aria-label="Collections whose publish dates are shown">
+          {#each store.collections as c (c.key)}<label class="check"><input type="checkbox" checked={shown.includes(c.key)} onchange={() => toggle(c.key)} />{c.label}</label>{/each}
+        </div>
+      {/if}
+    </span>
   </div>
   <div class="cal" role="grid" aria-label="Scheduled and recent jobs">
     {#each weekdays as w}<div class="cal-wd" role="columnheader">{w}</div>{/each}
     {#each days as d (d.getTime())}
       <div class="cal-day" role="gridcell" class:other={d.getMonth() !== month.getMonth()} class:today={dayKey(d) === today}>
         <span class="cal-n">{d.getDate()}</span>
-        {#each on(d) as m}<a class="cal-chip" class:done={m.done} class:failed={m.failed} href={m.href} title="{m.what}: {m.label}, {clock(m.at)}"><span class="cal-t">{clock(m.at)}</span> {m.label}</a>{/each}
+        {#each on(d) as m}<a class="cal-chip" class:done={m.done} class:live={m.live} class:failed={m.failed} href={m.href} title="{m.what}: {m.label}, {clock(m.at)}"><span class="cal-t">{clock(m.at)}</span> {m.label}</a>{/each}
       </div>
     {/each}
   </div>
-  {#if !marks.length}<p class="muted">Nothing is scheduled. Set a go-live or take-down time on an entry in a collection that has dates.</p>{:else}<p class="tip muted">Upcoming in colour, recently done in grey.</p>{/if}
+  <p class="tip muted">Upcoming in colour, recently done in grey{shown.length ? ", publish dates outlined" : ""}. Use Publish dates to add when entries went live.</p>
 {:else}
   <section class="hits-group">
     <h2>Upcoming</h2>

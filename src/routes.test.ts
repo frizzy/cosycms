@@ -806,3 +806,16 @@ test("presence: people with the same entry open see each other, until they leave
   db.prepare("update presence set at = at - 60000 where email = 'member@example.com'").run();
   assert.deepEqual((await call("POST", `/entries/${id}/presence`)).body.others, [], "gone quiet");
 });
+
+test("calendar publish dates: entries of the chosen collections that went live in a range", async () => {
+  const { call } = await setup();
+  const a = (await call("POST", "/entries", { collection: "posts", slug: "a", data: { title: "A" } })).body.id;
+  await call("POST", "/entries", { collection: "posts", slug: "draft", data: { title: "Draft" } });
+  await call("POST", `/entries/${a}/publish`);
+  const range = (days: number, cols = "posts") => `/schedule/published?from=${encodeURIComponent(new Date(Date.now() - days * 86400000).toISOString())}&to=${encodeURIComponent(new Date(Date.now() + 86400000).toISOString())}&collections=${cols}`;
+  const got = (await call("GET", range(1))).body;
+  assert.deepEqual(got.map((e: { label: string; collection: string }) => [e.label, e.collection]), [["A", "posts"]], "published only, labelled by title");
+  assert.deepEqual((await call("GET", range(1, ""))).body, [], "no collections chosen");
+  assert.deepEqual((await call("GET", `/schedule/published?from=${encodeURIComponent(new Date(Date.now() + 86400000).toISOString())}&to=${encodeURIComponent(new Date(Date.now() + 2 * 86400000).toISOString())}&collections=posts`)).body, [], "outside the range");
+  assert.equal((await call("GET", "/schedule/published?collections=posts")).status, 400);
+});

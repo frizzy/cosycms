@@ -183,6 +183,7 @@ export const api = {
   saveHistorySettings: (s: { keep: number; trashDays: number }) => call<void>("/settings/history", { method: "PUT", body: JSON.stringify(s) }),
   bulk: (ids: string[], action: "publish" | "unpublish" | "delete") => call<{ done: number; failed: { id: string; label: string; error: string }[] }>("/entries/bulk", { method: "POST", body: JSON.stringify({ ids, action }) }),
   undo: (id: string) => call<Entry>(`/activity/${id}/undo`, { method: "POST" }),
+  schedulePublished: (from: Date, to: Date, collections: string[]) => call<{ id: string; collection: string; label: string; at: string }[]>(`/schedule/published?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}&collections=${encodeURIComponent(collections.join(","))}`),
   schedule: () => call<{ kind: string; at: string; status: string; error: string | null; entry?: { id: string; collection: string; label: string } }[]>("/schedule"),
   values: (collection: string, field: string) => call<string[]>(`/collections/${collection}/values/${field}`),
   find: (q: string, limit = 20) => call<{ total: number; items: Hit[] }>(`/search?q=${encodeURIComponent(q)}&limit=${limit}`),

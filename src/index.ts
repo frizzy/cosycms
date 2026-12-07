@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { drizzle } from "drizzle-orm/d1";
 import { getTableColumns } from "drizzle-orm";
-import { and, asc, count, desc, eq, gt, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, inArray, lt, isNull, like, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { activity, blocks, collections, entries, notifications, schedule, settings, templates, users } from "./schema.ts";
 import { AVATAR_IDS } from "./avatars.ts";
@@ -1277,6 +1277,17 @@ app.get("/schedule", async (c) => {
   const rows = await db(c).select({ id: entries.id, collection: entries.collection, slug: entries.slug, data: entries.data }).from(entries).where(inArray(entries.id, jobs.map((j) => j.ref)));
   const by = new Map(rows.map((r) => [r.id, r]));
   return c.json(await Promise.all(jobs.map(async (j) => { const e = by.get(j.ref); return { kind: j.kind, at: j.runAt.toISOString(), status: j.status, error: j.error, entry: e && { id: e.id, collection: e.collection, label: await labelOf(c, e) } }; })));
+});
+
+// When entries of the given collections first went live, within a range (for the calendar's publish dates).
+app.get("/schedule/published", async (c) => {
+  const q = z.object({ from: z.string().datetime(), to: z.string().datetime(), collections: z.string().max(2000) }).safeParse(c.req.query());
+  if (!q.success) return c.json({ error: "Give from, to (dates) and collections." }, 400);
+  const keys = q.data.collections.split(",").filter(Boolean).slice(0, 50);
+  if (!keys.length) return c.json([]);
+  const cols = await db(c).select().from(collections).where(inArray(collections.key, keys));
+  const rows = await db(c).select().from(entries).where(and(inArray(entries.collection, keys), eq(entries.status, "published"), gte(entries.publishedAt, new Date(q.data.from)), lt(entries.publishedAt, new Date(q.data.to)))).orderBy(entries.publishedAt).limit(500);
+  return c.json(rows.map((e) => { const col = cols.find((k) => k.key === e.collection)!; return { id: e.id, collection: e.collection, label: entryLabel(col.fields, e.live?.data ?? e.data, e.live?.slug ?? e.slug, col.titleField), at: e.publishedAt!.toISOString() }; }));
 });
 
 // Sign-in and OAuth routes come first (reachable signed out); everything else under /api needs a session or an access token.
