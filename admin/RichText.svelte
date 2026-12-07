@@ -103,9 +103,12 @@
   ] as const;
 
   // The headings in the text, to jump between them in a long page.
-  let outlineOpen = $state(false);
+  let olDlg: HTMLDialogElement;
+  type Node = { h: { text: string; level: number; pos: number }; kids: Node[] };
   const headings = $derived.by(() => { tick; const out: { text: string; level: number; pos: number }[] = []; editor?.state.doc.descendants((n, pos) => { if (n.type.name === "heading") out.push({ text: n.textContent.trim() || "(empty heading)", level: Number(n.attrs.level), pos }); }); return out; });
-  const jump = (pos: number) => { outlineOpen = false; editor?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run(); };
+  // Nest by level; a skipped level (H2 then H4) just nests one deep.
+  const tree = $derived.by(() => { const root: Node[] = [], stack: Node[] = []; for (const h of headings) { const n: Node = { h, kids: [] }; while (stack.length && stack[stack.length - 1].h.level >= h.level) stack.pop(); (stack.length ? stack[stack.length - 1].kids : root).push(n); stack.push(n); } return root; });
+  const jump = (pos: number) => { olDlg.close(); editor?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run(); };
 
   const isActive = (a: unknown) => { tick; return Array.isArray(a) ? editor?.isActive(a[0], a[1]) : editor?.isActive(a as string); };
 
@@ -196,7 +199,7 @@
   }
 </script>
 
-<svelte:window onclick={(e) => { if (!(e.target as Element).closest(".blockmenu")) { menuOpen = false; tplOpen = false; outlineOpen = false; } }} onkeydown={(e) => { if (e.key === "Escape") menuOpen = tplOpen = outlineOpen = false; }} />
+<svelte:window onclick={(e) => { if (!(e.target as Element).closest(".blockmenu")) { menuOpen = false; tplOpen = false; } }} onkeydown={(e) => { if (e.key === "Escape") menuOpen = tplOpen = false; }} />
 <div class="editor" class:readonly>
   {#if !readonly}
   <!-- mousedown preventDefault keeps focus (and the selection) in the editor when clicking buttons -->
@@ -228,14 +231,7 @@
       </div>
     {/if}
     {#if headings.length >= 3}
-      <div class="blockmenu">
-        <button type="button" aria-haspopup="menu" aria-expanded={outlineOpen} onclick={() => (outlineOpen = !outlineOpen)}>Outline ▾</button>
-        {#if outlineOpen}
-          <ul role="menu" class="menu-pop outline">
-            {#each headings as h (h.pos)}<li role="none"><button type="button" role="menuitem" style="padding-left:{0.6 + Math.max(0, h.level - 2) * 0.9}rem" onclick={() => jump(h.pos)}>{h.text}</button></li>{/each}
-          </ul>
-        {/if}
-      </div>
+      <button type="button" aria-haspopup="dialog" onclick={() => olDlg.showModal()}>Outline</button>
     {/if}
     <AiAction get={aiText} use={aiUse} field="the text" />
     <button type="button" class="md" title="View, edit or paste Markdown" aria-label="View, edit or paste Markdown" onclick={openMarkdown}><MarkdownIcon /></button>
@@ -243,6 +239,14 @@
   {/if}
   <div bind:this={host}></div>
 </div>
+
+{#snippet branch(nodes: Node[])}
+  <ul>{#each nodes as n (n.h.pos)}<li><button type="button" onclick={() => jump(n.h.pos)}>{n.h.text}</button>{#if n.kids.length}{@render branch(n.kids)}{/if}</li>{/each}</ul>
+{/snippet}
+<dialog bind:this={olDlg} use:portal class="outline-dlg" aria-labelledby="ol-title">
+  <header><h1 id="ol-title">Outline</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => olDlg.close()}>×</button></header>
+  <div class="otree">{@render branch(tree)}</div>
+</dialog>
 
 <dialog bind:this={dlg} use:portal aria-labelledby="md-title">
   <header><h1 id="md-title">Markdown</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => dlg.close()}>×</button></header>

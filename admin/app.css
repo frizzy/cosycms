@@ -470,7 +470,7 @@ dialog.aichat { width:min(40rem, calc(100vw - 2rem)); }
 .aichat .chat-pic { margin-top:.6rem; font-weight:400; }
 .aichat .chat-box { display:flex; gap:.5rem; align-items:flex-end; margin-top:.7rem; } .aichat .chat-box textarea { flex:1; resize:vertical; }
 button.withicon { display:inline-flex; align-items:center; gap:.4rem; }
-.toolbar .menu-pop.outline { left:auto; right:0; width:max-content; min-width:16rem; max-width:min(32rem, 90vw); max-height:min(24rem, 60vh); overflow:auto; } .toolbar .menu-pop.outline button { white-space:normal; }
+
 
 /* Schedule as a calendar */
 .cal-head { display:flex; align-items:center; gap:.5rem; margin:0 0 .6rem; } .cal-head strong { flex:1; text-align:center; font-size:1.05rem; }
@@ -497,3 +497,14 @@ dialog.cal-dlg { width:min(30rem, calc(100vw - 2rem)); } .cal-list { list-style:
 
 /* menu items size to their text, not the 2.1rem toolbar control height */
 .toolbar .menu-pop button { height:auto; min-height:2rem; justify-content:flex-start; line-height:1.3; }
+
+/* Outline dialog: the headings as a tree with connector lines */
+dialog.outline-dlg { width:min(36rem, calc(100vw - 2rem)); }
+.otree { max-height:min(28rem, 65vh); overflow:auto; }
+.otree ul { list-style:none; margin:0; padding:0; } .otree ul ul { margin-left:.7rem; }
+.otree li { position:relative; } .otree ul ul > li { padding-left:1.3rem; }
+.otree ul ul > li::before { content:""; position:absolute; left:0; top:0; bottom:0; border-left:1px solid var(--control); }
+.otree ul ul > li:last-child::before { bottom:auto; height:1rem; }
+.otree ul ul > li::after { content:""; position:absolute; left:0; top:1rem; width:1rem; border-top:1px solid var(--control); }
+.otree button { display:block; width:100%; text-align:left; background:transparent; color:inherit; border-color:transparent; font-weight:500; padding:.3rem .5rem; line-height:1.3; min-height:2rem; }
+.otree button:hover { background:var(--accent-soft); }
