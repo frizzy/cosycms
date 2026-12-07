@@ -792,3 +792,17 @@ test("new entry chat: the collection's fields and templates are sent, the draft 
     assert.equal(((await call("GET", "/entries?collection=docs")).body as unknown[]).length, 0, "nothing saved");
   } finally { globalThis.fetch = real; }
 });
+
+test("presence: people with the same entry open see each other, until they leave or go quiet", async () => {
+  const { call, db, member } = await setup();
+  const id = (await call("POST", "/entries", { collection: "posts", slug: "p", data: { title: "P" } })).body.id;
+  assert.deepEqual((await call("POST", `/entries/${id}/presence`)).body, { others: [] }, "alone");
+  const seen = (await call("POST", `/entries/${id}/presence`, undefined, member)).body.others;
+  assert.deepEqual(seen.map((o: { email: string }) => o.email), ["owner@example.com"]);
+  assert.deepEqual((await call("POST", `/entries/${id}/presence`)).body.others.map((o: { email: string }) => o.email), ["member@example.com"]);
+  assert.equal((await call("DELETE", `/entries/${id}/presence`, undefined, member)).status, 204);
+  assert.deepEqual((await call("POST", `/entries/${id}/presence`)).body.others, [], "left");
+  await call("POST", `/entries/${id}/presence`, undefined, member);
+  db.prepare("update presence set at = at - 60000 where email = 'member@example.com'").run();
+  assert.deepEqual((await call("POST", `/entries/${id}/presence`)).body.others, [], "gone quiet");
+});

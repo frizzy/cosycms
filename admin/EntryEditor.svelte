@@ -33,7 +33,15 @@
   let locale = $state(!id && store.listLocale && store.locales?.list.includes(store.listLocale) ? store.listLocale : store.locales?.default ?? ""), translations = $state<Translation[] | null>(null); // null until fetched, so the other languages aren't offered as missing meanwhile
   let published = $state(false), pending = $state(false), sched = $state<Entry["schedule"]>(), publishAt = $state<string | null | undefined>(), unpublishAt = $state<string | null | undefined>(), publishedAt = $state<string | null | undefined>(), revisedAt = $state<string | null | undefined>(); // has a published version; the draft has moved on from it
   let previewing = $state(false), data = $state<Record<string, unknown>>({}), tidied = $state<string[]>([]), kept = $state<Record<string, string[]>>({}), rev = $state(0); // tidied: fields the server capitalised on the last save; rev remounts the editors so they show it
-  let loading = $state(!!id), drafting = $state(false);
+  let loading = $state(!!id), drafting = $state(false), others = $state<{ email: string }[]>([]); // others: people with this entry open right now
+  // Tell the server this entry is open (and hear who else has it open), while the tab is showing. Only a notice: nothing is locked.
+  $effect(() => {
+    if (!id) return;
+    let gone = false;
+    const beat = () => { if (document.visibilityState === "visible") api.presence(id).then((r) => { if (!gone) others = r.others; }, () => {}); };
+    beat(); const t = setInterval(beat, 20_000);
+    return () => { gone = true; clearInterval(t); api.leavePresence(id).catch(() => {}); };
+  });
   let saving = $state(false);
   let error = $state("");
 
@@ -347,6 +355,7 @@
   </p>
 {/if}
 <header><h1>{id ? (c.titleField && String(data[c.titleField] ?? "").trim()) || slug || "Edit" : "New"}</h1>{#if !id && store.aiChat}<button type="button" class="ghost withicon" onclick={() => (drafting = true)}><SparkleIcon /> Start with a chat</button>{/if}</header>
+{#if others.length}<p class="notice" role="status">{others.map((o) => person(o.email).name).join(" and ")} {others.length === 1 ? "has" : "have"} this open too. Saving at the same time could overwrite each other's changes.</p>{/if}
 {#if drafting}<AiDraft collection={c.key} context={pageSummary(c.fields, data)} onclose={() => (drafting = false)} onuse={(d) => { data = { ...data, ...d }; rev++; drafting = false; }} />{/if}
 {#if loading}
   <div class="stack" aria-busy="true" aria-label="Loading">
@@ -410,7 +419,7 @@
     {/if}
     {#each c.fields as f (f.key)}{#key f.type === "richtext" ? rev : 0}<FieldInput field={f} {collection} bind:value={data[f.key]} image={/alt/i.test(f.key + f.label) ? imageKey : undefined} />{/key}{/each}
     {#if broken.length}<p class="notice">{#each broken as b}{b.kind === "missing" ? "A link in this entry points at an entry that was deleted." : b.kind === "untranslated" ? `This links to “${b.targetLabel}”, which has no ${langName(b.locale)} version yet, so the ${langName(store.locales?.default ?? "")} one is used.` : `A link on the live site points at “${b.targetLabel}”, which isn't published.`} {/each}</p>{/if}
-    {#if c.stats}{@const st = entryStats(c.fields, data, c.bodyField)}<p class="muted stats">{st.wordCount.toLocaleString()} {st.wordCount === 1 ? "word" : "words"}{st.readingTime ? ` · ${st.readingTime} min read` : ""}</p>{/if}
+    {#if c.stats || c.fields.some((f) => f.type === "richtext")}{@const st = entryStats(c.fields, data, c.bodyField)}<p class="muted stats">{st.wordCount.toLocaleString()} {st.wordCount === 1 ? "word" : "words"}{st.readingTime ? ` · ${st.readingTime} min read` : ""}</p>{/if}
     {#if edited}{@const who = person(edited.actor)}<p class="muted stats">Last edited by {who.name}, {new Date(edited.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</p>{/if}
     <div class="actions">
       <button type="submit" class={id && !later && (!published || pending || dirty) ? "ghost" : ""} disabled={saving}>{later ? "Save and schedule" : "Save draft"}</button>

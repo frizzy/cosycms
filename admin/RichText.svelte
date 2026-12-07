@@ -101,6 +101,11 @@
     { label: "❝", title: "Quote", on: (c: any) => c.toggleBlockquote(), active: "blockquote" },
   ] as const;
 
+  // The headings in the text, to jump between them in a long page.
+  let outlineOpen = $state(false);
+  const headings = $derived.by(() => { tick; const out: { text: string; level: number; pos: number }[] = []; editor?.state.doc.descendants((n, pos) => { if (n.type.name === "heading") out.push({ text: n.textContent.trim() || "(empty heading)", level: Number(n.attrs.level), pos }); }); return out; });
+  const jump = (pos: number) => { outlineOpen = false; editor?.chain().focus().setTextSelection(pos + 1).scrollIntoView().run(); };
+
   const isActive = (a: unknown) => { tick; return Array.isArray(a) ? editor?.isActive(a[0], a[1]) : editor?.isActive(a as string); };
 
   // Markdown view: shows exactly what will be published, and lets you paste or edit Markdown to replace the content.
@@ -190,7 +195,7 @@
   }
 </script>
 
-<svelte:window onclick={(e) => { if (!(e.target as Element).closest(".blockmenu")) { menuOpen = false; tplOpen = false; } }} onkeydown={(e) => { if (e.key === "Escape") menuOpen = tplOpen = false; }} />
+<svelte:window onclick={(e) => { if (!(e.target as Element).closest(".blockmenu")) { menuOpen = false; tplOpen = false; outlineOpen = false; } }} onkeydown={(e) => { if (e.key === "Escape") menuOpen = tplOpen = outlineOpen = false; }} />
 <div class="editor" class:readonly>
   {#if !readonly}
   <!-- mousedown preventDefault keeps focus (and the selection) in the editor when clicking buttons -->
@@ -217,6 +222,16 @@
         {#if tplOpen}
           <ul role="menu" class="menu-pop">
             {#each templates as t (t.key)}<li role="none"><button type="button" role="menuitem" onclick={() => useTemplate(t)}>{t.label}</button></li>{/each}
+          </ul>
+        {/if}
+      </div>
+    {/if}
+    {#if headings.length >= 3}
+      <div class="blockmenu">
+        <button type="button" aria-haspopup="menu" aria-expanded={outlineOpen} onclick={() => (outlineOpen = !outlineOpen)}>Outline ▾</button>
+        {#if outlineOpen}
+          <ul role="menu" class="menu-pop outline">
+            {#each headings as h (h.pos)}<li role="none"><button type="button" role="menuitem" style="padding-left:{0.6 + Math.max(0, h.level - 2) * 0.9}rem" onclick={() => jump(h.pos)}>{h.text}</button></li>{/each}
           </ul>
         {/if}
       </div>

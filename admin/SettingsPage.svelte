@@ -14,14 +14,17 @@
   import AppearanceSettings from "./AppearanceSettings.svelte";
   import ModelSettings from "./ModelSettings.svelte";
   import { settingsTabs } from "./settingsTabs";
+  import HelpIcon from "./HelpIcon.svelte";
 
   let { section }: { section?: string } = $props();
   const owner = $derived(store.me?.role === "owner");
   const tabs = $derived(settingsTabs(owner));
+  // the help page that explains a section, when there is one
+  const HELP: Record<string, string> = { publishing: "publishing", "content-api": "delivery-api", languages: "languages", models: "language-models", history: "backups-and-history", backups: "backups-and-history" };
   const current = $derived(tabs.find((t) => t.id === section)?.id ?? tabs[0].id);
 </script>
 
-<header><h1>{tabs.find((t) => t.id === current)?.label}</h1></header>
+<header><h1>{tabs.find((t) => t.id === current)?.label}</h1>{#if HELP[current]}<a class="icon-btn quiet" href="#/help/{HELP[current]}" aria-label="Help with this section" title="Help with this section"><HelpIcon /></a>{/if}</header>
 {#if current === "profile"}<ProfileSettings />
 {:else if current === "publishing"}<PublishSettings />
 {:else if current === "signin"}<SignInSettings />

@@ -416,6 +416,19 @@ app.get("/entries/recent", async (c) => {
   return c.json({ items: await shapeMixed(c, await db(c).select().from(entries).orderBy(desc(entries.updatedAt)).limit(limit)) });
 });
 
+// Who else has this entry open: the editor reports in every 20 seconds, and anyone seen in the last 45 is "editing". Only a notice, never a lock.
+const EDITING_MS = 45_000;
+app.post("/entries/:id/presence", humanOnly, async (c) => {
+  const id = c.req.param("id"), me = c.get("user").email, now = Date.now();
+  await c.env.DB.batch([
+    c.env.DB.prepare("insert into presence(entry, email, at) values (?, ?, ?) on conflict(entry, email) do update set at = excluded.at").bind(id, me, now),
+    c.env.DB.prepare("delete from presence where at < ?").bind(now - 10 * EDITING_MS),
+  ]);
+  const { results } = await c.env.DB.prepare("select email, at from presence where entry = ? and email != ? and at > ? order by at desc").bind(id, me, now - EDITING_MS).all<{ email: string; at: number }>();
+  return c.json({ others: results });
+});
+app.delete("/entries/:id/presence", humanOnly, async (c) => { await c.env.DB.prepare("delete from presence where entry = ? and email = ?").bind(c.req.param("id"), c.get("user").email).run(); return c.body(null, 204); });
+
 // Full-text search over every entry's draft, bodies included, best matches first. `match` carries the matched words marked with \u0001 \u0002.
 app.get("/search", async (c) => {
   await ensureIndex(c);

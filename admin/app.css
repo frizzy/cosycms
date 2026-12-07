@@ -470,3 +470,17 @@ dialog.aichat { width:min(40rem, calc(100vw - 2rem)); }
 .aichat .chat-pic { margin-top:.6rem; font-weight:400; }
 .aichat .chat-box { display:flex; gap:.5rem; align-items:flex-end; margin-top:.7rem; } .aichat .chat-box textarea { flex:1; resize:vertical; }
 button.withicon { display:inline-flex; align-items:center; gap:.4rem; }
+.toolbar .menu-pop.outline { min-width:16rem; max-width:24rem; max-height:min(22rem, 50vh); overflow:auto; } .toolbar .menu-pop.outline button { white-space:normal; }
+
+/* Schedule as a calendar */
+.cal-head { display:flex; align-items:center; gap:.5rem; margin:0 0 .6rem; } .cal-head strong { flex:1; text-align:center; font-size:1.05rem; }
+.cal { display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); border-top:1px solid var(--line); border-left:1px solid var(--line); }
+.cal-wd { padding:.35rem .5rem; font-size:.8rem; color:var(--muted); font-weight:600; border-right:1px solid var(--line); border-bottom:1px solid var(--line); }
+.cal-day { min-height:6.2rem; padding:.3rem .35rem; display:flex; flex-direction:column; gap:.2rem; border-right:1px solid var(--line); border-bottom:1px solid var(--line); min-width:0; }
+.cal-day.other { background:color-mix(in srgb, var(--surface) 55%, transparent); } .cal-day.other .cal-n { opacity:.45; }
+.cal-n { font-size:.8rem; color:var(--muted); } .cal-day.today .cal-n { color:var(--accent-text); font-weight:700; }
+.cal-chip { display:block; padding:.15rem .35rem; border-radius:5px; font-size:.78rem; line-height:1.25; background:var(--accent-soft); color:var(--accent-text); text-decoration:none; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cal-chip:hover { filter:brightness(.95); } .cal-chip.done { background:transparent; color:var(--muted); border:1px solid var(--line); } .cal-chip.failed { background:color-mix(in srgb, var(--danger) 18%, transparent); color:var(--danger); }
+.cal-t { font-variant-numeric:tabular-nums; opacity:.75; }
+@media (max-width:760px) { .cal-day { min-height:4.2rem; } .cal-t { display:none; } }
+:root[data-style=retro] { .cal-chip { border-radius:0; } }
