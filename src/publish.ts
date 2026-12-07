@@ -8,15 +8,10 @@ import { loadLocales } from "./locales.ts";
 // shortcut: Workers cap the work done per request, so images go in batches; the rest follow on the next publish.
 const MAX_IMAGES_PER_PUBLISH = 20;
 
-/** Renders everything published and compares it with what the target last received. Nothing is sent or recorded. */
-async function prepare(d1: D1Database, targetName: string, fresh = false) {
+/** What a channel ("live", "preview", or a target named so) has published, with what rendering it needs. Reads only. */
+export async function visible(d1: D1Database, targetName: string) {
   const db = drizzle(d1);
-  const [all, cols, state, defs] = await Promise.all([
-    db.select().from(entries),
-    db.select().from(collections),
-    fresh ? Promise.resolve([]) : db.select().from(publishState).where(eq(publishState.target, targetName)),
-    db.select().from(blocks),
-  ]);
+  const [all, cols, defs] = await Promise.all([db.select().from(entries), db.select().from(collections), db.select().from(blocks)]);
   // The site gets each entry's published version (`live`), never its working draft.
   // Entries whose go-live time is still ahead stay off the site, even if published.
   // In collections with dates the file also carries publishedAt and revisedAt.
@@ -34,6 +29,13 @@ async function prepare(d1: D1Database, targetName: string, fresh = false) {
   const langs = await loadLocales(d1), siblings = new Map<string, Map<string, string>>();
   for (const r of rows) if (r.locale) siblings.set(r.group, (siblings.get(r.group) ?? new Map()).set(r.locale, r.id));
   if (langs) ctx.locales = { default: langs.default, siblings };
+  return { rows, ctx, cols, all };
+}
+
+/** Renders everything published and compares it with what the target last received. Nothing is sent or recorded. */
+async function prepare(d1: D1Database, targetName: string, fresh = false) {
+  const db = drizzle(d1);
+  const [{ rows, ctx, all }, state] = await Promise.all([visible(d1, targetName), fresh ? Promise.resolve([]) : db.select().from(publishState).where(eq(publishState.target, targetName))]);
   const planned = await plan(rows, state, ctx);
   return { db, planned, warnings: draftWarnings(rows, new Map(all.map((e) => [e.id, e])), ctx) };
 }

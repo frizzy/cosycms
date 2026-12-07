@@ -23,6 +23,7 @@ import { Destination, getPassword, getPubkey, getTest, jobScript, loadDest, publ
 import { docBlockNames, docImageIds, docLinkIds, fillPictures } from "./markdown.ts";
 import { sha256 } from "./plan.ts";
 import { contentResponse, createToken, listTokens, revokeToken } from "./content.ts";
+import { deliver as serveContent } from "./delivery.ts";
 import { build, publish } from "./publish.ts";
 import { hasHook, loadDeploy, loadGithub, loadHook, loadPreview, saveDeploy, saveGithub, saveHook, savePreview } from "./settings.ts";
 import { hookTarget } from "./hook.ts";
@@ -989,11 +990,13 @@ app.put("/settings/site", ownerOnly, async (c) => {
 
 // Tokens for the read-only content API (src/content.ts). The secret is shown once, when it is made.
 app.get("/settings/content-tokens", humanOnly, ownerOnly, async (c) => c.json((await listTokens(c.env.DB)).map(({ hash: _, ...t }) => t).sort((a, b) => b.at.localeCompare(a.at))));
+// A public key (publicOrigins given) is for code in a browser: live only, and only from those origins ("*" for any).
+const Origin = z.string().trim().refine((o) => o === "*" || /^https?:\/\/[^/\s]+$/.test(o), "An origin looks like https://example.com (no path), or * for any.");
 app.post("/settings/content-tokens", humanOnly, ownerOnly, async (c) => {
-  const b = z.object({ label: z.string().trim().min(1).max(60), channel: z.enum(["live", "preview"]) }).safeParse(await c.req.json().catch(() => null));
-  if (!b.success) return c.json({ error: "Give it a name and a channel." }, 400);
-  const t = await createToken(c.env.DB, b.data.label, b.data.channel);
-  await log(c, { action: "settings.save", label: "Content token", detail: `${b.data.label} (${b.data.channel})` });
+  const b = z.object({ label: z.string().trim().min(1).max(60), channel: z.enum(["live", "preview"]), publicOrigins: z.array(Origin).max(20).optional() }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: b.error.issues[0]?.message ?? "Give it a name and a channel." }, 400);
+  const t = await createToken(c.env.DB, b.data.label, b.data.channel, b.data.publicOrigins);
+  await log(c, { action: "settings.save", label: b.data.publicOrigins ? "Public key" : "Content token", detail: `${b.data.label} (${b.data.publicOrigins ? "live, from " + (b.data.publicOrigins.join(", ") || "no origin yet") : b.data.channel})` });
   return c.json(t, 201);
 });
 app.delete("/settings/content-tokens/:id", humanOnly, ownerOnly, async (c) => {
@@ -1298,6 +1301,7 @@ root.post("/api/backup/pubkey", async (c) => {
   await setPubkey(c.env.DB, b.data.key);
   return c.body(null, 204);
 });
+root.all("/api/v1/*", (c) => serveContent(c.env, c.req.raw));
 root.get("/api/content", (c) => contentResponse(c.env, c.req.raw));
 root.get("/api/content/blob/:file", (c) => contentResponse(c.env, c.req.raw));
 root.post("/api/tick", async (c) => automationDenied(c) ?? c.json(await tick(c.env)));

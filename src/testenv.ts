@@ -61,5 +61,7 @@ export function testEnv() {
     const res = await app.fetch(new Request(`http://localhost${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {} }), env, { waitUntil() {}, passThroughOnException() {} } as never);
     return { status: res.status, body: (await res.json().catch(() => null)) as any };
   }
-  return { script, bearer, db, env: env as unknown as { BLOBS: { put(k: string, b: Uint8Array, o: { httpMetadata: { contentType: string } }): Promise<void> } }, call, owner, member, tick: () => tick(env) };
+  /** Any request with the headers given, answered as the raw Response (headers, 304s and all). */
+  const raw = (path: string, init?: RequestInit) => app.fetch(new Request(`http://localhost${path}`, init), env, { waitUntil() {}, passThroughOnException() {} } as never);
+  return { raw, script, bearer, db, env: env as unknown as { BLOBS: { put(k: string, b: Uint8Array, o: { httpMetadata: { contentType: string } }): Promise<void> } }, call, owner, member, tick: () => tick(env) };
 }

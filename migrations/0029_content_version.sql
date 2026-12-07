@@ -1,0 +1,15 @@
+-- A counter that changes whenever what a site can be served changes (a publish, an unpublish, a delete, a collection or language change),
+-- so the delivery API (src/delivery.ts) can answer "nothing new" cheaply. Edits to drafts leave it alone.
+INSERT OR IGNORE INTO `settings` (`key`, `value`) VALUES ('content.version', '0');--> statement-breakpoint
+CREATE TRIGGER `content_v_entries_i` AFTER INSERT ON `entries` BEGIN UPDATE `settings` SET `value` = CAST(`value` AS INTEGER) + 1 WHERE `key` = 'content.version'; END;--> statement-breakpoint
+CREATE TRIGGER `content_v_entries_d` AFTER DELETE ON `entries` BEGIN UPDATE `settings` SET `value` = CAST(`value` AS INTEGER) + 1 WHERE `key` = 'content.version'; END;--> statement-breakpoint
+CREATE TRIGGER `content_v_entries_u` AFTER UPDATE OF `live`, `status`, `publishAt`, `locale`, `translationGroup` ON `entries` WHEN OLD.`live` IS NOT NEW.`live` OR OLD.`status` IS NOT NEW.`status` OR OLD.`publishAt` IS NOT NEW.`publishAt` OR OLD.`locale` IS NOT NEW.`locale` OR OLD.`translationGroup` IS NOT NEW.`translationGroup` BEGIN UPDATE `settings` SET `value` = CAST(`value` AS INTEGER) + 1 WHERE `key` = 'content.version'; END;--> statement-breakpoint
+CREATE TRIGGER `content_v_collections_i` AFTER INSERT ON `collections` BEGIN UPDATE `settings` SET `value` = CAST(`value` AS INTEGER) + 1 WHERE `key` = 'content.version'; END;--> statement-breakpoint
+CREATE TRIGGER `content_v_collections_u` AFTER UPDATE ON `collections` BEGIN UPDATE `settings` SET `value` = CAST(`value` AS INTEGER) + 1 WHERE `key` = 'content.version'; END;--> statement-breakpoint
+CREATE TRIGGER `content_v_collections_d` AFTER DELETE ON `collections` BEGIN UPDATE `settings` SET `value` = CAST(`value` AS INTEGER) + 1 WHERE `key` = 'content.version'; END;--> statement-breakpoint
+CREATE TRIGGER `content_v_blocks_i` AFTER INSERT ON `blocks` BEGIN UPDATE `settings` SET `value` = CAST(`value` AS INTEGER) + 1 WHERE `key` = 'content.version'; END;--> statement-breakpoint
+CREATE TRIGGER `content_v_blocks_u` AFTER UPDATE ON `blocks` BEGIN UPDATE `settings` SET `value` = CAST(`value` AS INTEGER) + 1 WHERE `key` = 'content.version'; END;--> statement-breakpoint
+CREATE TRIGGER `content_v_blocks_d` AFTER DELETE ON `blocks` BEGIN UPDATE `settings` SET `value` = CAST(`value` AS INTEGER) + 1 WHERE `key` = 'content.version'; END;--> statement-breakpoint
+CREATE TRIGGER `content_v_locales_i` AFTER INSERT ON `settings` WHEN NEW.`key` = 'site.locales' BEGIN UPDATE `settings` SET `value` = CAST(`value` AS INTEGER) + 1 WHERE `key` = 'content.version'; END;--> statement-breakpoint
+CREATE TRIGGER `content_v_locales_u` AFTER UPDATE ON `settings` WHEN NEW.`key` = 'site.locales' BEGIN UPDATE `settings` SET `value` = CAST(`value` AS INTEGER) + 1 WHERE `key` = 'content.version'; END;--> statement-breakpoint
+CREATE TRIGGER `content_v_locales_d` AFTER DELETE ON `settings` WHEN OLD.`key` = 'site.locales' BEGIN UPDATE `settings` SET `value` = CAST(`value` AS INTEGER) + 1 WHERE `key` = 'content.version'; END;

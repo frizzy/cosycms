@@ -10,29 +10,34 @@ import { r2Store } from "./blobs.ts";
 // A "live" token sees what the live channel would get, a "preview" token what the preview channel would (published plus scheduled).
 // Tokens are shown once and kept as hashes, one settings row each. shortcut: every request renders the whole site; fine for a build step, add caching if a site polls.
 export type Channel = "live" | "preview";
-type Stored = { hash: string; label: string; channel: Channel; at: string };
+// A secret token (cosy_c_…) is for servers and builds and sees either channel; it is kept as a hash. A public key (cosy_p_…) is for code in a browser,
+// so it isn't secret: it sees the live channel only, is kept as written (so the admin can show it again), and works only from the origins listed.
+type Stored = { hash: string; label: string; channel: Channel; at: string; key?: string; origins?: string[] };
 const PREFIX = "content.token.";
 
 export async function listTokens(d1: D1Database) {
   return (await drizzle(d1).select().from(settings).where(like(settings.key, `${PREFIX}%`))).map((r) => ({ id: r.key.slice(PREFIX.length), ...(JSON.parse(r.value) as Stored) }));
 }
 
-export async function createToken(d1: D1Database, label: string, channel: Channel) {
-  const id = crypto.randomUUID(), secret = `cosy_c_${btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/[+/=]/g, "")}`;
-  const row: Stored = { hash: await sha256(secret), label, channel, at: new Date().toISOString() };
+export async function createToken(d1: D1Database, label: string, channel: Channel, publicOrigins?: string[]) {
+  const id = crypto.randomUUID(), secret = `cosy_${publicOrigins ? "p" : "c"}_${btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/[+/=]/g, "")}`;
+  const row: Stored = publicOrigins ? { hash: "", label, channel: "live", at: new Date().toISOString(), key: secret, origins: publicOrigins } : { hash: await sha256(secret), label, channel, at: new Date().toISOString() };
   await drizzle(d1).insert(settings).values({ key: PREFIX + id, value: JSON.stringify(row) });
   return { id, secret };
 }
 
 export const revokeToken = async (d1: D1Database, id: string) => { await drizzle(d1).delete(settings).where(eq(settings.key, PREFIX + id)); };
 
-/** The channel a request's token grants, or null. */
-async function channelOf(d1: D1Database, req: Request): Promise<Channel | null> {
-  const secret = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
-  if (!secret.startsWith("cosy_c_")) return null;
-  const hash = await sha256(secret);
-  return (await listTokens(d1)).find((t) => t.hash === hash)?.channel ?? null;
+/** The token a request carries, if it is a good one: a secret one in the Authorization header, or a public key in the header or as ?key=. */
+export async function tokenOf(d1: D1Database, req: Request): Promise<{ channel: Channel; origins?: string[] } | null> {
+  const header = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "", given = header || new URL(req.url).searchParams.get("key") || "";
+  if (given.startsWith("cosy_p_")) { const t = (await listTokens(d1)).find((x) => x.key === given); return t ? { channel: "live", origins: t.origins ?? [] } : null; }
+  if (!given.startsWith("cosy_c_") || !header) return null; // a secret token in an address would end up in logs and histories
+  const hash = await sha256(given);
+  const t = (await listTokens(d1)).find((x) => x.hash === hash);
+  return t ? { channel: t.channel } : null;
 }
+const channelOf = async (d1: D1Database, req: Request) => { const t = await tokenOf(d1, req); return t && !t.origins ? t.channel : null; }; // the file API takes secret tokens only
 
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
 
