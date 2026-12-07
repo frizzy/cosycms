@@ -490,3 +490,7 @@ button.withicon { display:inline-flex; align-items:center; gap:.4rem; }
 dialog.cal-dlg { width:min(30rem, calc(100vw - 2rem)); } .cal-list { list-style:none; margin:0; padding:0; max-height:min(26rem, 60vh); overflow:auto; display:grid; gap:.1rem; }
 .cal-list a { display:flex; gap:.7rem; align-items:baseline; padding:.45rem .5rem; border-radius:6px; color:inherit; text-decoration:none; } .cal-list a:hover { background:var(--accent-soft); }
 .cal-list .grow { display:grid; } .cal-list .snip { color:var(--muted); font-size:.85rem; } .cal-list a.done { opacity:.7; } .cal-list a.failed .snip { color:var(--danger); } .cal-list .cal-t { font-variant-numeric:tabular-nums; color:var(--muted); font-size:.85rem; flex:none; }
+/* the editor toolbar: every control the same height, in both styles */
+.toolbar { align-items:center; } .toolbar .blockmenu, .toolbar .ai { display:inline-flex; }
+.toolbar button, .toolbar .ai .icon-btn { box-sizing:border-box; height:2.1rem; display:inline-flex; align-items:center; justify-content:center; margin:0; line-height:1; }
+.toolbar .ai .icon-btn { width:2.1rem; padding:0; }
