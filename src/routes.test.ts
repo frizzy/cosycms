@@ -574,7 +574,7 @@ test("language model actions: built in and admin-written, run through the assign
     return String(u).includes("/api/chat") ? Response.json({ message: { content: "  Fixed text.  " } }) : String(u).includes("/messages") ? Response.json({ content: [{ type: "text", text: "From Claude" }] }) : new Response("{}", { status: 500 });
   }) as never;
   try {
-    assert.deepEqual((await call("GET", "/ai/actions")).body, { actions: [], translate: null, alt: false }, "nothing to run until a model is assigned");
+    assert.deepEqual((await call("GET", "/ai/actions")).body, { actions: [], translate: null, alt: false, chat: false }, "nothing to run until a model is assigned");
     const o = { id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434", model: "llama3.2" }, a = { id: "a1", name: "Claude", provider: "anthropic", baseUrl: "", model: "claude-x", apiKey: "sk-secret" };
     assert.equal((await call("PUT", "/settings/models", { connections: [o, a], tasks: { rewrite: "o1" }, actions: [{ id: "tone", label: "Make it playful", prompt: "Rewrite in a playful voice.", connection: "a1" }, { id: "gone", label: "Lost", prompt: "x", connection: "zzz" }] })).status, 200);
     const list = (await call("GET", "/ai/actions")).body.actions as { id: string }[];
@@ -636,6 +636,29 @@ test("language models translate a page, update a translation from the original's
     await env.BLOBS.put(key, new Uint8Array([1, 2, 3]), { httpMetadata: { contentType: "image/png" } });
     assert.deepEqual((await call("POST", "/ai/alt", { key })).body, { text: "Un four en briques.", by: "Local" });
     assert.equal((await call("POST", "/ai/alt", { key: "media/x.png" })).status, 400);
+  } finally { globalThis.fetch = real; }
+});
+
+test("language model chat: the conversation is sent each time, a proposed replacement is separated from the talk, nothing is saved", async () => {
+  const { call, db } = await setup(), real = globalThis.fetch, seen: { messages: { role: string; content: string }[] }[] = [];
+  globalThis.fetch = (async (_u: string, o?: { body?: string }) => {
+    const b = JSON.parse(o?.body ?? "{}"); seen.push(b);
+    return Response.json({ message: { content: seen.length === 1 ? "It's a bit long. How about this?\n<replacement>Hot inside.</replacement>" : "Because it said the same twice." } });
+  }) as never;
+  try {
+    const body = { text: "It is hot inside, it is really hot inside.", field: "body", collection: "posts" };
+    assert.equal((await call("POST", "/ai/chat", { ...body, messages: [{ role: "user", content: "shorter?" }] })).status, 502, "no model yet");
+    await call("PUT", "/settings/models", { connections: [{ id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434", model: "llama3.2" }], tasks: { rewrite: "o1" } });
+    assert.equal((await call("GET", "/ai/actions")).body.chat, true);
+    const first = await call("POST", "/ai/chat", { ...body, messages: [{ role: "user", content: "Make it shorter" }] });
+    assert.equal(first.status, 200, JSON.stringify(first.body));
+    assert.deepEqual([first.body.reply, first.body.replacement, first.body.by], ["It's a bit long. How about this?", "Hot inside.", "Local"]);
+    assert.match(seen[0].messages[0].content, /It is hot inside, it is really hot inside\./); assert.match(seen[0].messages[0].content, /field "body"/);
+    const second = await call("POST", "/ai/chat", { ...body, messages: [{ role: "user", content: "Make it shorter" }, { role: "assistant", content: first.body.raw }, { role: "user", content: "Why did you cut it?" }] });
+    assert.deepEqual([second.body.reply, second.body.replacement], ["Because it said the same twice.", undefined]);
+    assert.deepEqual(seen[1].messages.slice(1).map((m) => m.role), ["user", "assistant", "user"], "the whole conversation goes each time");
+    assert.equal((await call("POST", "/ai/chat", { ...body, messages: [{ role: "user", content: "a" }, { role: "assistant", content: "b" }] })).status, 400, "it has to end with the person's turn");
+    assert.equal((db.prepare("select count(*) as n from activity where action = 'ai.run'").get() as { n: number }).n, 2);
   } finally { globalThis.fetch = real; }
 });
 

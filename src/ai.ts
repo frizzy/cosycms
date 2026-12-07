@@ -29,10 +29,10 @@ export async function availableActions(d1: D1Database) {
 }
 
 /** One question to a model, answered with text. Plain error messages: they're shown to editors. */
-export async function complete(conn: Connection, apiKey: string | undefined, system: string, user: string, image?: { mime: string; base64: string }): Promise<string> {
+export async function complete(conn: Connection, apiKey: string | undefined, system: string, user: string, image?: { mime: string; base64: string }, history: { role: "user" | "assistant"; content: string }[] = []): Promise<string> {
   const base = baseOf(conn), json = (body: unknown, headers: Record<string, string>) => ({ method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(25_000) });
-  const msgs = [{ role: "system", content: system }, image && conn.provider === "ollama" ? { role: "user", content: user, images: [image.base64] } : { role: "user", content: image ? [{ type: "text", text: user }, { type: "image_url", image_url: { url: `data:${image.mime};base64,${image.base64}` } }] : user }];
-  const [url, init] = conn.provider === "anthropic" ? [`${base}/v1/messages`, json({ model: conn.model, max_tokens: 4096, system, messages: [{ role: "user", content: image ? [{ type: "image", source: { type: "base64", media_type: image.mime, data: image.base64 } }, { type: "text", text: user }] : user }] }, { "x-api-key": apiKey ?? "", "anthropic-version": "2023-06-01" })]
+  const msgs = [{ role: "system", content: system }, ...history, image && conn.provider === "ollama" ? { role: "user", content: user, images: [image.base64] } : { role: "user", content: image ? [{ type: "text", text: user }, { type: "image_url", image_url: { url: `data:${image.mime};base64,${image.base64}` } }] : user }];
+  const [url, init] = conn.provider === "anthropic" ? [`${base}/v1/messages`, json({ model: conn.model, max_tokens: 4096, system, messages: [...history, { role: "user", content: image ? [{ type: "image", source: { type: "base64", media_type: image.mime, data: image.base64 } }, { type: "text", text: user }] : user }] }, { "x-api-key": apiKey ?? "", "anthropic-version": "2023-06-01" })]
     : conn.provider === "ollama" ? [`${base}/api/chat`, json({ model: conn.model, stream: false, think: false, messages: msgs }, {})]
     : [`${base}/chat/completions`, json({ model: conn.model, messages: msgs }, apiKey ? { authorization: `Bearer ${apiKey}` } : {})];
   let res: Response;
@@ -85,4 +85,18 @@ export async function translateFields(conn: Connection, key: string | undefined,
 export async function describeImage(conn: Connection, key: string | undefined, bytes: Uint8Array, mime: string, lang: string) {
   let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return complete(conn, key, "You write alt text for images on a website. Reply with only the alt text: one plain sentence (two at most) saying what the picture shows, as you would to someone who can't see it. No 'image of' or 'picture of', no quotation marks.", `Write the alt text in ${langName(lang)}.`, { mime, base64: btoa(bin) });
+}
+
+// A conversation about a piece of text. The model puts any new wording for the whole text inside <replacement>…</replacement>; everything else is talk.
+const CHAT_RULES = `${RULES}
+You are in a conversation with the person editing the text below. Discuss it, answer their questions and make the changes they ask for. Whenever you propose new wording, put the COMPLETE replacement text (not a fragment) inside <replacement>…</replacement> and keep your comments outside the tags. When you are only discussing, don't use the tags. Be brief. The rule about replying with only the edited text applies inside the tags, not outside them.`;
+export const MAX_CHAT = 40;
+export async function chat(d1: D1Database, env: { SETTINGS_KEY?: string }, a: { text: string; field: string; collection?: string; messages: { role: "user" | "assistant"; content: string }[] }) {
+  const using = await connectionFor(d1, env, ["rewrite"]);
+  if (!using) throw new Error("Choose a model for rewriting and tidying text in Settings > Language models.");
+  const ctx = [a.field && `field "${a.field}"`, a.collection && `in the "${a.collection}" collection`].filter(Boolean).join(" ");
+  const last = a.messages[a.messages.length - 1];
+  const raw = await complete(using.conn, using.key, `${CHAT_RULES}\n\nThe text${ctx ? ` (${ctx})` : ""}:\n<<<\n${a.text}\n>>>`, last.content, undefined, a.messages.slice(0, -1));
+  const m = raw.match(/<replacement>([\s\S]*?)(?:<\/replacement>|$)/i);
+  return { raw, reply: raw.replace(/<replacement>[\s\S]*?(?:<\/replacement>|$)/gi, "").trim(), replacement: m?.[1].trim() || undefined, by: using.conn.name };
 }

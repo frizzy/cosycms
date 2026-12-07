@@ -30,7 +30,7 @@ import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts
 import type { Target } from "./targets.ts";
 import { accountRoutes, authRoutes, humanOnly, ownerOnly, requireAuth } from "./auth.ts";
 import { mcpHandler } from "./mcp.ts";
-import { BUILTIN_ACTIONS, MAX_TEXT, availableActions, connectionFor, describeImage, runAction, translateFields } from "./ai.ts";
+import { BUILTIN_ACTIONS, MAX_CHAT, MAX_TEXT, chat, availableActions, connectionFor, describeImage, runAction, translateFields } from "./ai.ts";
 import { PROVIDERS, TASKS, connectionKey, listModels, loadModels, saveModels } from "./models.ts";
 
 type Env = { Bindings: { DB: D1Database; BLOBS: R2Bucket; SETTINGS_KEY?: string; GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPO?: string; GITHUB_BRANCH?: string; GITHUB_DIR?: string; TICK_TOKEN?: string }; Variables: { user: { id: string; email: string; role: "owner" | "member"; app?: boolean; via?: string } } };
@@ -1018,13 +1018,24 @@ app.put("/settings/models", humanOnly, ownerOnly, async (c) => {
   return c.json(await loadModels(c.env.DB));
 });
 // Actions on text: what can be run (those with a model behind them), and running one. The answer is a suggestion; nothing is saved.
-app.get("/ai/actions", humanOnly, async (c) => c.json({ actions: (await availableActions(c.env.DB)).map(({ id, label }) => ({ id, label })), translate: (await connectionFor(c.env.DB, c.env, ["translate"]))?.conn.name ?? null, alt: !!(await connectionFor(c.env.DB, c.env, ["alt"])) }));
+app.get("/ai/actions", humanOnly, async (c) => c.json({ actions: (await availableActions(c.env.DB)).map(({ id, label }) => ({ id, label })), translate: (await connectionFor(c.env.DB, c.env, ["translate"]))?.conn.name ?? null, alt: !!(await connectionFor(c.env.DB, c.env, ["alt"])), chat: !!(await connectionFor(c.env.DB, c.env, ["rewrite"])) }));
 app.post("/ai/run", humanOnly, async (c) => {
   const b = z.object({ action: z.string(), text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), locale: z.string().max(20).optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: `Give some text to work on (up to ${MAX_TEXT.toLocaleString("en")} characters).` }, 400);
   try {
     const r = await runAction(c.env.DB, c.env, b.data);
     await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "ai.run", label: `${b.data.action} (${r.by})`, detail: b.data.field }); // not `log`, and no text: a suggestion changes nothing
+    return c.json(r);
+  } catch (e) { return c.json({ error: (e as Error).message }, 502); }
+});
+// A back-and-forth about a piece of text. The browser keeps the conversation and sends it all each time; nothing is stored. The answer says what the model said and, if it proposed new wording, that wording.
+app.post("/ai/chat", humanOnly, async (c) => {
+  const b = z.object({ text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(),
+    messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().min(1).max(MAX_TEXT) })).min(1).max(MAX_CHAT) }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success || b.data.messages.at(-1)!.role !== "user" || b.data.messages.reduce((n, m) => n + m.content.length, 0) > 60_000) return c.json({ error: "That conversation is too long to continue. Start a new one." }, 400);
+  try {
+    const r = await chat(c.env.DB, c.env, b.data);
+    await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "ai.run", label: `chat (${r.by})`, detail: b.data.field });
     return c.json(r);
   } catch (e) { return c.json({ error: (e as Error).message }, 502); }
 });

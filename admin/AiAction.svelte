@@ -2,6 +2,7 @@
   import { api } from "./api";
   import { store } from "./store.svelte";
   import SparkleIcon from "./SparkleIcon.svelte";
+  import AiChat from "./AiChat.svelte";
 
   // The little icon beside a text field: pick an action, see the model's suggestion next to the current text, and keep it or not.
   // Nothing is changed until "Use this".
@@ -11,17 +12,19 @@
   let open = $state(false), job = $state<{ label: string; before: string; after: string; by: string; error: string; working: boolean } | null>(null), dlg = $state<HTMLDialogElement>();
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
   $effect(() => { if (job && dlg && !dlg.open) dlg.showModal(); });
-  const ALT = { id: "alt", label: "Describe the picture" };
+  const ALT = { id: "alt", label: "Describe the picture" }, CHAT = { id: "chat", label: "Chat about this…" };
+  let talk = $state<string | null>(null); // the text a conversation is about, while one is open
   async function run(a: { id: string; label: string }) {
     open = false;
     const before = get();
+    if (a.id === CHAT.id) { if (before.trim()) talk = before; else { job = { label: a.label, before, after: "", by: "", error: "There is no text to talk about yet.", working: false }; } return; }
     job = { label: a.label, before, after: "", by: "", error: "", working: true };
     if (a.id !== ALT.id && !before.trim()) { job.error = "There is no text to work on yet."; job.working = false; return; }
     try { const r = a.id === ALT.id ? await api.aiAlt(image!) : await api.runAi({ action: a.id, text: before, field, collection }); job = { ...job, after: r.text, by: r.by, working: false }; }
     catch (e) { job = { ...job, error: (e as Error).message, working: false }; }
   }
   const accept = async () => { const t = job?.after ?? ""; job = null; await use(t); };
-  const items = $derived([...(image && store.aiAlt ? [ALT] : []), ...store.aiActions]);
+  const items = $derived([...(image && store.aiAlt ? [ALT] : []), ...store.aiActions, ...(store.aiChat ? [CHAT] : [])]);
 </script>
 
 {#if items.length}
@@ -34,6 +37,8 @@
     {/if}
   </span>
 {/if}
+
+{#if talk !== null}<AiChat text={talk} {field} {collection} onuse={async (t) => { talk = null; await use(t); }} onclose={() => (talk = null)} />{/if}
 
 {#if job}
   <dialog bind:this={dlg} use:portal aria-labelledby="ai-title" oncancel={(e) => { e.preventDefault(); if (!job?.working) job = null; }}>
