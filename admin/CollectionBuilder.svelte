@@ -6,7 +6,7 @@
   import { toast } from "./toast.svelte";
   import PlusIcon from "./PlusIcon.svelte";
   import { saveShortcut } from "./keys";
-  import { fileFieldOf, slugify, type Field } from "../src/fields";
+  import { camelKey, fileFieldOf, slugify, type Field } from "../src/fields";
   import { IMAGE_DEFAULTS } from "../src/images";
 
   let { ckey }: { ckey?: string } = $props();
@@ -80,7 +80,6 @@
   }) as Field;
 
   const canRequire = (r: Row) => r.type !== "boolean" && r.type !== "richtext";
-  const camel = (s: string) => s.replace(/[^a-zA-Z0-9]+(.)?/g, (_, c) => (c ?? "").toUpperCase()).replace(/^[^a-zA-Z]+/, "").replace(/^./, (c) => c.toLowerCase());
 
   let key = $state(existing?.key ?? ""), label = $state(existing?.label ?? "");
   let keyTouched = $state(!!existing);
@@ -222,7 +221,7 @@
       <fieldset class="fieldrow">
         <div class="cols">
           <label>Label <input bind:value={row.label} required
-            oninput={() => row.isNew && !row.touched && (row.key = camel(row.label))} /></label>
+            oninput={() => row.isNew && !row.touched && (row.key = camelKey(row.label))} /></label>
           <label>Key <input bind:value={row.key} required disabled={!row.isNew} pattern="[a-z][a-zA-Z0-9]*"
             oninput={() => (row.touched = true)} /></label>
           {#if row.isNew}

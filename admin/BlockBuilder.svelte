@@ -6,7 +6,7 @@
   import { toast } from "./toast.svelte";
   import PlusIcon from "./PlusIcon.svelte";
   import { saveShortcut } from "./keys";
-  import { fileFieldOf } from "../src/fields";
+  import { camelKey, fileFieldOf } from "../src/fields";
   import { BlockDef } from "../src/blocks";
 
   // Edits one content block: its name (the tag used in MDX), what it holds, and its properties.
@@ -15,7 +15,6 @@
 
   type Row = { uid: string; key: string; label: string; type: string; options: string; library: string; rooted: boolean; isNew: boolean; touched: boolean };
   const TYPES = [["text", "Text"], ["number", "Number"], ["boolean", "Yes / no"], ["select", "Choice"], ["images", "Images from a library"]];
-  const camel = (s: string) => s.replace(/[^a-zA-Z0-9]+(.)?/g, (_, c) => (c ?? "").toUpperCase()).replace(/^[^a-zA-Z]+/, "").replace(/^./, (c) => c.toLowerCase());
 
   let label = $state(existing?.label ?? ""), key = $state(existing?.key ?? ""), content = $state(existing?.content ?? "none");
   let keyTouched = $state(!!existing), error = $state(""), busy = $state(false);
@@ -66,7 +65,7 @@
     {#each rows as row, i (row.uid)}
       <fieldset class="fieldrow">
         <div class="cols">
-          <label>Label <input bind:value={row.label} required oninput={() => row.isNew && !row.touched && (row.key = camel(row.label))} /></label>
+          <label>Label <input bind:value={row.label} required oninput={() => row.isNew && !row.touched && (row.key = camelKey(row.label))} /></label>
           <label>Key <input bind:value={row.key} required disabled={!row.isNew} pattern="[a-z][a-zA-Z0-9]*" oninput={() => (row.touched = true)} /></label>
           <label>Type <select bind:value={row.type} disabled={!row.isNew}>{#each TYPES as [v, l]}<option value={v}>{l}</option>{/each}</select></label>
         </div>

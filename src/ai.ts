@@ -106,6 +106,7 @@ export async function runAction(d1: D1Database, env: { SETTINGS_KEY?: string; BL
   const found = (await availableActions(d1)).find((x) => x.id === a.action);
   if (!found || (found.collections.length && !found.collections.includes(a.collection ?? ""))) throw new Error("That action isn't available here. It may have been removed, or has no model assigned in Settings > Language models.");
   const ctx = [a.field && `field "${a.field}"`, a.collection && `in the "${a.collection}" collection`, a.locale && `language: ${a.locale}`].filter(Boolean).join(", ");
+  if (!found.picture && !a.text.trim()) throw new Error("There is no text to work on yet.");
   if (found.picture && !a.image) throw new Error("This entry has no picture to send.");
   const pic = found.picture ? await readImage(env.BLOBS, a.image!) : undefined;
   const page = found.page && a.context?.trim() ? `\n\nThe entry this text belongs to (background only):\n<<<\n${a.context.trim()}\n>>>` : "";
@@ -139,11 +140,6 @@ export async function translateFields(conn: Using, key: string | undefined, a: {
     out[f.key] = f.type === "richtext" ? { type: "doc", content: fromMarkdown(text, { mdx, imageComponent: f.imageComponent, blocks: a.defs.filter((d) => f.blocks?.includes(d.key)) }) } : text;
   }));
   return out;
-}
-
-/** Alt text for a picture: what it shows, in a sentence, for someone who can't see it. The model must be able to read images. */
-export async function describeImage(conn: Using, key: string | undefined, pic: { mime: string; base64: string }, lang: string, persona?: string) {
-  return complete(conn, key, "You write alt text for images on a website. Reply with only the alt text: one plain sentence (two at most) saying what the picture shows, as you would to someone who can't see it. No 'image of' or 'picture of', no quotation marks." + voice(persona), `Write the alt text in ${langName(lang)}.`, pic);
 }
 
 // A conversation about a piece of text. The model puts any new wording for the whole text inside <replacement>…</replacement>; everything else is talk.

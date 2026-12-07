@@ -574,7 +574,7 @@ test("language model actions: built in and admin-written, run through the assign
     return String(u).includes("/api/chat") ? Response.json({ message: { content: "  Fixed text.  " } }) : String(u).includes("/messages") ? Response.json({ content: [{ type: "text", text: "From Claude" }] }) : new Response("{}", { status: 500 });
   }) as never;
   try {
-    assert.deepEqual((await call("GET", "/ai/actions")).body, { actions: [], translate: null, alt: false, chat: false, imageSize: 1024 }, "nothing to run until a model is assigned");
+    assert.deepEqual((await call("GET", "/ai/actions")).body, { actions: [], translate: null, chat: false, imageSize: 1024 }, "nothing to run until a model is assigned");
     const o = { id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434" }, a = { id: "a1", name: "Claude", provider: "anthropic", baseUrl: "", apiKey: "sk-secret" };
     assert.equal((await call("PUT", "/settings/models", { connections: [o, a], tasks: { rewrite: { connection: "o1", model: "llama3.2" } }, actions: [{ id: "tone", label: "Make it playful", prompt: "Rewrite in a playful voice.", connection: "a1", model: "claude-x", collections: [], page: false, picture: false }, { id: "gone", label: "Lost", prompt: "x", connection: "zzz", model: "x", collections: [], page: false, picture: false }] })).status, 200);
     const list = (await call("GET", "/ai/actions")).body.actions as { id: string }[];
@@ -586,7 +586,7 @@ test("language model actions: built in and admin-written, run through the assign
     const t = await call("POST", "/ai/run", { action: "tone", text: "Hello" });
     assert.equal(t.body.text, "From Claude"); assert.equal(seen[1].headers["x-api-key"], "sk-secret"); assert.match(seen[1].body.messages[0].content, /playful/);
     assert.equal((await call("POST", "/ai/run", { action: "nope", text: "x" })).status, 502);
-    assert.equal((await call("POST", "/ai/run", { action: "proofread", text: "  " })).status, 400);
+    assert.equal((await call("POST", "/ai/run", { action: "proofread", text: "  " })).status, 502, "no text to work on");
     assert.equal((db.prepare("select count(*) as n from activity where action = 'ai.run'").get() as { n: number }).n, 2);
     assert.ok(!JSON.stringify(db.prepare("select * from activity where action = 'ai.run'").all()).includes("Teh kiln"), "the text isn't logged");
     // An admin-only matter: editors can't write actions, and the model's complaint reaches the editor in plain words.
@@ -613,7 +613,7 @@ test("language models translate a page, update a translation from the original's
     return Response.json({ message: { content: out } });
   }) as never;
   try {
-    await call("PUT", "/settings/models", { connections: [{ id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434" }], tasks: { translate: { connection: "o1", model: "llama3.2" }, alt: { connection: "o1", model: "llama3.2" } } });
+    await call("PUT", "/settings/models", { connections: [{ id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434" }], tasks: { translate: { connection: "o1", model: "llama3.2" } }, actions: [{ id: "alt", label: "Describe the picture", prompt: "Write alt text.", connection: "o1", model: "llama3.2", collections: [], page: false, picture: true }] });
     assert.deepEqual((await call("GET", "/ai/actions")).body.translate, "Local");
     const done = await call("POST", `/entries/${fr.id}/ai-translate`, { mode: "all" });
     assert.equal(done.status, 200, JSON.stringify(done.body));
@@ -640,8 +640,13 @@ test("language models translate a page, update a translation from the original's
     // Pictures
     const key = `media/${"b".repeat(64)}.png`;
     await env.BLOBS.put(key, new Uint8Array([1, 2, 3]), { httpMetadata: { contentType: "image/png" } });
-    assert.deepEqual((await call("POST", "/ai/alt", { image: key })).body, { text: "Un four en briques.", by: "Local · llama3.2" });
-    assert.equal((await call("POST", "/ai/alt", { image: "media/x.png" })).status, 400);
+    assert.deepEqual((await call("POST", "/ai/run", { action: "alt", text: "", field: "alt", image: key })).body, { text: "Un four en briques.", by: "Local · llama3.2" }, "a picture action needs no text");
+    assert.equal((await call("POST", "/ai/run", { action: "alt", text: "", field: "alt", image: "media/x.png" })).status, 400);
+    // Settings saved when image descriptions were a job of their own become an action.
+    db.prepare("update settings set value = ? where key = 'models.tasks'").run(JSON.stringify({ alt: { connection: "o1", model: "gemma" } }));
+    db.prepare("delete from settings where key = 'models.actions'").run();
+    const mig = (await call("GET", "/settings/models")).body;
+    assert.deepEqual(mig.tasks, {}); assert.deepEqual(mig.actions.map((x: { id: string; picture: boolean; model: string }) => [x.id, x.picture, x.model]), [["alt-text", true, "gemma"]]);
   } finally { globalThis.fetch = real; }
 });
 

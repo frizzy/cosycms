@@ -20,7 +20,6 @@ export const TASKS = [
   { key: "rewrite", label: "Rewriting and tidying text", hint: "Edits to text you select in the editor." },
   { key: "chat", label: "Chatting about text", hint: "Conversations about a selection. Uses the model for rewriting if you leave it empty." },
   { key: "summary", label: "Summaries and descriptions", hint: "Page descriptions, excerpts and similar short texts." },
-  { key: "alt", label: "Image descriptions", hint: "Alt text for images." },
 ] as const;
 
 /** The longest side, in pixels, a picture is scaled down to before it goes to a model (0: sent as it is). */
@@ -47,6 +46,8 @@ export async function loadModels(d1: D1Database) {
     const r = a.connection && typeof a.model !== "string" ? ref(a.connection) : { connection: String(a.connection ?? ""), model: a.model ?? "" };
     return { id: a.id!, label: a.label!, prompt: a.prompt!, ...r, collections: a.collections ?? [], page: a.page ?? false, picture: a.picture ?? false };
   });
+  // The old "Image descriptions" job is now an ordinary action that sends the picture.
+  if (tasks.alt) { if (!actions.some((a) => a.id === "alt-text")) actions.push({ id: "alt-text", label: "Describe the picture", prompt: "Write alt text for the attached picture: one plain sentence (two at most) saying what it shows, as you would to someone who can't see it. No 'image of' or 'picture of'. Reply with only the alt text.", ...tasks.alt, collections: [], page: false, picture: true }); delete tasks.alt; }
   return { connections: raw.map(({ model: _, ...c }) => ({ ...c, hasKey: keyName(c.id) in by })), tasks, actions, persona: by["models.persona"] ?? "", imageSize: "models.imageSize" in by ? Number(by["models.imageSize"]) : IMAGE_SIZE };
 }
 

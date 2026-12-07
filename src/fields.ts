@@ -128,6 +128,9 @@ export function entryLabel(fields: Field[], data: Record<string, unknown>, slug:
 /** A collection with an image field doubles as an image library: pickers show its entries as thumbnails. */
 export const fileFieldOf = (c: { fields: Field[] }) => c.fields.find((f) => f.type === "file");
 
+/** A field key from a label: "Page title" -> pageTitle, "SEO" -> seo, "SEO title" -> seoTitle. */
+export const camelKey = (s: string) => s.split(/[^a-zA-Z0-9]+/).filter(Boolean).map((w) => (w === w.toUpperCase() ? w.toLowerCase() : w)).map((w, i) => (i ? w[0].toUpperCase() + w.slice(1) : w)).join("").replace(/^[^a-zA-Z]+/, "").replace(/^./, (c) => c.toLowerCase());
+
 // shortcut: ASCII-only; titles in other scripts slugify to "" and need a hand-typed slug. Upgrade if that bites.
 export const slugify = (s: string) =>
   s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");

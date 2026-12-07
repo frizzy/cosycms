@@ -8,30 +8,32 @@
   // The little icon beside a text field: pick an action, see the model's suggestion next to the current text, and keep it or not.
   // Nothing is changed until "Use this".
   // `get` reads the text to work on when an action is picked (for rich text, the selection or all of it); `use` puts the suggestion in place.
-  // With `image` (an uploaded picture's key) the menu can also describe the picture, for alt text.
+  // With `image` (an uploaded picture's key) actions that send the picture use that one, for alt text.
   let { get, use, field, collection = "", image }: { get: () => string; use: (text: string) => void | Promise<void>; field: string; collection?: string; image?: string } = $props();
-  let open = $state(false), job = $state<{ label: string; before: string; after: string; by: string; error: string; working: boolean } | null>(null), dlg = $state<HTMLDialogElement>();
+  let root = $state<HTMLElement>(), open = $state(false), job = $state<{ label: string; before: string; after: string; by: string; error: string; working: boolean } | null>(null), dlg = $state<HTMLDialogElement>();
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
   $effect(() => { if (job && dlg && !dlg.open) dlg.showModal(); });
-  const ALT = { id: "alt", label: "Describe the picture" }, CHAT = { id: "chat", label: "Chat about this…" };
+  const CHAT = { id: "chat", label: "Chat about this…" };
   let talk = $state<string | null>(null), context = $state(""); // the text a conversation is about, while one is open
   async function run(a: { id: string; label: string; page?: boolean; picture?: boolean }) {
     open = false;
     const before = get();
     if (a.id === CHAT.id) { if (before.trim()) { context = store.pageContext?.() ?? ""; talk = before; } else { job = { label: a.label, before, after: "", by: "", error: "There is no text to talk about yet.", working: false }; } return; }
     job = { label: a.label, before, after: "", by: "", error: "", working: true };
-    if (a.id !== ALT.id && !before.trim()) { job.error = "There is no text to work on yet."; job.working = false; return; }
-    const pic = a.picture ? store.pageImage?.() : undefined;
+    if (!a.picture && !before.trim()) { job.error = "There is no text to work on yet."; job.working = false; return; }
+    const pic = a.picture ? image ?? store.pageImage?.() : undefined;
     if (a.picture && !pic) { job.error = "This entry has no picture to send."; job.working = false; return; }
-    try { const r = a.id === ALT.id ? await api.aiAlt(await pictureForModel(image!, store.aiImageSize)) : await api.runAi({ action: a.id, text: before, field, collection, context: a.page ? store.pageContext?.() : undefined, image: pic ? await pictureForModel(pic, store.aiImageSize) : undefined }); job = { ...job, after: r.text, by: r.by, working: false }; }
+    try { const r = await api.runAi({ action: a.id, text: before, field, collection, context: a.page ? store.pageContext?.() : undefined, image: pic ? await pictureForModel(pic, store.aiImageSize) : undefined }); job = { ...job, after: r.text, by: r.by, working: false }; }
     catch (e) { job = { ...job, error: (e as Error).message, working: false }; }
   }
   const accept = async () => { const t = job?.after ?? ""; job = null; await use(t); };
-  const items = $derived([...(image && store.aiAlt ? [ALT] : []), ...store.aiActions.filter((a) => !a.collections.length || a.collections.includes(collection)), ...(store.aiChat ? [CHAT] : [])]);
+  const items = $derived([...store.aiActions.filter((a) => !a.collections.length || a.collections.includes(collection)), ...(store.aiChat ? [CHAT] : [])]);
 </script>
 
+<svelte:window onpointerdown={(e) => open && root && !root.contains(e.target as Node) && (open = false)} />
+
 {#if items.length}
-  <span class="ai">
+  <span class="ai" bind:this={root}>
     <button type="button" class="icon-btn quiet" aria-label="Edit {field} with a language model" aria-expanded={open} onclick={() => (open = !open)} onkeydown={(e) => e.key === "Escape" && (open = false)}><SparkleIcon /></button>
     {#if open}
       <ul role="menu" class="menu-pop ai-pop">
@@ -62,6 +64,7 @@
 <style>
   .ai { position:relative; display:inline-flex; }
   :global(.lblrow) .ai { margin-left:auto; }
+  :global(.inbox) .ai { position:absolute; right:.3rem; top:50%; transform:translateY(-50%); }
   .ai .icon-btn { width:1.8rem; height:1.8rem; }
   .ai-pop { left:auto; right:0; top:auto; bottom:100%; margin:0 0 .25rem; white-space:nowrap; }
   .ai-pop button { display:block; width:100%; text-align:left; border-color:transparent; background:transparent; color:inherit; font-weight:500; padding:.4rem .6rem; }
