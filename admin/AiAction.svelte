@@ -13,11 +13,11 @@
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
   $effect(() => { if (job && dlg && !dlg.open) dlg.showModal(); });
   const ALT = { id: "alt", label: "Describe the picture" }, CHAT = { id: "chat", label: "Chat about this…" };
-  let talk = $state<string | null>(null); // the text a conversation is about, while one is open
+  let talk = $state<string | null>(null), context = $state(""); // the text a conversation is about, while one is open
   async function run(a: { id: string; label: string }) {
     open = false;
     const before = get();
-    if (a.id === CHAT.id) { if (before.trim()) talk = before; else { job = { label: a.label, before, after: "", by: "", error: "There is no text to talk about yet.", working: false }; } return; }
+    if (a.id === CHAT.id) { if (before.trim()) { context = store.pageContext?.() ?? ""; talk = before; } else { job = { label: a.label, before, after: "", by: "", error: "There is no text to talk about yet.", working: false }; } return; }
     job = { label: a.label, before, after: "", by: "", error: "", working: true };
     if (a.id !== ALT.id && !before.trim()) { job.error = "There is no text to work on yet."; job.working = false; return; }
     try { const r = a.id === ALT.id ? await api.aiAlt(image!) : await api.runAi({ action: a.id, text: before, field, collection }); job = { ...job, after: r.text, by: r.by, working: false }; }
@@ -38,7 +38,7 @@
   </span>
 {/if}
 
-{#if talk !== null}<AiChat text={talk} {field} {collection} onuse={async (t) => { talk = null; await use(t); }} onclose={() => (talk = null)} />{/if}
+{#if talk !== null}<AiChat text={talk} {field} {collection} {context} onuse={async (t) => { talk = null; await use(t); }} onclose={() => (talk = null)} />{/if}
 
 {#if job}
   <dialog bind:this={dlg} use:portal aria-labelledby="ai-title" oncancel={(e) => { e.preventDefault(); if (!job?.working) job = null; }}>

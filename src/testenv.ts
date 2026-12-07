@@ -48,7 +48,8 @@ export function testEnv() {
       body: body === undefined ? undefined : JSON.stringify(body),
     }), env, { waitUntil() {}, passThroughOnException() {} } as never);
     const text = await res.text();
-    return { status: res.status, body: text ? JSON.parse(text) : null };
+    // a streamed answer is one JSON object per line: it comes back as { lines }
+    return { status: res.status, body: !text ? null : (() => { try { return JSON.parse(text); } catch { return { lines: text.trim().split("\n").map((l) => JSON.parse(l)) }; } })() };
   }
   /** A request the way the host's scripts make it: with the tick token, not a session. */
   async function script(method: string, path: string, body?: unknown) {

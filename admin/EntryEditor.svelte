@@ -16,6 +16,7 @@
   import { saveShortcut } from "./keys";
   import FieldInput from "./FieldInput.svelte";
   import { entryStats } from "../src/stats";
+  import { pageSummary } from "../src/aichat";
   import GearIcon from "./GearIcon.svelte";
   import PreviewDialog from "./PreviewDialog.svelte";
   import LiveIcon from "./LiveIcon.svelte";
@@ -163,6 +164,8 @@
     } catch (e) { error = (e as Error).message; }
     working = "";
   }
+  // What a chat with the model is told about the page: the other fields, as they are now.
+  $effect(() => { store.pageContext = () => `${c.label}${locale ? ` (${langName(locale)})` : ""}\n${pageSummary(c.fields, data)}`; return () => { store.pageContext = undefined; }; });
   // The picture of an image library entry, so its alt text can be written by a model that looks at it.
   const imageKey = $derived.by(() => { const ff = fileFieldOf(c); return ff ? (data[ff.key] as { key?: string } | undefined)?.key : undefined; });
   let liveSlug = $state<string | undefined>();

@@ -9,7 +9,7 @@ export type SavedView = { name: string; q: string; filter: string; locale: strin
 export type Locales = { default: string; list: string[] } | null; // the site's languages; null = none set up
 export type ModelConnection = { id: string; name: string; provider: string; baseUrl: string; model: string; hasKey?: boolean };
 export type AiAction = { id: string; label: string; prompt: string; connection: string };
-export type ModelSettings = { connections: ModelConnection[]; tasks: Record<string, string>; actions: AiAction[]; builtinActions: { id: string; label: string; prompt: string }[]; providers: Record<string, { label: string; base: string; needsKey: boolean }>; taskList: { key: string; label: string; hint: string }[] };
+export type ModelSettings = { connections: ModelConnection[]; tasks: Record<string, string>; actions: AiAction[]; persona: string; builtinActions: { id: string; label: string; prompt: string }[]; providers: Record<string, { label: string; base: string; needsKey: boolean }>; taskList: { key: string; label: string; hint: string }[] };
 export type Translation = { id: string; locale: string; slug: string; status: "draft" | "published"; pending: boolean; behind: boolean }; // behind: the default language's version was saved after this one
 export type Entry = {
   id: string; collection: string; slug: string;
@@ -122,9 +122,29 @@ export const api = {
   saveLocales: (l: Locales) => call<Locales>("/settings/languages", { method: "PUT", body: JSON.stringify(l) }),
   translations: (id: string) => call<Translation[]>(`/entries/${id}/translations`),
   models: () => call<ModelSettings>("/settings/models"),
-  saveModels: (b: { connections: (ModelConnection & { apiKey?: string })[]; tasks: Record<string, string>; actions: AiAction[] }) => call<Pick<ModelSettings, "connections" | "tasks" | "actions">>("/settings/models", { method: "PUT", body: JSON.stringify({ ...b, connections: b.connections.map(({ hasKey: _, ...c }) => c) }) }),
+  saveModels: (b: { connections: (ModelConnection & { apiKey?: string })[]; tasks: Record<string, string>; actions: AiAction[]; persona: string }) => call<Pick<ModelSettings, "connections" | "tasks" | "actions" | "persona">>("/settings/models", { method: "PUT", body: JSON.stringify({ ...b, connections: b.connections.map(({ hasKey: _, ...c }) => c) }) }),
   aiActions: () => call<{ actions: { id: string; label: string }[]; translate: string | null; alt: boolean; chat: boolean }>("/ai/actions"),
-  aiChat: (b: { text: string; field: string; collection?: string; messages: { role: "user" | "assistant"; content: string }[] }) => call<{ raw: string; reply: string; replacement?: string; by: string }>("/ai/chat", { method: "POST", body: JSON.stringify(b) }),
+  // The answer arrives line by line; onText gets everything written so far. Resolves with the finished answer.
+  aiChat: async (b: { text: string; field: string; collection?: string; context?: string; messages: { role: "user" | "assistant"; content: string }[] }, onText: (raw: string) => void) => {
+    const res = await fetch("/api/ai/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+    if (res.status === 401) hooks.unauthorized();
+    if (!res.ok || !res.body) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `Request failed (${res.status})`);
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    let buf = "", raw = "", end: { raw: string; reply: string; replacement?: string; by: string } | undefined;
+    const take = (line: string) => {
+      if (!line.trim()) return;
+      const e = JSON.parse(line) as { t: string; text?: string; error?: string; raw: string; reply: string; replacement?: string; by: string };
+      if (e.t === "delta") { raw += e.text; onText(raw); } else if (e.t === "error") throw new Error(e.error); else end = e;
+    };
+    for (;;) {
+      const { value, done } = await reader.read();
+      buf += dec.decode(value, { stream: !done });
+      const lines = buf.split("\n"); buf = done ? "" : lines.pop()!;
+      lines.forEach(take); if (done) break;
+    }
+    if (!end) throw new Error("The answer was cut off. Try again.");
+    return end;
+  },
   aiAlt: (key: string) => call<{ text: string; by: string }>("/ai/alt", { method: "POST", body: JSON.stringify({ key }) }),
   aiTranslate: (id: string, mode: "all" | "changes") => call<Entry & { updated: string[] }>(`/entries/${id}/ai-translate`, { method: "POST", body: JSON.stringify({ mode }) }),
   runAi: (b: { action: string; text: string; field: string; collection?: string }) => call<{ text: string; by: string }>("/ai/run", { method: "POST", body: JSON.stringify(b) }),

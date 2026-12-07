@@ -4,7 +4,7 @@ import type { Field } from "./fields.ts";
 export const WORDS_PER_MINUTE = 200; // a typical adult reading pace
 
 type Node = { type?: string; text?: string; content?: Node[] };
-const textOf = (n: Node): string => (n.type === "text" ? n.text ?? "" : (n.content ?? []).map(textOf).join(n.content?.some((c) => c.type === "text") ? "" : " ") + " ");
+export const textOf = (n: Node): string => (n.type === "text" ? n.text ?? "" : (n.content ?? []).map(textOf).join(n.content?.some((c) => c.type === "text") ? "" : " ") + " ");
 
 /** shortcut: words are runs of non-space characters, so Chinese, Japanese and Thai count as one word per run; revisit if a site is written in them. */
 export const countWords = (v: unknown) => {

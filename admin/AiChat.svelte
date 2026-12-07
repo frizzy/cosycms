@@ -1,10 +1,11 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { api } from "./api";
+  import { splitReply } from "../src/aichat";
 
   // A conversation about a piece of text. The model may propose new wording at any point; it shows as a suggestion with "Use this",
   // and only the latest one can be used. Nothing is kept once the dialog closes, and nothing changes in the field until "Use this".
-  let { text, field, collection = "", onuse, onclose }: { text: string; field: string; collection?: string; onuse: (text: string) => void | Promise<void>; onclose: () => void } = $props();
+  let { text, field, collection = "", context = "", onuse, onclose }: { text: string; field: string; collection?: string; context?: string; onuse: (text: string) => void | Promise<void>; onclose: () => void } = $props();
   type Turn = { role: "user" | "assistant"; raw: string; shown: string; replacement?: string };
   let turns = $state<Turn[]>([]), draft = $state(""), working = $state(false), error = $state(""), by = $state(""), dlg = $state<HTMLDialogElement>(), log = $state<HTMLElement>(), input = $state<HTMLTextAreaElement>();
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
@@ -17,8 +18,10 @@
     const next: Turn[] = [...turns, { role: "user", raw: say, shown: say }];
     turns = next; draft = "";
     await tick(); log?.scrollTo({ top: log.scrollHeight });
+    // The answer is shown as it is written; the talk and any proposed wording are told apart on the way.
+    const live = (raw: string) => { turns = [...next, { role: "assistant", raw, ...(({ reply, replacement }) => ({ shown: reply, replacement }))(splitReply(raw)) }]; log?.scrollTo({ top: log.scrollHeight }); };
     try {
-      const r = await api.aiChat({ text, field, collection, messages: next.map((t) => ({ role: t.role, content: t.raw })) });
+      const r = await api.aiChat({ text, field, collection, context, messages: next.map((t) => ({ role: t.role, content: t.raw })) }, live);
       by = r.by; turns = [...next, { role: "assistant", raw: r.raw, shown: r.reply, replacement: r.replacement }];
     } catch (e) { error = (e as Error).message; turns = next.slice(0, -1); draft = say; } // the question goes back in the box to try again
     working = false;
@@ -43,12 +46,12 @@
           <div class="chat-sugg" class:old={i !== latest}>
             <small class="muted">Suggested text</small>
             <div class="chg"><div class="add">{t.replacement}</div></div>
-            {#if i === latest}<button type="button" onclick={() => onuse(t.replacement!)}>Use this</button>{:else}<small class="muted">Earlier suggestion</small>{/if}
+            {#if i === latest}<button type="button" disabled={working} onclick={() => onuse(t.replacement!)}>Use this</button>{:else}<small class="muted">Earlier suggestion</small>{/if}
           </div>
         {/if}
       {/if}
     {/each}
-    {#if working}<p class="bot muted" role="status">{by || "The model"} is thinking…</p>{/if}
+    {#if working && turns.at(-1)?.role === "user"}<p class="bot muted" role="status">{by || "The model"} is thinking…</p>{/if}
   </div>
   {#if error}<p class="error">{error}</p>{/if}
   <div class="chat-box">

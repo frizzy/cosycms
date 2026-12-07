@@ -34,7 +34,7 @@ export async function loadModels(d1: D1Database) {
   const connections: Connection[] = by["models.list"] ? JSON.parse(by["models.list"]) : [];
   const tasks: Record<string, string> = by["models.tasks"] ? JSON.parse(by["models.tasks"]) : {};
   const actions: ActionDef[] = by["models.actions"] ? JSON.parse(by["models.actions"]) : [];
-  return { connections: connections.map((c) => ({ ...c, hasKey: keyName(c.id) in by })), tasks, actions };
+  return { connections: connections.map((c) => ({ ...c, hasKey: keyName(c.id) in by })), tasks, actions, persona: by["models.persona"] ?? "" };
 }
 
 /** A saved connection's API key, for whatever will call the model. */
@@ -47,7 +47,7 @@ export async function connectionKey(d1: D1Database, env: Env, id: string) {
 }
 
 /** Replaces the list. A connection sent without `apiKey` keeps the key it has; dropped connections lose theirs and their assignments. */
-export async function saveModels(d1: D1Database, env: Env, input: { connections: (Connection & { apiKey?: string })[]; tasks: Record<string, string>; actions?: ActionDef[] }) {
+export async function saveModels(d1: D1Database, env: Env, input: { connections: (Connection & { apiKey?: string })[]; tasks: Record<string, string>; actions?: ActionDef[]; persona?: string }) {
   const db = drizzle(d1), was = await loadModels(d1), put = (key: string, value: string) => db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
   const ids = new Set(input.connections.map((c) => c.id));
   if (ids.size !== input.connections.length) throw new Error("Two connections have the same id.");
@@ -66,6 +66,7 @@ export async function saveModels(d1: D1Database, env: Env, input: { connections:
     if (new Set(input.actions.map((a) => a.id)).size !== input.actions.length) throw new Error("Two actions have the same id.");
     await put("models.actions", JSON.stringify(input.actions.map((a) => ({ ...a, connection: ids.has(a.connection) ? a.connection : "" }))));
   }
+  if (input.persona !== undefined) await put("models.persona", input.persona.trim());
   await put("models.list", JSON.stringify(input.connections.map(({ apiKey: _, ...c }) => c)));
   await put("models.tasks", JSON.stringify(tasks));
 }

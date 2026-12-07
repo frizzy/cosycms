@@ -7,9 +7,9 @@
   // Connections to language models, and which one is used for which job. Nothing calls a model yet; this is where they are set up.
   // A key is typed once and never shown again: an empty key box on a saved connection keeps the key it has.
   type Row = ModelConnection & { apiKey: string; models: string[]; tested: string; testing: boolean };
-  let info = $state<Pick<ModelSettings, "providers" | "taskList" | "builtinActions"> | null>(null), rows = $state<Row[]>([]), tasks = $state<Record<string, string>>({}), actions = $state<AiAction[]>([]), error = $state(""), saving = $state(false);
+  let info = $state<Pick<ModelSettings, "providers" | "taskList" | "builtinActions"> | null>(null), rows = $state<Row[]>([]), tasks = $state<Record<string, string>>({}), actions = $state<AiAction[]>([]), persona = $state(""), error = $state(""), saving = $state(false);
   const row = (c: ModelConnection): Row => ({ ...c, apiKey: "", models: [], tested: "", testing: false });
-  $effect(() => { api.models().then((m) => { info = m; rows = m.connections.map(row); tasks = m.tasks; actions = m.actions; }, (e) => (error = e.message)); });
+  $effect(() => { api.models().then((m) => { info = m; rows = m.connections.map(row); tasks = m.tasks; actions = m.actions; persona = m.persona; }, (e) => (error = e.message)); });
 
   const base = (r: Row) => info?.providers[r.provider]?.base ?? "";
   function add() {
@@ -32,8 +32,8 @@
   async function save() {
     error = ""; saving = true;
     try {
-      const m = await api.saveModels({ connections: rows.map(({ models: _m, tested: _t, testing: _g, apiKey, ...c }) => ({ ...c, apiKey: apiKey || undefined })), tasks, actions });
-      rows = m.connections.map(row); tasks = m.tasks; actions = m.actions; refreshCollections(); toast("Saved");
+      const m = await api.saveModels({ connections: rows.map(({ models: _m, tested: _t, testing: _g, apiKey, ...c }) => ({ ...c, apiKey: apiKey || undefined })), tasks, actions, persona });
+      rows = m.connections.map(row); tasks = m.tasks; actions = m.actions; persona = m.persona; refreshCollections(); toast("Saved");
     } catch (e) { error = (e as Error).message; }
     saving = false;
   }
@@ -81,6 +81,10 @@
         </select>
       </label>
     {/each}
+    <h2>About your site</h2>
+    <label>Voice and background <small class="muted">(sent with every request, so the model writes like your site)</small>
+      <textarea rows="5" bind:value={persona} maxlength="2000" placeholder="We're a small pottery studio. Friendly and plain: short sentences, no hype. We say &quot;fired&quot;, not &quot;baked&quot;. Our customers are hobbyists."></textarea>
+    </label>
     <h2>Actions on text</h2>
     <p class="muted">Text and textarea fields get a small icon with these actions. Each one shows a suggestion that the editor keeps or discards. The built-in ones use the model for rewriting and tidying text, and an action only appears if it has a model.</p>
     <ul class="builtin">{#each info.builtinActions as a (a.id)}<li><strong>{a.label}</strong> <small class="muted">{a.prompt}</small></li>{/each}</ul>

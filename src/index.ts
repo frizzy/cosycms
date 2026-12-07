@@ -30,7 +30,7 @@ import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts
 import type { Target } from "./targets.ts";
 import { accountRoutes, authRoutes, humanOnly, ownerOnly, requireAuth } from "./auth.ts";
 import { mcpHandler } from "./mcp.ts";
-import { BUILTIN_ACTIONS, MAX_CHAT, MAX_TEXT, chat, availableActions, connectionFor, describeImage, runAction, translateFields } from "./ai.ts";
+import { BUILTIN_ACTIONS, MAX_CHAT, MAX_TEXT, chatStream, splitReply, availableActions, connectionFor, describeImage, runAction, translateFields } from "./ai.ts";
 import { PROVIDERS, TASKS, connectionKey, listModels, loadModels, saveModels } from "./models.ts";
 
 type Env = { Bindings: { DB: D1Database; BLOBS: R2Bucket; SETTINGS_KEY?: string; GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPO?: string; GITHUB_BRANCH?: string; GITHUB_DIR?: string; TICK_TOKEN?: string }; Variables: { user: { id: string; email: string; role: "owner" | "member"; app?: boolean; via?: string } } };
@@ -609,7 +609,7 @@ app.post("/entries/:id/ai-translate", humanOnly, async (c) => {
   const before = body.data.mode === "changes" ? await originalThen(c, row, orig) : undefined;
   if (body.data.mode === "changes" && !before) return c.json({ ...(await attach(c, [shape(row)]))[0], updated: [] });
   let out: Record<string, unknown>;
-  try { out = await translateFields(using.conn, using.key, { fields: col.fields, format: col.format, defs: await blocksOf(c, [...new Set(col.fields.flatMap((f) => (f.type === "richtext" ? f.blocks ?? [] : [])))]), from: orig.data, mine: row.data, locale: row.locale, before }); }
+  try { out = await translateFields(using.conn, using.key, { fields: col.fields, format: col.format, defs: await blocksOf(c, [...new Set(col.fields.flatMap((f) => (f.type === "richtext" ? f.blocks ?? [] : [])))]), from: orig.data, mine: row.data, locale: row.locale, before, persona: using.persona }); }
   catch (e) { return c.json({ error: (e as Error).message }, 502); }
   const updated = Object.keys(out);
   if (!updated.length) return c.json({ ...(await attach(c, [shape(row)]))[0], updated });
@@ -1007,6 +1007,7 @@ const ModelSettings = z.object({
     baseUrl: z.union([z.literal(""), z.url({ protocol: /^https?$/ })]), model: z.string().trim().min(1).max(100), apiKey: z.string().trim().max(500).optional(),
   })).max(20),
   tasks: z.record(z.string(), z.string()),
+  persona: z.string().max(2000).optional(),
   actions: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9-]{1,40}$/), label: z.string().trim().min(1).max(60), prompt: z.string().trim().min(1).max(2000), connection: z.string() })).max(30).optional(),
 });
 app.get("/settings/models", humanOnly, ownerOnly, async (c) => c.json({ ...(await loadModels(c.env.DB)), providers: PROVIDERS, taskList: TASKS, builtinActions: BUILTIN_ACTIONS }));
@@ -1028,16 +1029,27 @@ app.post("/ai/run", humanOnly, async (c) => {
     return c.json(r);
   } catch (e) { return c.json({ error: (e as Error).message }, 502); }
 });
-// A back-and-forth about a piece of text. The browser keeps the conversation and sends it all each time; nothing is stored. The answer says what the model said and, if it proposed new wording, that wording.
+// A back-and-forth about a piece of text. The browser keeps the conversation and sends it all each time; nothing is stored. The answer streams back as
+// lines of JSON: {t:"delta",text} while the model writes, then {t:"done",raw,reply,replacement,by} (or {t:"error",error}).
 app.post("/ai/chat", humanOnly, async (c) => {
-  const b = z.object({ text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(),
+  const b = z.object({ text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), context: z.string().max(6000).optional(),
     messages: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().min(1).max(MAX_TEXT) })).min(1).max(MAX_CHAT) }).safeParse(await c.req.json().catch(() => null));
   if (!b.success || b.data.messages.at(-1)!.role !== "user" || b.data.messages.reduce((n, m) => n + m.content.length, 0) > 60_000) return c.json({ error: "That conversation is too long to continue. Start a new one." }, 400);
-  try {
-    const r = await chat(c.env.DB, c.env, b.data);
-    await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "ai.run", label: `chat (${r.by})`, detail: b.data.field });
-    return c.json(r);
-  } catch (e) { return c.json({ error: (e as Error).message }, 502); }
+  let opened;
+  try { opened = await chatStream(c.env.DB, c.env, b.data); } catch (e) { return c.json({ error: (e as Error).message }, 502); }
+  const who = { email: c.get("user").email, via: c.get("user").via }, enc = new TextEncoder(), line = (o: unknown) => enc.encode(JSON.stringify(o) + "\n");
+  const body = new ReadableStream({ async start(ctl) {
+    let raw = "";
+    try {
+      for await (const t of opened.pieces) { raw += t; ctl.enqueue(line({ t: "delta", text: t })); }
+      if (!raw.trim()) throw new Error(`${opened.by} sent back nothing. Try again.`);
+      raw = raw.trim();
+      ctl.enqueue(line({ t: "done", raw, ...splitReply(raw), by: opened.by }));
+      await logActivity(c.env.DB, who, { action: "ai.run", label: `chat (${opened.by})`, detail: b.data.field });
+    } catch (e) { ctl.enqueue(line({ t: "error", error: (e as Error).message })); }
+    ctl.close();
+  } });
+  return new Response(body, { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
 });
 // Alt text for an uploaded picture (by its storage key), written by the model given the image job. A suggestion: nothing is saved.
 app.post("/ai/alt", humanOnly, async (c) => {
@@ -1049,7 +1061,7 @@ app.post("/ai/alt", humanOnly, async (c) => {
   if (!o) return c.json({ error: "That picture isn't there any more." }, 404);
   if (o.size > 5 * 1024 * 1024) return c.json({ error: "That picture is too big to send to a model (over 5 MB). Optimise it first." }, 400);
   try {
-    const text = await describeImage(using.conn, using.key, new Uint8Array(await new Response(o.body).arrayBuffer()), o.contentType, (await loadLocales(c.env.DB))?.default ?? "en");
+    const text = await describeImage(using.conn, using.key, new Uint8Array(await new Response(o.body).arrayBuffer()), o.contentType, (await loadLocales(c.env.DB))?.default ?? "en", using.persona);
     await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "ai.run", label: `alt text (${using.conn.name})` });
     return c.json({ text, by: using.conn.name });
   } catch (e) { return c.json({ error: (e as Error).message }, 502); }

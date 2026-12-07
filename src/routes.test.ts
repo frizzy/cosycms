@@ -639,26 +639,38 @@ test("language models translate a page, update a translation from the original's
   } finally { globalThis.fetch = real; }
 });
 
-test("language model chat: the conversation is sent each time, a proposed replacement is separated from the talk, nothing is saved", async () => {
-  const { call, db } = await setup(), real = globalThis.fetch, seen: { messages: { role: string; content: string }[] }[] = [];
+test("language model chat: streams in pieces, the conversation and the page are sent each time, a proposed replacement is separated from the talk, the site's voice is included, nothing is saved", async () => {
+  const { call, db } = await setup(), real = globalThis.fetch, seen: { messages: { role: string; content: string }[]; stream: boolean }[] = [];
+  const stream = (...parts: string[]) => new Response(parts.map((p) => JSON.stringify({ message: { content: p } }) + "\n").join("") + '{"done":true}\n');
   globalThis.fetch = (async (_u: string, o?: { body?: string }) => {
     const b = JSON.parse(o?.body ?? "{}"); seen.push(b);
-    return Response.json({ message: { content: seen.length === 1 ? "It's a bit long. How about this?\n<replacement>Hot inside.</replacement>" : "Because it said the same twice." } });
+    return seen.length === 1 ? stream("It's a bit long. ", "How about this?\n<replace", "ment>Hot inside.</replacement>") : stream("Because it said ", "the same twice.");
   }) as never;
   try {
-    const body = { text: "It is hot inside, it is really hot inside.", field: "body", collection: "posts" };
+    const body = { text: "It is hot inside, it is really hot inside.", field: "body", collection: "posts", context: "Title: The kiln\nDescription: Firing pots" };
     assert.equal((await call("POST", "/ai/chat", { ...body, messages: [{ role: "user", content: "shorter?" }] })).status, 502, "no model yet");
-    await call("PUT", "/settings/models", { connections: [{ id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434", model: "llama3.2" }], tasks: { rewrite: "o1" } });
+    await call("PUT", "/settings/models", { connections: [{ id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434", model: "llama3.2" }], tasks: { rewrite: "o1" }, persona: "A friendly pottery studio. Plain words, no hype." });
     assert.equal((await call("GET", "/ai/actions")).body.chat, true);
     const first = await call("POST", "/ai/chat", { ...body, messages: [{ role: "user", content: "Make it shorter" }] });
     assert.equal(first.status, 200, JSON.stringify(first.body));
-    assert.deepEqual([first.body.reply, first.body.replacement, first.body.by], ["It's a bit long. How about this?", "Hot inside.", "Local"]);
-    assert.match(seen[0].messages[0].content, /It is hot inside, it is really hot inside\./); assert.match(seen[0].messages[0].content, /field "body"/);
-    const second = await call("POST", "/ai/chat", { ...body, messages: [{ role: "user", content: "Make it shorter" }, { role: "assistant", content: first.body.raw }, { role: "user", content: "Why did you cut it?" }] });
-    assert.deepEqual([second.body.reply, second.body.replacement], ["Because it said the same twice.", undefined]);
+    const lines = first.body.lines as { t: string; text?: string; raw?: string; reply?: string; replacement?: string; by?: string }[];
+    assert.equal(lines.filter((l) => l.t === "delta").length, 3, "the answer arrives in pieces");
+    const done = lines.at(-1)!;
+    assert.deepEqual([done.t, done.reply, done.replacement, done.by], ["done", "It's a bit long. How about this?", "Hot inside.", "Local"]);
+    const sys = seen[0].messages[0].content;
+    assert.ok(seen[0].stream); assert.match(sys, /It is hot inside, it is really hot inside\./); assert.match(sys, /field "body"/); assert.match(sys, /Description: Firing pots/); assert.match(sys, /friendly pottery studio/);
+    const second = await call("POST", "/ai/chat", { ...body, messages: [{ role: "user", content: "Make it shorter" }, { role: "assistant", content: done.raw }, { role: "user", content: "Why did you cut it?" }] });
+    const d2 = second.body.lines.at(-1);
+    assert.deepEqual([d2.reply, d2.replacement], ["Because it said the same twice.", undefined]);
     assert.deepEqual(seen[1].messages.slice(1).map((m) => m.role), ["user", "assistant", "user"], "the whole conversation goes each time");
     assert.equal((await call("POST", "/ai/chat", { ...body, messages: [{ role: "user", content: "a" }, { role: "assistant", content: "b" }] })).status, 400, "it has to end with the person's turn");
     assert.equal((db.prepare("select count(*) as n from activity where action = 'ai.run'").get() as { n: number }).n, 2);
+    // The voice goes to the one-shot actions too, and a model that stops mid-answer is said so.
+    await call("POST", "/ai/run", { action: "proofread", text: "Teh kiln" });
+    assert.match(seen[2].messages[0].content, /friendly pottery studio/);
+    globalThis.fetch = (async () => new Response('{"message":{"content":"Half"}}\n{"error":"model crashed"}\n')) as never;
+    const cut = (await call("POST", "/ai/chat", { ...body, messages: [{ role: "user", content: "again" }] })).body.lines;
+    assert.deepEqual([cut.at(-1).t, cut.at(-1).error], ["error", "Local stopped: model crashed."]);
   } finally { globalThis.fetch = real; }
 });
 
