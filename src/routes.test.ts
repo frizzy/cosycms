@@ -792,6 +792,15 @@ test("new entry chat: the collection's fields and templates are sent, the draft 
     // Continuing: what the form already holds goes in (rich text as Markdown), and the model is told to build on it.
     await call("POST", "/ai/draft", { collection: "docs", current: { title: "Kiln", body: { type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Why" }] }, { type: "paragraph", content: [{ type: "text", text: "Hot inside." }] }] } }, messages: msgs("Add a part about cost") });
     assert.match(seen.at(-1)!.messages[0].content, /already has content[\s\S]*title:\nKiln[\s\S]*body:\n## Why\n\nHot inside\./);
+    // Small models write raw line breaks in the JSON; that still reads. Hopeless JSON is reported, not silently dropped.
+    const keep = globalThis.fetch, reply = (raw: string) => { globalThis.fetch = (async () => stream(raw)) as never; };
+    reply('Here:\n<draft>```json\n{"title": "Two\nlines", "kind": "guide",}\n```</draft>');
+    const lax = (await call("POST", "/ai/draft", { collection: "docs", messages: msgs("go") })).body.lines.at(-1);
+    assert.equal(lax.draft.data.title, "Two\nlines"); assert.equal(lax.draft.data.kind, "guide"); assert.ok(!lax.unreadable);
+    reply("Here:\n<draft>{not json at all</draft>");
+    const bad = (await call("POST", "/ai/draft", { collection: "docs", messages: msgs("go") })).body.lines.at(-1);
+    assert.equal(bad.draft, undefined); assert.equal(bad.unreadable, true);
+    globalThis.fetch = keep;
     // A picture the draft leaves out is put back at the end.
     const pic = { type: "libraryImage", attrs: { entry: "e1", alt: "Kiln" } };
     const kept = (await call("POST", "/ai/draft", { collection: "docs", current: { body: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Hot." }] }, pic] } }, messages: msgs("hi", "ok", "go") })).body.lines.at(-1).draft.data.body.content;

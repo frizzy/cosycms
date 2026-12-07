@@ -1095,7 +1095,7 @@ app.post("/ai/draft", humanOnly, async (c) => {
   const defs = await blocksOf(c, [...new Set(col.fields.flatMap((f) => (f.type === "richtext" ? f.blocks ?? [] : [])))]);
   let opened;
   try { opened = await draftStream(c.env.DB, c.env, { col, defs, templates: await db(c).select().from(templates), context: b.data.context, messages: b.data.messages, start: b.data.start, current: b.data.current }); } catch (e) { return c.json({ error: (e as Error).message }, 502); }
-  return answerStream(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, opened, { label: "new entry chat", detail: col.key }, (raw) => { const s = splitDraft(raw); return { reply: s.reply, draft: parseDraft(s.draft, col, defs, b.data.current) }; });
+  return answerStream(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, opened, { label: "new entry chat", detail: col.key }, (raw) => { const s = splitDraft(raw); const draft = parseDraft(s.draft, col, defs, b.data.current); return { reply: s.reply, draft, ...(s.draft && !draft && !s.writing ? { unreadable: true } : {}) }; });
 });
 // Tries a connection (saved, or as typed in the form) and returns the models it offers.
 app.post("/settings/models/test", humanOnly, ownerOnly, async (c) => {

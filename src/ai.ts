@@ -179,7 +179,7 @@ export async function draftStream(d1: D1Database, env: { SETTINGS_KEY?: string }
     try { t = f.type === "richtext" ? (v && typeof v === "object" ? mdOf(f, v, mdx, a.defs) : "") : [v].flat().filter(Boolean).join(", "); } catch { /* an unreadable value counts as empty */ }
     return t.trim() ? [`${f.key}:\n${t.trim().slice(0, 4000)}`] : [];
   });
-  const have = cur.length ? `\n\nThe form already has content (each field's key, then its value). Treat it as the starting point, not a blank page: keep what is there unless they ask to change it, fill the gaps, and keep its structure. Say in a sentence what you see, then ask at most one question, or draft straight away when it is clear what is missing. Image lines like ![alt](cosy:entry/<id>) and components such as <Figure …/> stay exactly as written and in place. Your draft includes the content you keep.\n<<<\n${cur.join("\n\n")}\n>>>`
+  const have = cur.length ? `\n\nThe form already has content (each field's key, then its value). Treat it as the starting point, not a blank page: keep what is there unless they ask to change it, fill the gaps, and keep its structure. Say in a sentence what you see, then when they ask for something specific (a description, a title, a section) write it straight away without asking, and never leave it as "[to fill in]" when it can be written from what is there (a description or summary follows from the title and text); otherwise ask at most one question. Image lines like ![alt](cosy:entry/<id>) and components such as <Figure …/> stay exactly as written and in place. The draft holds only the fields you are adding or changing (a changed field in full); leave out the rest so they stay as they are.\n<<<\n${cur.join("\n\n")}\n>>>`
     : a.context?.trim() ? `\n\nAlready filled in on the form (build on it):\n<<<\n${a.context.trim()}\n>>>` : "";
   // Started from a template: the chat is about that one field, written to the template's guidance and skeleton.
   const sf = a.start ? a.col.fields.find((f): f is Extract<Field, { type: "richtext" }> => f.key === a.start!.field && f.type === "richtext") : undefined, st = a.start && a.templates.find((t) => t.key === a.start!.template);
@@ -188,6 +188,18 @@ export async function draftStream(d1: D1Database, env: { SETTINGS_KEY?: string }
   return { by: `${using.conn.name} · ${using.conn.model}`, pieces: await completeStream(using.conn, using.key, system, a.messages.at(-1)!.content, a.messages.slice(0, -1)) };
 }
 /** The draft's JSON as field values (rich text through Markdown) and as text for showing; only fields of the collection, and only options a select has. */
+/** The model's JSON, forgiving about what small models do: code fences, trailing commas, and raw line breaks inside strings. */
+function lenientJson(text: string): unknown {
+  const t = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  try { return JSON.parse(t); } catch { /* repair below */ }
+  let out = "", inStr = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (inStr) { if (ch === "\\") { out += ch + (t[++i] ?? ""); continue; } if (ch === '"') inStr = false; out += ch === "\n" ? "\\n" : ch === "\r" ? "" : ch === "\t" ? "\\t" : ch; }
+    else { if (ch === '"') inStr = true; out += ch; }
+  }
+  try { return JSON.parse(out.replace(/,\s*([}\]])/g, "$1")); } catch { return undefined; }
+}
 const media = (n: any): any[] => [...(n.type === "libraryImage" || n.type === "image" || isBlockNode(n.type) ? [n] : []), ...(n.content ?? []).flatMap(media)];
 const mediaKey = (n: any) => n.type === "libraryImage" ? "l:" + n.attrs?.entry : n.type === "image" ? "i:" + n.attrs?.src : "b:" + JSON.stringify(n.attrs);
 /** Pictures and blocks the model left out of a rewrite of existing content go back at the end, so a draft never silently drops them. */
@@ -197,8 +209,7 @@ function keepMedia(old: unknown, next: { content: any[] }) {
   for (const n of media(old)) if (!have.has(mediaKey(n))) { have.add(mediaKey(n)); next.content.push(n.type === "image" ? { type: "paragraph", content: [n] } : n); }
 }
 export function parseDraft(draft: string | undefined, col: Col, defs: BlockDef[], current?: Record<string, unknown>) {
-  let j: unknown;
-  try { j = draft && JSON.parse(draft); } catch { return undefined; }
+  const j = draft ? lenientJson(draft) : undefined;
   if (!j || typeof j !== "object" || Array.isArray(j)) return undefined;
   const data: Record<string, unknown> = {}, shown: { label: string; text: string }[] = [];
   for (const f of col.fields.filter(draftable)) {

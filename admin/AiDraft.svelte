@@ -8,7 +8,7 @@
   type Draft = { data: Record<string, unknown>; shown: { label: string; text: string }[] };
   // Opened from a template ("Start from…"): the chat is about that field, and only it is filled in; "Use the template as it is" skips the chat.
   let { collection, current, continuing = false, template, onuse, onplain, onclose }: { collection: string; current?: Record<string, unknown>; continuing?: boolean; template?: { field: string; key: string; label: string }; onuse: (data: Record<string, unknown>) => void; onplain?: () => void; onclose: () => void } = $props();
-  type Turn = { role: "user" | "assistant"; raw: string; shown: string; draft?: Draft; writing?: boolean };
+  type Turn = { role: "user" | "assistant"; raw: string; shown: string; draft?: Draft; writing?: boolean; unreadable?: boolean };
   let turns = $state<Turn[]>([]), say = $state(""), working = $state(false), error = $state(""), by = $state(""), dlg = $state<HTMLDialogElement>(), log = $state<HTMLElement>(), input = $state<HTMLTextAreaElement>();
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
   $effect(() => { if (dlg && !dlg.open) { dlg.showModal(); input?.focus(); } });
@@ -23,7 +23,7 @@
     const live = (raw: string) => { const s = splitDraft(raw); turns = [...next, { role: "assistant", raw, shown: s.reply, writing: s.writing }]; log?.scrollTo({ top: log.scrollHeight }); };
     try {
       const r = await api.aiDraft({ collection, current, ...(template ? { start: { field: template.field, template: template.key } } : {}), messages: next.map((t) => ({ role: t.role, content: t.raw })) }, live);
-      by = r.by; turns = [...next, { role: "assistant", raw: r.raw, shown: r.reply, draft: r.draft }];
+      by = r.by; turns = [...next, { role: "assistant", raw: r.raw, shown: r.reply, draft: r.draft, unreadable: r.unreadable }];
     } catch (e) { error = (e as Error).message; turns = next.slice(0, -1); say = text; } // the message goes back in the box to try again
     working = false;
     await tick(); log?.scrollTo({ top: log.scrollHeight }); input?.focus();
@@ -39,6 +39,7 @@
       {#if t.role === "user"}<p class="me">{t.shown}</p>
       {:else}
         {#if t.shown}<p class="bot">{t.shown}</p>{/if}
+        {#if t.unreadable}<p class="bot error" role="alert">The draft came back in a form I couldn't read. Send your message again, or ask for it a different way.</p>{/if}
         {#if t.writing}<p class="bot muted" role="status"><span class="spin" aria-hidden="true"></span>Writing the draft…</p>{/if}
         {#if t.draft}
           <div class="chat-sugg" class:old={i !== latest}>
