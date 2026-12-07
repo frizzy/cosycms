@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { pages as helpPages } from "./docs";
   import { api, type Hit } from "./api";
   import { store } from "./store.svelte";
   import { entryLabel } from "../src/fields";
@@ -27,6 +28,7 @@
     ...(store.preview ? [{ id: "preview", label: "Update preview", hint: "Action", go: () => onDeploy("preview") }] : []),
     { id: "sched", label: "Schedule", hint: "Page", go: to("#/schedule") },
     { id: "keys", label: "Keyboard shortcuts", hint: "Help", go: onShortcuts },
+    ...helpPages.map((h) => ({ id: `h-${h.slug}`, label: `Help: ${h.title}`, hint: "Help", go: to(`#/help/${h.slug}`) })),
     { id: "links", label: "Broken links", hint: "Page", go: to("#/link-check") },
     { id: "notif", label: "Notifications", hint: "Page", go: to("#/notifications") },
     { id: "act", label: "Activity", hint: "Page", go: to("#/activity") },

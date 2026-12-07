@@ -29,6 +29,7 @@
 </script>
 
 <section class="stack">
+  <p class="muted"><a href="#/help/delivery-api">How to use the delivery API</a> and <a href="#/help/publishing">how publishing and access fit together</a>.</p>
   <p class="muted">A read-only way for your site to fetch its content. A <strong>live</strong> token gets what a live deploy would send; a <strong>preview</strong> token gets that plus entries scheduled for later (marked <code>scheduledFor</code>). It needs no branch.{#if store.preview} You also have a preview branch set up; this is an alternative to it.{/if}</p>
   <form onsubmit={create} class="inline">
     <input bind:value={label} placeholder="Name, like “Preview site build”" aria-label="Name" required style="flex:1;min-width:14rem" />

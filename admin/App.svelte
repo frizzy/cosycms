@@ -41,6 +41,8 @@
   import BackIcon from "./BackIcon.svelte";
   import { settingsTabs } from "./settingsTabs";
   import GearIcon from "./GearIcon.svelte";
+  import HelpIcon from "./HelpIcon.svelte";
+  import HelpPage from "./HelpPage.svelte";
   import LogoutIcon from "./LogoutIcon.svelte";
   import PlusIcon from "./PlusIcon.svelte";
   import { toast } from "./toast.svelte";
@@ -108,6 +110,7 @@
         <div class="who"><strong>{store.me.name || store.me.email}</strong>{#if store.me.name}<span class="muted">{store.me.email}</span>{/if}<span class="muted">{owner ? "Owner" : "Member"}</span></div>
         <a href="#/settings/profile" class="navrow" role="menuitem"><UserIcon />Profile</a>
         <a href="#/settings" class="navrow" role="menuitem"><GearIcon />Settings</a>
+        <a href="#/help" class="navrow" role="menuitem"><HelpIcon />Help</a>
         <button type="button" class="navrow" role="menuitem" onclick={signOut}><LogoutIcon />Sign out</button>
       </div>
     {/if}
@@ -166,6 +169,8 @@
       {#key hash}<ActivityPage entry={b} />{/key}
     {:else if a === "settings"}
       <SettingsPage section={b} />
+    {:else if a === "help"}
+      <HelpPage page={b} />
     {:else if a === "templates"}
       {#if b}{#key hash}<TemplateBuilder tkey={b !== "new" ? b : undefined} />{/key}{:else}<TemplateList />{/if}
     {:else if a === "blocks"}
