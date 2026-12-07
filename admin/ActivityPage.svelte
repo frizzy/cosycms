@@ -14,7 +14,7 @@
     deploy: "deployed to the site", "collection.save": "saved the collection", "collection.delete": "deleted the collection",
     "block.save": "saved the block", "block.delete": "deleted the block", "template.save": "saved the template", "template.delete": "deleted the template", "settings.save": "changed the settings:",
     "provider.save": "set up sign-in with", "provider.remove": "removed sign-in with",
-    "person.invite": "invited", "person.role": "changed the role of", "person.remove": "removed",
+    "ai.run": "ran a language model action:", "person.invite": "invited", "person.role": "changed the role of", "person.remove": "removed",
   };
   let items = $state<Activity[]>([]), total = $state(0), loading = $state(true), error = $state("");
   async function load(more = false) {

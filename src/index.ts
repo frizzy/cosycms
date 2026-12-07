@@ -30,6 +30,7 @@ import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts
 import type { Target } from "./targets.ts";
 import { accountRoutes, authRoutes, humanOnly, ownerOnly, requireAuth } from "./auth.ts";
 import { mcpHandler } from "./mcp.ts";
+import { BUILTIN_ACTIONS, MAX_TEXT, availableActions, runAction } from "./ai.ts";
 import { PROVIDERS, TASKS, connectionKey, listModels, loadModels, saveModels } from "./models.ts";
 
 type Env = { Bindings: { DB: D1Database; BLOBS: R2Bucket; SETTINGS_KEY?: string; GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPO?: string; GITHUB_BRANCH?: string; GITHUB_DIR?: string; TICK_TOKEN?: string }; Variables: { user: { id: string; email: string; role: "owner" | "member"; app?: boolean; via?: string } } };
@@ -975,14 +976,26 @@ const ModelSettings = z.object({
     baseUrl: z.union([z.literal(""), z.url({ protocol: /^https?$/ })]), model: z.string().trim().min(1).max(100), apiKey: z.string().trim().max(500).optional(),
   })).max(20),
   tasks: z.record(z.string(), z.string()),
+  actions: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9-]{1,40}$/), label: z.string().trim().min(1).max(60), prompt: z.string().trim().min(1).max(2000), connection: z.string() })).max(30).optional(),
 });
-app.get("/settings/models", humanOnly, ownerOnly, async (c) => c.json({ ...(await loadModels(c.env.DB)), providers: PROVIDERS, taskList: TASKS }));
+app.get("/settings/models", humanOnly, ownerOnly, async (c) => c.json({ ...(await loadModels(c.env.DB)), providers: PROVIDERS, taskList: TASKS, builtinActions: BUILTIN_ACTIONS }));
 app.put("/settings/models", humanOnly, ownerOnly, async (c) => {
   const input = ModelSettings.safeParse(await c.req.json().catch(() => null));
   if (!input.success) return c.json({ error: "Each connection needs a name, a provider and a model; an address, if given, has to be a web address." }, 400);
   try { await saveModels(c.env.DB, c.env, input.data); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
   await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Language models" }); // not `log`: this doesn't change the site, so it shouldn't queue a deploy
   return c.json(await loadModels(c.env.DB));
+});
+// Actions on text: what can be run (those with a model behind them), and running one. The answer is a suggestion; nothing is saved.
+app.get("/ai/actions", humanOnly, async (c) => c.json((await availableActions(c.env.DB)).map(({ id, label }) => ({ id, label }))));
+app.post("/ai/run", humanOnly, async (c) => {
+  const b = z.object({ action: z.string(), text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), locale: z.string().max(20).optional() }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: `Give some text to work on (up to ${MAX_TEXT.toLocaleString("en")} characters).` }, 400);
+  try {
+    const r = await runAction(c.env.DB, c.env, b.data);
+    await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "ai.run", label: `${b.data.action} (${r.by})`, detail: b.data.field }); // not `log`, and no text: a suggestion changes nothing
+    return c.json(r);
+  } catch (e) { return c.json({ error: (e as Error).message }, 502); }
 });
 // Tries a connection (saved, or as typed in the form) and returns the models it offers.
 app.post("/settings/models/test", humanOnly, ownerOnly, async (c) => {

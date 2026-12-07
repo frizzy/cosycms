@@ -8,6 +8,7 @@
   import DateTimeInput from "./DateTimeInput.svelte";
   import { store } from "./store.svelte";
   import { api } from "./api";
+  import AiAction from "./AiAction.svelte";
 
   // One input per field definition. Used by the entry editor and by the picker's quick-create form.
   let { field: f, value = $bindable(), locked = "", collection = "", future = false }: { field: Field; value?: unknown; locked?: string; collection?: string; future?: boolean } = $props(); // locked: read-only, and why
@@ -41,7 +42,7 @@
     </div>
   </div>
 {:else}
-  <label>{name}
+  <label>{#if f.type === "textarea" || f.type === "text"}<span class="lblrow">{name}{#if !locked}<AiAction bind:value={value as string} field={f.label} {collection} />{/if}</span>{:else}{name}{/if}
     {#if f.type === "textarea"}
       <textarea rows="8" bind:value={value as string} required={f.required}></textarea>
     {:else if f.type === "select" && f.allowCustom}

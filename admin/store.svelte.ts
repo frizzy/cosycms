@@ -4,12 +4,13 @@ import type { BlockDef } from "../src/blocks";
 import type { TemplateDef } from "../src/templates";
 
 // `dirty` is set by whichever editor is open; the router asks before navigating away from unsaved work.
-export const store = $state<{ collections: Collection[]; blocks: BlockDef[]; templates: TemplateDef[]; loaded: boolean; error: string; dirty: boolean; zoom?: { src: string; alt: string }; me?: Me | null; signIn?: number; unread?: number; siteUrl?: string; previewUrl?: string; preview?: boolean; deploy?: boolean; auto?: boolean; locales?: Locales; listLocale?: string; counts: Counts; people: Record<string, { name?: string | null; avatar?: string | null }>; discardDraft?: () => void }>({ collections: [], blocks: [], templates: [], loaded: false, error: "", dirty: false, counts: {}, people: {} });
+export const store = $state<{ collections: Collection[]; blocks: BlockDef[]; templates: TemplateDef[]; loaded: boolean; error: string; dirty: boolean; zoom?: { src: string; alt: string }; me?: Me | null; signIn?: number; unread?: number; siteUrl?: string; previewUrl?: string; preview?: boolean; deploy?: boolean; auto?: boolean; locales?: Locales; listLocale?: string; counts: Counts; aiActions: { id: string; label: string }[]; people: Record<string, { name?: string | null; avatar?: string | null }>; discardDraft?: () => void }>({ collections: [], blocks: [], templates: [], loaded: false, error: "", dirty: false, counts: {}, aiActions: [], people: {} });
 hooks.unauthorized = () => { store.me = null; };
 
 export async function refreshCollections() {
   try { [store.collections, store.blocks, store.templates] = await Promise.all([api.collections(), api.blocks(), api.templates()]); store.error = ""; }
   catch (e) { store.error = (e as Error).message; }
+  api.aiActions().then((a) => (store.aiActions = a), () => {});
   api.locales().then((l) => (store.locales = l), () => {});
   api.siteUrl().then((r) => ({ url: store.siteUrl, previewUrl: store.previewUrl, preview: store.preview, deploy: store.deploy, auto: store.auto } = r), () => {});
   store.loaded = true;

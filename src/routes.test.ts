@@ -567,6 +567,37 @@ test("MCP: upload_image stores a picture (base64) as a library entry that rich t
   assert.equal((await tool({ collection: "media", slug: "http", url: "http://example.com/a.png" })).error, true);
 });
 
+test("language model actions: built in and admin-written, run through the assigned connection; a suggestion changes nothing", async () => {
+  const { call, member, db } = await setup(), real = globalThis.fetch, seen: { url: string; body: any; headers: Record<string, string> }[] = [];
+  globalThis.fetch = (async (u: string, o?: { body?: string; headers?: Record<string, string> }) => {
+    seen.push({ url: String(u), body: JSON.parse(o?.body ?? "{}"), headers: o?.headers ?? {} });
+    return String(u).includes("/api/chat") ? Response.json({ message: { content: "  Fixed text.  " } }) : String(u).includes("/messages") ? Response.json({ content: [{ type: "text", text: "From Claude" }] }) : new Response("{}", { status: 500 });
+  }) as never;
+  try {
+    assert.deepEqual((await call("GET", "/ai/actions")).body, [], "nothing to run until a model is assigned");
+    const o = { id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434", model: "llama3.2" }, a = { id: "a1", name: "Claude", provider: "anthropic", baseUrl: "", model: "claude-x", apiKey: "sk-secret" };
+    assert.equal((await call("PUT", "/settings/models", { connections: [o, a], tasks: { rewrite: "o1" }, actions: [{ id: "tone", label: "Make it playful", prompt: "Rewrite in a playful voice.", connection: "a1" }, { id: "gone", label: "Lost", prompt: "x", connection: "zzz" }] })).status, 200);
+    const list = (await call("GET", "/ai/actions")).body as { id: string }[];
+    assert.deepEqual(list.map((x) => x.id), ["proofread", "shorten", "clearer", "tone", "gone"], "an action whose connection is gone falls back to the rewriting job's");
+    assert.equal((await call("GET", "/ai/actions", undefined, member)).status, 200, "any editor can run them");
+    const r = await call("POST", "/ai/run", { action: "proofread", text: "Teh kiln is hot", field: "title", collection: "posts" }, member);
+    assert.equal(r.status, 200, JSON.stringify(r.body)); assert.deepEqual(r.body, { text: "Fixed text.", by: "Local" });
+    assert.match(seen[0].body.messages[1].content, /Teh kiln is hot/); assert.match(seen[0].body.messages[1].content, /field "title"/);
+    const t = await call("POST", "/ai/run", { action: "tone", text: "Hello" });
+    assert.equal(t.body.text, "From Claude"); assert.equal(seen[1].headers["x-api-key"], "sk-secret"); assert.match(seen[1].body.messages[0].content, /playful/);
+    assert.equal((await call("POST", "/ai/run", { action: "nope", text: "x" })).status, 502);
+    assert.equal((await call("POST", "/ai/run", { action: "proofread", text: "  " })).status, 400);
+    assert.equal((db.prepare("select count(*) as n from activity where action = 'ai.run'").get() as { n: number }).n, 2);
+    assert.ok(!JSON.stringify(db.prepare("select * from activity where action = 'ai.run'").all()).includes("Teh kiln"), "the text isn't logged");
+    // An admin-only matter: editors can't write actions, and the model's complaint reaches the editor in plain words.
+    assert.equal((await call("PUT", "/settings/models", { connections: [], tasks: {} }, member)).status, 403);
+    await call("PUT", "/settings/models", { connections: [o], tasks: { rewrite: "o1" } });
+    globalThis.fetch = (async () => new Response("{}", { status: 404 })) as never;
+    const bad = await call("POST", "/ai/run", { action: "proofread", text: "x" });
+    assert.equal(bad.status, 502); assert.match(bad.body.error, /Local answered 404/);
+  } finally { globalThis.fetch = real; }
+});
+
 test("model connections: saved with sealed keys that never come back, assigned to tasks, tried against the provider; owners only", async () => {
   const { call, member, db } = await setup(), real = globalThis.fetch, seen: { url: string; headers: Record<string, string> }[] = [];
   globalThis.fetch = (async (u: string, o?: { headers?: Record<string, string> }) => {

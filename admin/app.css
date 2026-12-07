@@ -450,3 +450,4 @@ tr.cur td { background:color-mix(in srgb, var(--accent) 9%, transparent); }
 .listbar .viewname { display:flex; gap:.4rem; align-items:center; } .listbar .viewname input { margin:0; width:11rem; }
 
 .tl { flex:none; font:600 .7rem var(--mono); color:var(--muted); }
+.lblrow { display:flex; align-items:center; gap:.5rem; }

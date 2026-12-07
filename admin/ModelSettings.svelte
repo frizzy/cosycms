@@ -1,14 +1,15 @@
 <script lang="ts">
-  import { api, type ModelConnection, type ModelSettings } from "./api";
+  import { api, type AiAction, type ModelConnection, type ModelSettings } from "./api";
+  import { refreshCollections } from "./store.svelte";
   import { toast } from "./toast.svelte";
   import { ask } from "./confirm.svelte";
 
   // Connections to language models, and which one is used for which job. Nothing calls a model yet; this is where they are set up.
   // A key is typed once and never shown again: an empty key box on a saved connection keeps the key it has.
   type Row = ModelConnection & { apiKey: string; models: string[]; tested: string; testing: boolean };
-  let info = $state<Pick<ModelSettings, "providers" | "taskList"> | null>(null), rows = $state<Row[]>([]), tasks = $state<Record<string, string>>({}), error = $state(""), saving = $state(false);
+  let info = $state<Pick<ModelSettings, "providers" | "taskList" | "builtinActions"> | null>(null), rows = $state<Row[]>([]), tasks = $state<Record<string, string>>({}), actions = $state<AiAction[]>([]), error = $state(""), saving = $state(false);
   const row = (c: ModelConnection): Row => ({ ...c, apiKey: "", models: [], tested: "", testing: false });
-  $effect(() => { api.models().then((m) => { info = m; rows = m.connections.map(row); tasks = m.tasks; }, (e) => (error = e.message)); });
+  $effect(() => { api.models().then((m) => { info = m; rows = m.connections.map(row); tasks = m.tasks; actions = m.actions; }, (e) => (error = e.message)); });
 
   const base = (r: Row) => info?.providers[r.provider]?.base ?? "";
   function add() {
@@ -21,6 +22,7 @@
     rows = rows.filter((x) => x.id !== r.id);
     tasks = Object.fromEntries(Object.entries(tasks).filter(([, id]) => id !== r.id));
   }
+  const addAction = () => (actions = [...actions, { id: crypto.randomUUID(), label: "", prompt: "", connection: "" }]);
   async function test(r: Row) {
     r.testing = true; r.tested = "";
     try { r.models = (await api.testModel({ id: r.hasKey ? r.id : undefined, provider: r.provider, baseUrl: r.baseUrl, apiKey: r.apiKey || undefined })).models; r.tested = `Works. ${r.models.length} model${r.models.length === 1 ? "" : "s"} available.`; }
@@ -30,15 +32,15 @@
   async function save() {
     error = ""; saving = true;
     try {
-      const m = await api.saveModels({ connections: rows.map(({ models: _m, tested: _t, testing: _g, apiKey, ...c }) => ({ ...c, apiKey: apiKey || undefined })), tasks });
-      rows = m.connections.map(row); tasks = m.tasks; toast("Saved");
+      const m = await api.saveModels({ connections: rows.map(({ models: _m, tested: _t, testing: _g, apiKey, ...c }) => ({ ...c, apiKey: apiKey || undefined })), tasks, actions });
+      rows = m.connections.map(row); tasks = m.tasks; actions = m.actions; refreshCollections(); toast("Saved");
     } catch (e) { error = (e as Error).message; }
     saving = false;
   }
 </script>
 
 <section class="stack">
-  <p class="muted">Connect the language models cosycms can use, then say which one does which job. Nothing uses them yet, so saving this changes nothing on your site. Keys are stored encrypted and never shown again.</p>
+  <p class="muted">Connect the language models cosycms can use, then say which one does which job. Keys are stored encrypted and never shown again.</p>
   {#if !info}{#if error}<p class="error">{error}</p>{/if}{:else}
     <h2>Connections</h2>
     {#each rows as r (r.id)}
@@ -79,6 +81,24 @@
         </select>
       </label>
     {/each}
+    <h2>Actions on text</h2>
+    <p class="muted">Text and textarea fields get a small icon with these actions. Each one shows a suggestion that the editor keeps or discards. The built-in ones use the model for rewriting and tidying text, and an action only appears if it has a model.</p>
+    <ul class="builtin">{#each info.builtinActions as a (a.id)}<li><strong>{a.label}</strong> <small class="muted">{a.prompt}</small></li>{/each}</ul>
+    {#each actions as a (a.id)}
+      <fieldset class="conn">
+        <legend>{a.label || "New action"}</legend>
+        <label>Name<input bind:value={a.label} maxlength="60" placeholder="Make it playful" /></label>
+        <label>Instruction <small class="muted">(what to do with the text)</small><textarea rows="3" bind:value={a.prompt} maxlength="2000" placeholder="Rewrite this in a warm, playful voice for a pottery studio's blog."></textarea></label>
+        <label>Model
+          <select bind:value={a.connection}>
+            <option value="">The one for rewriting and tidying text</option>
+            {#each rows.filter((r) => r.name.trim()) as r (r.id)}<option value={r.id}>{r.name}</option>{/each}
+          </select>
+        </label>
+        <div class="inline"><button type="button" class="danger" onclick={() => (actions = actions.filter((x) => x.id !== a.id))}>Remove</button></div>
+      </fieldset>
+    {/each}
+    <div><button type="button" class="ghost" onclick={addAction}>Add an action</button></div>
     {#if error}<p class="error">{error}</p>{/if}
     <div><button type="button" onclick={save} disabled={saving}>Save</button></div>
   {/if}
@@ -88,4 +108,5 @@
   .conn { border:1px solid var(--edge, var(--control)); border-radius:var(--radius); padding:.7rem .9rem; margin:0; display:grid; gap:.7rem; }
   .conn legend { font-weight:600; padding:0 .3rem; }
   .task small { display:block; }
+  .builtin { margin:0; padding-left:1.1rem; display:grid; gap:.25rem; }
 </style>

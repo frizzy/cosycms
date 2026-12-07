@@ -22,6 +22,8 @@ export const TASKS = [
   { key: "alt", label: "Image descriptions", hint: "Alt text for images." },
 ] as const;
 
+/** An action an admin wrote: a name and an instruction, run by one connection (or the "rewrite" job's, if none is named). */
+export type ActionDef = { id: string; label: string; prompt: string; connection: string };
 export type Connection = { id: string; name: string; provider: ProviderKey; baseUrl: string; model: string };
 type Env = { SETTINGS_KEY?: string };
 const keyName = (id: string) => `models.key.${id}`;
@@ -31,7 +33,8 @@ export async function loadModels(d1: D1Database) {
   const by = Object.fromEntries(rows.map((r) => [r.key, r.value]));
   const connections: Connection[] = by["models.list"] ? JSON.parse(by["models.list"]) : [];
   const tasks: Record<string, string> = by["models.tasks"] ? JSON.parse(by["models.tasks"]) : {};
-  return { connections: connections.map((c) => ({ ...c, hasKey: keyName(c.id) in by })), tasks };
+  const actions: ActionDef[] = by["models.actions"] ? JSON.parse(by["models.actions"]) : [];
+  return { connections: connections.map((c) => ({ ...c, hasKey: keyName(c.id) in by })), tasks, actions };
 }
 
 /** A saved connection's API key, for whatever will call the model. */
@@ -44,7 +47,7 @@ export async function connectionKey(d1: D1Database, env: Env, id: string) {
 }
 
 /** Replaces the list. A connection sent without `apiKey` keeps the key it has; dropped connections lose theirs and their assignments. */
-export async function saveModels(d1: D1Database, env: Env, input: { connections: (Connection & { apiKey?: string })[]; tasks: Record<string, string> }) {
+export async function saveModels(d1: D1Database, env: Env, input: { connections: (Connection & { apiKey?: string })[]; tasks: Record<string, string>; actions?: ActionDef[] }) {
   const db = drizzle(d1), was = await loadModels(d1), put = (key: string, value: string) => db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
   const ids = new Set(input.connections.map((c) => c.id));
   if (ids.size !== input.connections.length) throw new Error("Two connections have the same id.");
@@ -59,13 +62,19 @@ export async function saveModels(d1: D1Database, env: Env, input: { connections:
   }
   for (const old of was.connections) if (!ids.has(old.id)) await db.delete(settings).where(eq(settings.key, keyName(old.id)));
   const tasks = Object.fromEntries(Object.entries(input.tasks).filter(([k, id]) => TASKS.some((t) => t.key === k) && ids.has(id)));
+  if (input.actions) {
+    if (new Set(input.actions.map((a) => a.id)).size !== input.actions.length) throw new Error("Two actions have the same id.");
+    await put("models.actions", JSON.stringify(input.actions.map((a) => ({ ...a, connection: ids.has(a.connection) ? a.connection : "" }))));
+  }
   await put("models.list", JSON.stringify(input.connections.map(({ apiKey: _, ...c }) => c)));
   await put("models.tasks", JSON.stringify(tasks));
 }
 
+export const baseOf = (c: { provider: ProviderKey; baseUrl: string }) => (c.baseUrl || PROVIDERS[c.provider].base).replace(/\/+$/, "");
+
 /** Asks the provider which models it has: proves the address and key work, and gives the model box suggestions. */
 export async function listModels(c: { provider: ProviderKey; baseUrl: string; apiKey?: string }): Promise<string[]> {
-  const base = (c.baseUrl || PROVIDERS[c.provider].base).replace(/\/+$/, "");
+  const base = baseOf(c);
   if (!base) throw new Error("Give the address of the server.");
   const [path, headers] = c.provider === "anthropic" ? ["/v1/models", { "x-api-key": c.apiKey ?? "", "anthropic-version": "2023-06-01" }]
     : c.provider === "ollama" ? ["/api/tags", {}] : ["/models", c.apiKey ? { authorization: `Bearer ${c.apiKey}` } : {}];
