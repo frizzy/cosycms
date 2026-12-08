@@ -186,3 +186,14 @@ test("delivery API: a renamed address redirects to the new one and is listed", a
   assert.deepEqual(await (await get("/api/v1/redirects", s)).json(), [{ collection: "posts", from: "new-name", to: "old-name", fromUrl: "/blog/new-name", toUrl: "/blog/old-name" }], "taking the old address back drops its redirect");
   assert.equal((await get("/api/v1/posts/nope", s)).status, 404);
 });
+
+test("an entry's old addresses can be listed and dropped, and the redirect goes with them", async () => {
+  const { post, token, get, call } = await site();
+  const id = await post("first", { title: "T" }), s = authz((await token({ label: "S", channel: "live" })).secret);
+  await call("PUT", `/entries/${id}`, { collection: "posts", slug: "second", data: { title: "T" } }); await call("POST", `/entries/${id}/publish`);
+  assert.equal((await get("/api/v1/posts/first", { ...s, redirect: "manual" })).status, 301);
+  assert.deepEqual((await call("GET", `/entries/${id}/redirects`)).body, ["first"]);
+  assert.equal((await call("DELETE", `/entries/${id}/redirects/first`)).status, 204);
+  assert.equal((await get("/api/v1/posts/first", s)).status, 404, "a dropped address no longer redirects (the cached answer is refreshed)");
+  assert.equal((await call("DELETE", `/entries/${id}/redirects/first`)).status, 404);
+});

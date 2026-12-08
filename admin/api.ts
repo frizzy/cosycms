@@ -122,6 +122,8 @@ export const api = {
   replaceApply: (b: { find: string; replace: string; matchCase: boolean; wholeWord: boolean; keepCase: boolean; collections: string[]; ids: string[] }) => call<{ changed: number; matches: number; undo: string[]; skipped: { id: string; collection: string; label: string; error: string }[] }>("/replace/apply", { method: "POST", body: JSON.stringify(b) }),
   health: (hidden = false) => call<HealthCheck[]>(hidden ? "/health?hidden=1" : "/health"),
   importFile: (file: unknown, dry: boolean) => call<ImportResult>(dry ? "/import?dry=1" : "/import", { method: "POST", body: JSON.stringify(file) }),
+  oldSlugs: (id: string) => call<string[]>(`/entries/${id}/redirects`),
+  dropOldSlug: (id: string, slug: string) => call<void>(`/entries/${id}/redirects/${encodeURIComponent(slug)}`, { method: "DELETE" }),
   setupStatus: () => call<SetupInfo>("/setup-checklist"),
   hideSetup: (hidden: boolean) => call<void>("/setup-checklist", { method: "PUT", body: JSON.stringify({ hidden }) }),
   healthSettings: () => call<HealthCfg>("/health/settings"),

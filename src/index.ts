@@ -653,6 +653,16 @@ app.put("/settings/languages", ownerOnly, async (c) => {
   return c.json(await loadLocales(c.env.DB));
 });
 
+// The old addresses of an entry that still redirect to it (see slugHistory); one can be dropped, say when a new page is going to use it.
+app.get("/entries/:id/redirects", async (c) => c.json((await db(c).select({ slug: slugHistory.slug }).from(slugHistory).where(eq(slugHistory.entryId, c.req.param("id"))).orderBy(desc(slugHistory.at))).map((r) => r.slug)));
+app.delete("/entries/:id/redirects/:slug", async (c) => {
+  const [row] = await db(c).select().from(slugHistory).where(and(eq(slugHistory.entryId, c.req.param("id")), eq(slugHistory.slug, c.req.param("slug"))));
+  if (!row) return c.json({ error: "not found" }, 404);
+  await db(c).delete(slugHistory).where(and(eq(slugHistory.collection, row.collection), eq(slugHistory.locale, row.locale), eq(slugHistory.slug, row.slug)));
+  await c.env.DB.prepare("update settings set value = cast(value as integer) + 1 where key = 'content.version'").run(); // the delivery API caches by this counter
+  return c.body(null, 204);
+});
+
 app.get("/entries/:id/translations", async (c) => {
   const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
   if (!row) return c.json({ error: "not found" }, 404);

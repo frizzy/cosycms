@@ -891,11 +891,14 @@ test("find and replace: preview, apply to chosen entries as drafts, undo from Ac
 
 test("rate limits: wrong sign-ins are throttled per email; the counter resets after its window", async () => {
   const { raw, env } = await testEnv();
-  const login = (email: string) => raw("/api/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://localhost" }, body: JSON.stringify({ email, password: "nope" }) });
+  const login = (email: string, ip?: string) => raw("/api/login", { method: "POST", headers: { "content-type": "application/json", origin: "http://localhost", ...(ip ? { "cf-connecting-ip": ip } : {}) }, body: JSON.stringify({ email, password: "nope" }) });
   for (let i = 0; i < 10; i++) assert.equal((await login("owner@example.com")).status, 401);
   const r = await login("owner@example.com");
   assert.equal(r.status, 429); assert.ok(Number(r.headers.get("retry-after")) > 0);
   assert.equal((await login("someone@example.com")).status, 401, "another email is not blocked");
+  assert.equal((await login("owner@example.com", "203.0.113.9")).status, 401, "the same email from another address is not blocked, so a stranger can't lock the owner out");
+  for (let i = 0; i < 30; i++) await raw("/api/invite/nope", { headers: { origin: "http://localhost" } });
+  assert.equal((await raw("/api/invite/nope", { headers: { origin: "http://localhost" } })).status, 429, "invite links are throttled per address");
   const { bump } = await import("./ratelimit.ts"), t0 = 1_000_000;
   const db = (env as unknown as { DB: D1Database }).DB;
   assert.equal(await bump(db, "k", 2, 60, t0), 0); assert.equal(await bump(db, "k", 2, 60, t0 + 1000), 0);

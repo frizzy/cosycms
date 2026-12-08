@@ -165,7 +165,11 @@ async function createOwner(env: AuthEnv["Bindings"], email: string, passwordHash
 
 // First visit: the first account becomes the owner. One conditional INSERT, so two racing setups can't both win.
 // shortcut: whoever reaches a fresh deployment first owns it, so open it right after deploying.
+/** Every call counts: a limit per address for routes people only use a few times (first setup, an invite link). Returns the "too many" answer once over. */
+const throttle = async (c: { env: AuthEnv["Bindings"]; req: { raw: Request } }, name: string, limit: number) => { const w = await bump(c.env.DB, `${name}:${clientOf(c.req.raw.headers)}`, limit, 600); return w ? tooMany(w) : null; };
+
 authRoutes.post("/api/setup", async (c) => {
+  const slow = await throttle(c, "setup", 10); if (slow) return slow;
   const body = await c.req.json().catch(() => ({}));
   const denied = await setupDenied(c, body.setupToken);
   if (denied) return c.json({ error: denied }, 403);
@@ -179,8 +183,9 @@ authRoutes.post("/api/setup", async (c) => {
 
 authRoutes.post("/api/login", async (c) => {
   const input = Credentials.safeParse(await c.req.json().catch(() => ({})));
-  // Wrong passwords are counted per address and per email; past the limit even the right password waits.
-  const keys = [[`login:ip:${clientOf(c.req.raw.headers)}`, 20], ...(input.success ? [[`login:email:${input.data.email}`, 10] as const] : [])] as const;
+  // Wrong passwords are counted; past a limit even the right password waits. Mostly per address, so someone who only knows the owner's email can't shut them out;
+  // the per-email ceiling is high enough that it takes a spread-out attack, and it clears after ten minutes.
+  const ip = clientOf(c.req.raw.headers), keys = [[`login:ip:${ip}`, 20], ...(input.success ? [[`login:email-ip:${input.data.email}:${ip}`, 10] as const, [`login:email:${input.data.email}`, 100] as const] : [])] as const;
   for (const [k, n] of keys) { const w = await wait(c.env.DB, k, n, 600); if (w) return tooMany(w); }
   const [u] = input.success ? await db(c.env).select().from(users).where(eq(users.email, input.data.email)) : [];
   if (!input.success || !(await verifyPassword(input.data.password, u?.passwordHash)) || !u) {
@@ -200,11 +205,13 @@ authRoutes.post("/api/logout", async (c) => {
 
 // An invite link lets an invited person set their password (or reset a forgotten one).
 authRoutes.get("/api/invite/:secret", async (c) => {
+  const slow = await throttle(c, "invite", 30); if (slow) return slow;
   const u = await userOf(c.env, (await peek(c.env, "invite", c.req.param("secret")))?.userId);
   return u ? c.json({ email: u.email }) : c.json({ error: "This invite link has expired or was already used." }, 404);
 });
 
 authRoutes.post("/api/invite/:secret", async (c) => {
+  const slow = await throttle(c, "invite", 30); if (slow) return slow;
   const pw = NewPassword.safeParse((await c.req.json().catch(() => ({}))).password);
   if (!pw.success) return c.json({ error: pw.error.issues[0].message }, 400);
   const row = await take(c.env, "invite", c.req.param("secret"));

@@ -188,6 +188,10 @@
   const imageKey = $derived.by(() => { const ff = fileFieldOf(c); return ff ? (data[ff.key] as { key?: string } | undefined)?.key : undefined; });
   $effect(() => { store.pageImage = () => imageKey; return () => { store.pageImage = undefined; }; });
   let liveSlug = $state<string | undefined>();
+  // Old addresses of a published entry keep working (the delivery API redirects them); listed here so one can be let go.
+  let oldSlugs = $state<string[]>([]);
+  $effect(() => { if (!id) { oldSlugs = []; return; } void liveSlug; api.oldSlugs(id).then((r) => (oldSlugs = r), () => {}); });
+  async function dropOld(s: string) { try { await api.dropOldSlug(id!, s); oldSlugs = oldSlugs.filter((x) => x !== s); } catch (e) { error = (e as Error).message; } }
   const pageAt = (base: string | undefined, slug: string | undefined) => {
     const t = slug && c.urlTemplate?.replace("{slug}", slug).replace(/\{locale\}/g, locale);
     return !t ? null : /^https?:/.test(t) ? t : base ? base + t : null;
@@ -423,6 +427,10 @@
         {:else if slugStatus === "ok"}<span class="ok">✓ Available</span>
         {:else if id && published && slug !== savedSlug}<span class="muted">The file moves when you publish this change.</span>{/if}
       </div>
+      {#if oldSlugs.length}
+        <small class="muted">Old addresses that still lead here:
+          {#each oldSlugs as o (o)}<span class="chip">{o} <button type="button" class="link" aria-label="Stop redirecting {o}" title="Stop redirecting {o}" onclick={() => dropOld(o)}>×</button></span>{/each}</small>
+      {/if}
     </div>
     {#if c.dates}
       <FieldInput field={GO_LIVE} future bind:value={publishAt} locked={published ? "Locked while published. Unpublish to change it." : ""} />
