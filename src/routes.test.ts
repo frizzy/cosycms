@@ -965,19 +965,22 @@ test("webhooks: owners add them, publishing calls the ones that want it (signed)
     const a = (await call("POST", "/settings/webhooks", { url: "https://hooks.example.com/secret-path", secret: "s3", events: ["entry.publish", "entry.unpublish"] })).body;
     await call("POST", "/settings/webhooks", { url: "https://other.example.com/x", events: ["entry.delete"] });
     assert.deepEqual([a.host, a.signed, JSON.stringify((await call("GET", "/settings/webhooks")).body).includes("secret-path")], ["hooks.example.com", true, false], "the address stays hidden");
+    const due = () => db.prepare("update webhook_log set nextAt = 1 where status = 'retrying'").run();
     await call("POST", `/entries/${id}/publish`);
+    assert.equal(got.length, 0, "the change only queues the delivery");
+    await tick();
     assert.deepEqual([got.length, got[0].url, got[0].body.event, got[0].body.entry.slug, got[0].sig?.startsWith("sha256=")], [1, "https://hooks.example.com/secret-path", "entry.publish", "hello", true]);
     const { sign } = await import("./webhooks.ts"); assert.equal(got[0].sig, await sign("s3", JSON.stringify(got[0].body)).catch(() => ""), "the signature matches the body");
     status = 500;
     assert.equal((await call("POST", `/entries/${id}/unpublish`)).status, 200, "a failing hook doesn't stop the change");
+    due(); await tick();
     const log = async () => (await call("GET", `/settings/webhooks/${a.id}/log`)).body as { status: string; attempts: number; event: string }[];
     assert.deepEqual([(await log())[0].status, (await log())[0].attempts], ["retrying", 1], "a failure is kept to try again");
     assert.equal((await call("GET", "/notifications")).body.items.some((n: { kind: string }) => n.kind === "webhook"), false, "no alarm yet");
-    const due = () => db.prepare("update webhook_log set nextAt = 1 where status = 'retrying'").run();
     due(); await tick(); assert.deepEqual([(await log())[0].status, (await log())[0].attempts], ["retrying", 2]);
     status = 200; due(); await tick(); assert.deepEqual([(await log())[0].status, (await log())[0].attempts], ["ok", 3], "it got through on a later try");
     await call("POST", `/entries/${id}/publish`); status = 500; await call("POST", `/entries/${id}/unpublish`);
-    due(); await tick(); due(); await tick();
+    for (let i = 0; i < 3; i++) { due(); await tick(); }
     assert.equal((await log())[0].status, "failed");
     assert.equal((await call("GET", "/notifications")).body.items.some((n: { kind: string }) => n.kind === "webhook"), true, "after the last try it is a notification");
     assert.equal((await call("POST", `/settings/webhooks/${a.id}/test`)).body.ok, false);
@@ -1015,7 +1018,13 @@ test("a collection that requires review: members publish only a version an owner
   const post = (await call("GET", "/collections")).body.find((k: { key: string }) => k.key === "posts");
   assert.equal(post.requireReview, false, "off by default");
   assert.equal((await call("POST", `/entries/${id}/publish`, undefined, member)).status, 200, "nothing asked for, so a member publishes");
+  // A member's approval, given while review wasn't required, doesn't count once it is.
+  const seen = async () => (await call("GET", `/entries/${id}`)).body.updatedAt as string;
+  await call("POST", `/entries/${id}/review`, { to: "member@example.com" });
+  assert.equal((await call("POST", `/entries/${id}/review/answer`, { outcome: "approved", seen: await seen() }, member)).status, 204, "while it isn't required a named reviewer can approve");
   await call("PUT", "/collections/posts", { ...post, requireReview: true });
+  assert.equal((await call("GET", `/entries/${id}/review`, undefined, member)).body.gate.approved, false, "but a member's approval doesn't count now");
+  assert.equal((await call("POST", `/entries/${id}/publish`, undefined, member)).status, 400);
   const put = (data: unknown) => call("PUT", `/entries/${id}`, { collection: "posts", slug: "hello", data }, member);
   await put({ title: "Hello again" });
   const stop = await call("POST", `/entries/${id}/publish`, undefined, member);
@@ -1023,13 +1032,18 @@ test("a collection that requires review: members publish only a version an owner
   assert.equal((await call("GET", `/entries/${id}/review`, undefined, member)).body.gate.approved, false);
   await call("POST", `/entries/${id}/review`, { note: "ok?" }, member);
   assert.equal((await call("POST", `/entries/${id}/review/answer`, { outcome: "approved" }, member)).status, 403, "a member can't approve");
-  assert.equal((await call("POST", `/entries/${id}/review/answer`, { outcome: "approved" }, owner)).status, 204);
+  const old = await seen();
+  assert.equal((await call("POST", `/entries/${id}/review/answer`, { outcome: "approved" }, owner)).status, 409, "approval needs the version the owner looked at");
+  await put({ title: "Saved while the owner was reading" });
+  assert.equal((await call("POST", `/entries/${id}/review/answer`, { outcome: "approved", seen: old }, owner)).status, 409, "saved since they opened it");
+  assert.equal((await call("POST", `/entries/${id}/review/answer`, { outcome: "approved", seen: await seen() }, owner)).status, 204);
   assert.deepEqual((await call("GET", `/entries/${id}/review`, undefined, member)).body.gate, { required: true, approved: true, approvedBy: "owner@example.com" });
   await put({ title: "Hello once more" });
   assert.equal((await call("GET", `/entries/${id}/review`, undefined, member)).body.gate.approved, false, "a save ends the approval");
   assert.equal((await call("POST", `/entries/${id}/publish`, undefined, member)).status, 400);
   assert.equal((await call("POST", `/entries/${id}/approve`, undefined, member)).status, 403);
-  assert.equal((await call("POST", `/entries/${id}/approve`)).status, 200, "an owner can approve without a request");
+  assert.equal((await call("POST", `/entries/${id}/approve`, {})).status, 409, "no version named");
+  assert.equal((await call("POST", `/entries/${id}/approve`, { seen: await seen() })).status, 200, "an owner can approve without a request");
   assert.equal((await call("POST", `/entries/${id}/publish`, undefined, member)).status, 200);
   await put({ title: "Third" });
   assert.equal((await call("POST", "/entries/bulk", { ids: [id], action: "publish" }, member)).body.failed?.length ?? 1, 1, "bulk publish is held too");
@@ -1044,4 +1058,15 @@ test("pulse: unread count, and a marker that changes when a review is asked or w
   assert.notEqual(b.reviews, a.reviews); assert.equal(b.unread, a.unread + 1, "the owner was told");
   await call("DELETE", `/entries/${id}/review`, undefined, member);
   assert.notEqual((await call("GET", "/pulse")).body.reviews, b.reviews);
+});
+
+test("an owner who sets a go-live time in a review-required collection approves what they saved (the scheduler has no approval of its own)", async () => {
+  const { call, member, id } = await setup();
+  const post = (await call("GET", "/collections")).body.find((k: { key: string }) => k.key === "posts");
+  await call("PUT", "/collections/posts", { ...post, dates: true, requireReview: true });
+  const at = new Date(Date.now() + 36e5).toISOString(), gate = async () => (await call("GET", `/entries/${id}/review`, undefined, member)).body.gate;
+  await call("PUT", `/entries/${id}`, { collection: "posts", slug: "hello", data: { title: "Later" } });
+  assert.equal((await gate()).approved, false, "saved without a go-live time: no approval");
+  assert.equal((await call("PUT", `/entries/${id}`, { collection: "posts", slug: "hello", data: { title: "Later" }, publishAt: at })).status, 200);
+  assert.equal((await gate()).approved, true);
 });

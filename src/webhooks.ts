@@ -1,11 +1,12 @@
 import { drizzle } from "drizzle-orm/d1";
-import { and, desc, eq, lt, lte } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, lte } from "drizzle-orm";
 import { settings, webhookLog } from "./schema.ts";
 import { seal, unseal } from "./seal.ts";
 import { notify } from "./notifications.ts";
 
 // Webhooks: a web address that is told when something is published, taken off the site or deleted. The list (addresses can carry secrets, like a Slack one) is stored encrypted.
-// A hook is called while the change is made, waiting up to 4 seconds; a failure is tried again after 1 and 5 minutes, then it is a notification.
+// A change only queues its deliveries (so a slow or dead address never holds up publishing, even in a bulk publish); the every-minute job sends them, in parallel, waiting up to 4 seconds each.
+// A failure is tried again after 1 and 5 minutes, then it is a notification.
 export const EVENTS = ["entry.publish", "entry.unpublish", "entry.delete"] as const;
 export type HookEvent = (typeof EVENTS)[number];
 export type Hook = { id: string; url: string; secret?: string; events: HookEvent[] };
@@ -49,30 +50,30 @@ const KEEP = 30, DAYS = 14; // deliveries kept per hook, and how long
 const failNote = (d1: D1Database, h: { id: string; url: string }, event: string, why: string, tries: number) =>
   notify(d1, { kind: "webhook", ref: h.id, level: "error", title: `Webhook to ${new URL(h.url).host} failed`, body: `Sending “${event}” ${why}, even after ${tries} tries. Check the address in Settings > Webhooks.`, link: "#/settings/webhooks" });
 
-/** Tells every hook that wants this event, and keeps a record of each delivery. A failure is tried again later by retryHooks. Never throws: a broken hook must not break publishing. */
+/** Queues a delivery for every hook that wants this event; retryHooks (the every-minute job) sends them and tries again on failure. Never throws: a broken hook must not break publishing. */
 export async function emit(d1: D1Database, env: Env, event: HookEvent, entry: { id: string; collection: string; slug: string; label: string }, by: string) {
   try {
     const hooks = (await loadHooks(d1, env)).filter((h) => h.events.includes(event)), db = drizzle(d1), at = new Date();
-    await Promise.all(hooks.map(async (h) => {
-      const payload = { event, at: at.toISOString(), by, entry }, why = await callHook(h, payload);
-      await db.insert(webhookLog).values({ id: crypto.randomUUID(), hookId: h.id, host: new URL(h.url).host, event, at, body: JSON.stringify(payload), status: why ? "retrying" : "ok", error: why || null, attempts: 1, nextAt: why ? new Date(+at + RETRY_AFTER[0]) : null });
-    }));
+    for (const h of hooks) await db.insert(webhookLog).values({ id: crypto.randomUUID(), hookId: h.id, host: new URL(h.url).host, event, at, body: JSON.stringify({ event, at: at.toISOString(), by, entry }), status: "retrying", error: null, attempts: 0, nextAt: at });
   } catch { /* webhooks are a nicety */ }
 }
 
-/** Run by the every-minute job: tries the failed deliveries that are due again, gives up after three tries, and tidies old records. */
+/** Run by the every-minute job: sends the queued deliveries and tries the failed ones that are due again, gives up after three tries, and tidies old records. */
 export async function retryHooks(d1: D1Database, env: Env, now = Date.now()) {
-  const db = drizzle(d1), due = await db.select().from(webhookLog).where(and(eq(webhookLog.status, "retrying"), lte(webhookLog.nextAt, new Date(now)))).limit(20);
+  const db = drizzle(d1), due = await db.select().from(webhookLog).where(and(eq(webhookLog.status, "retrying"), lte(webhookLog.nextAt, new Date(now)))).limit(50);
   if (due.length) {
-    const hooks = await loadHooks(d1, env).catch(() => [] as Hook[]);
-    for (const r of due) {
+    let hooks: Hook[];
+    try { hooks = await loadHooks(d1, env); } catch { return; } // can't read the list right now (not the same as removed): leave everything for the next run
+    // Claim them first so a run that overlaps this one doesn't send the same deliveries again; the outcome below replaces the time.
+    await db.update(webhookLog).set({ nextAt: new Date(now + 120_000) }).where(inArray(webhookLog.id, due.map((r) => r.id)));
+    await Promise.all(due.map(async (r) => {
       const h = hooks.find((x) => x.id === r.hookId);
-      if (!h) { await db.update(webhookLog).set({ status: "failed", error: "The webhook was removed.", nextAt: null }).where(eq(webhookLog.id, r.id)); continue; }
+      if (!h) { await db.update(webhookLog).set({ status: "failed", error: "The webhook was removed.", nextAt: null }).where(eq(webhookLog.id, r.id)); return; }
       const why = await callHook(h, JSON.parse(r.body)), tries = r.attempts + 1;
       if (!why) await db.update(webhookLog).set({ status: "ok", error: null, attempts: tries, nextAt: null }).where(eq(webhookLog.id, r.id));
       else if (tries >= 3) { await db.update(webhookLog).set({ status: "failed", error: why, attempts: tries, nextAt: null }).where(eq(webhookLog.id, r.id)); await failNote(d1, h, r.event, why, tries); }
       else await db.update(webhookLog).set({ error: why, attempts: tries, nextAt: new Date(now + RETRY_AFTER[tries - 1]) }).where(eq(webhookLog.id, r.id));
-    }
+    }));
   }
   if (new Date(now).getMinutes() === 0) await db.delete(webhookLog).where(lt(webhookLog.at, new Date(now - DAYS * 864e5))); // hourly; the list per hook is capped when read
 }

@@ -26,7 +26,7 @@
 {#if loaded}
   {#if gate?.required}
     <p class="muted" style="margin:0 0 .6rem">{#if gate.approved}Approved by {gate.approvedBy}. {owner ? "" : "You can publish this version."}{:else}{owner ? "This collection asks for approval before members publish. Owners can publish directly." : "An owner has to approve this version before you can publish it."}{/if}
-      {#if owner && !gate.approved && !review} <button type="button" class="ghost" disabled={busy} onclick={() => run(() => api.approveEntry(id), "Approved")}>Approve this version</button>{/if}</p>
+      {#if owner && !gate.approved && !review} <button type="button" class="ghost" disabled={busy} onclick={() => run(() => api.approveEntry(id, stamp ?? ""), "Approved")}>Approve this version</button>{/if}</p>
   {/if}
   {#if review}
     <div class="notice stack" style="gap:.6rem; margin-bottom:1rem">
@@ -36,7 +36,7 @@
         <div class="inline"><button type="button" disabled={busy || !reply.trim()} onclick={() => run(() => api.answerReview(id, { outcome: "changes", note: reply.trim() }), "Sent back")}>Send back</button><button type="button" class="ghost" onclick={() => (changes = false)}>Cancel</button></div>
       {:else}
         <div class="inline">
-          {#if canAnswer}<button type="button" disabled={busy} onclick={() => run(() => api.answerReview(id, { outcome: "approved" }), "Approved")}>Approve</button><button type="button" class="ghost" onclick={() => (changes = true)}>Ask for changes</button>{/if}
+          {#if canAnswer}<button type="button" disabled={busy} onclick={() => run(() => api.answerReview(id, { outcome: "approved", seen: stamp }), "Approved")}>Approve</button><button type="button" class="ghost" onclick={() => (changes = true)}>Ask for changes</button>{/if}
           {#if canWithdraw}<button type="button" class="ghost" disabled={busy} onclick={() => run(() => api.withdrawReview(id), "Withdrawn")}>Withdraw</button>{/if}
         </div>
       {/if}

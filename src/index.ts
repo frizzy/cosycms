@@ -559,6 +559,7 @@ app.post("/entries", async (c) => {
   catch (e) { if (isConflict(e)) return c.json({ error: `slug already exists in this collection${locale ? ` in ${locale}` : ""}` }, 409); throw e; }
   await log(c, { action: "entry.create", collection: row.collection, entryId: row.id, label: await labelOf(c, row) });
   await syncSchedule(c, { ...row, live: null });
+  await approveIfScheduledByOwner(c, row as Row);
   await indexEntry(c, { ...row, live: null });
   return c.json((await attach(c, [shape({ ...row, status: "draft", live: null, pending: false, publishedAt: null, revisedAt: null, translationGroup: null, basedOn: null, basedHash: null })]))[0], 201);
 });
@@ -580,6 +581,7 @@ app.put("/entries/:id", async (c) => {
     const changed = [...(old.slug !== res.slug ? ["slug"] : []), ...changedKeys(old.data, res.data)];
     if (changed.length) await log(c, { action: "entry.save", collection: res.collection, entryId: res.id, label: await labelOf(c, res), detail: changed.join(", "), before: { slug: old.slug, data: old.data } });
     await syncSchedule(c, res);
+    await approveIfScheduledByOwner(c, res);
     await indexEntry(c, res);
     return c.json((await attach(c, [shape(res)]))[0]);
   } catch (e) { if (isConflict(e)) return c.json({ error: `slug already exists in this collection${old.locale ? ` in ${old.locale}` : ""}` }, 409); throw e; }
@@ -760,13 +762,25 @@ app.post("/entries/:id/translate", async (c) => {
 // Publishing is a separate step from saving: it copies the working draft to `live`, which is what the site gets. Both re-check the draft
 // first (a file or an entry it points at may have gone since it was saved).
 // In a collection that asks for review, anyone but an owner publishes only a version an owner approved (the scheduler counts as "anyone": a scheduled go-live needs an approved version too).
+// An approval counts when it is for this saved version and its giver is an owner now (a member's approval, given while review wasn't required, doesn't carry over).
+async function validApproval(c: { env: Env["Bindings"] }, row: Row) {
+  const [a] = await db(c).select().from(approvals).where(eq(approvals.entryId, row.id));
+  if (!a || a.draftAt.getTime() !== row.updatedAt.getTime()) return null;
+  const [by] = await db(c).select({ role: users.role }).from(users).where(eq(users.email, a.approvedBy));
+  return by?.role === "owner" ? a : null;
+}
+// An owner who sets a go-live time in a collection that asks for review is approving what they saved: the scheduler publishes as nobody in particular, so it needs that approval.
+async function approveIfScheduledByOwner(c: Ctx, row: Row) {
+  if (c.get("user").role !== "owner" || !row.publishAt || row.publishAt <= new Date()) return;
+  const [col] = await db(c).select({ r: collections.requireReview }).from(collections).where(eq(collections.key, row.collection));
+  if (col?.r) await approve(c, row, c.get("user").email);
+}
 async function needsApproval(c: { env: Env["Bindings"] }, row: Row, email: string): Promise<string | null> {
   const [col] = await db(c).select({ r: collections.requireReview }).from(collections).where(eq(collections.key, row.collection));
   if (!col?.r) return null;
   const [who] = await db(c).select({ role: users.role }).from(users).where(eq(users.email, email));
   if (who?.role === "owner") return null;
-  const [a] = await db(c).select().from(approvals).where(eq(approvals.entryId, row.id));
-  return a && a.draftAt.getTime() === row.updatedAt.getTime() ? null : "This collection needs an owner's approval before a member can publish. Ask for a review; once an owner approves this version, publish it.";
+  return (await validApproval(c, row)) ? null : "This collection needs an owner's approval before a member can publish. Ask for a review; once an owner approves this version, publish it.";
 }
 async function publishRow(c: { env: Env["Bindings"] }, row: Row, who: { email: string; via?: string }, via = "") {
   const now = new Date();
@@ -1403,9 +1417,8 @@ const reviewView = async (c: Ctx, r: typeof reviews.$inferSelect) => ({ requeste
 const owners = async (c: Ctx) => (await db(c).select({ email: users.email }).from(users).where(eq(users.role, "owner"))).map((u) => u.email);
 // The open request (or null) and where approval stands: `required` (the collection asks for it), `approved` (an owner approved this saved version; a later save ends it).
 const gateOf = async (c: Ctx, row: Row) => {
-  const [col] = await db(c).select({ r: collections.requireReview }).from(collections).where(eq(collections.key, row.collection)), [a] = await db(c).select().from(approvals).where(eq(approvals.entryId, row.id));
-  const ok = !!a && a.draftAt.getTime() === row.updatedAt.getTime();
-  return { required: !!col?.r, approved: ok, approvedBy: ok ? await nameOf(c, a.approvedBy) : null };
+  const [col] = await db(c).select({ r: collections.requireReview }).from(collections).where(eq(collections.key, row.collection)), a = await validApproval(c, row);
+  return { required: !!col?.r, approved: !!a, approvedBy: a ? await nameOf(c, a.approvedBy) : null };
 };
 const approve = (c: Ctx, row: Row, by: string) => db(c).insert(approvals).values({ entryId: row.id, approvedBy: by, draftAt: row.updatedAt, at: new Date() }).onConflictDoUpdate({ target: approvals.entryId, set: { approvedBy: by, draftAt: row.updatedAt, at: new Date() } });
 app.get("/entries/:id/review", humanOnly, async (c) => {
@@ -1415,9 +1428,13 @@ app.get("/entries/:id/review", humanOnly, async (c) => {
   return c.json({ review: r ? await reviewView(c, r) : null, gate: await gateOf(c, row) });
 });
 // An owner approving the saved version without a request being open (for a scheduled go-live, or to let a member publish).
+// Approval is for the version the approver was looking at: if it was saved since they opened it, they must look again.
+const STALE = { error: "This entry was saved after you opened it. Reload it and read the latest version before approving." };
+const sawIt = (row: Row, seen?: string) => !!seen && Date.parse(seen) === row.updatedAt.getTime();
 app.post("/entries/:id/approve", humanOnly, ownerOnly, async (c) => {
   const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
   if (!row) return c.json({ error: "not found" }, 404);
+  if (!sawIt(row, String((await c.req.json().catch(() => ({}))).seen ?? ""))) return c.json(STALE, 409);
   await approve(c, row, c.get("user").email);
   await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "review.approve", collection: row.collection, entryId: row.id, label: await labelOf(c, row) });
   return c.json(await gateOf(c, row));
@@ -1438,7 +1455,7 @@ app.post("/entries/:id/review", humanOnly, async (c) => {
 });
 // The person asked (any owner when nobody in particular was) answers; an owner can always answer. The requester gets a notification either way.
 app.post("/entries/:id/review/answer", humanOnly, async (c) => {
-  const b = z.object({ outcome: z.enum(["approved", "changes"]), note: z.string().trim().max(1000).optional() }).safeParse(await c.req.json().catch(() => null));
+  const b = z.object({ outcome: z.enum(["approved", "changes"]), seen: z.string().optional(), note: z.string().trim().max(1000).optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: "bad request" }, 400);
   const id = c.req.param("id"), me = c.get("user").email, [r] = await db(c).select().from(reviews).where(eq(reviews.entryId, id));
   if (!r) return c.json({ error: "There is no open review request on this entry." }, 404);
@@ -1448,6 +1465,7 @@ app.post("/entries/:id/review/answer", humanOnly, async (c) => {
   const [row] = await db(c).select().from(entries).where(eq(entries.id, id));
   if (row && b.data.outcome === "approved") {
     if (!isOwner && (await gateOf(c, row)).required) return c.json({ error: "In this collection only an owner can approve." }, 403);
+    if (!sawIt(row, b.data.seen)) return c.json(STALE, 409);
     await approve(c, row, me);
   }
   await db(c).delete(reviews).where(eq(reviews.entryId, id));
