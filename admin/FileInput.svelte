@@ -4,7 +4,7 @@
   import { optimise } from "./optimise";
   import { store } from "./store.svelte";
 
-  let { value = $bindable(), options, rename = false }: { value?: FileValue; options: ImageOptions; rename?: boolean } = $props(); // rename: the field publishes under the uploaded file's name, so it can be changed here
+  let { value = $bindable(), options, nameFrom = "slug" }: { value?: FileValue; options: ImageOptions; nameFrom?: string } = $props(); // nameFrom: what published files are named after (see the collection's field)
   let busy = $state(false), error = $state(""), info = $state(""), over = $state(false);
   const size = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
   let input: HTMLInputElement;
@@ -44,9 +44,9 @@
   {#if value}
     <button type="button" class="zoom" title="View larger" aria-label="View larger" onclick={() => (store.zoom = { src: blobUrl(value!.key), alt: value!.name })}><img src={blobUrl(value.key)} alt={value.name} /></button>
     <div class="meta">
-      {#if rename}<label class="fname">File name<input value={value.name.slice(0, dot(value.name))} onchange={(e) => { rebase(e.currentTarget.value); e.currentTarget.value = value!.name.slice(0, dot(value!.name)); }} /></label>
+      <label class="fname">File name<input value={value.name.slice(0, dot(value.name))} onchange={(e) => { rebase(e.currentTarget.value); e.currentTarget.value = value!.name.slice(0, dot(value!.name)); }} /></label>
       {#if value.originalName && value.originalName !== value.name}<span class="muted">Uploaded as {value.originalName} <button type="button" class="ghost" onclick={() => rebase(value!.originalName!.slice(0, dot(value!.originalName!)))}>Use that</button></span>{/if}
-      {:else}<strong>{value.name || "Image"}</strong>{/if}
+      {#if nameFrom !== "file"}<span class="muted">Shown in lists and the API. The published file is named after the {nameFrom === "alt" ? "alt text" : "slug"}.</span>{/if}
       <span class="muted">{value.width && value.height ? `${value.width} × ${value.height}, ` : ""}{size(value.size)}</span>
       <span class="inline">
         <button type="button" class="ghost" disabled={busy} onclick={() => input.click()}>Replace</button>
