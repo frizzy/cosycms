@@ -69,6 +69,7 @@
       }
       prev = hash = location.hash;
       menuOpen = false;
+      scrollTo(0, 0); // a new page starts at the top (a list restores its own position once it has loaded)
       if (store.me) { refreshCounts(); refreshUnread(); refreshSetup(); }
     };
     addEventListener("hashchange", on);
