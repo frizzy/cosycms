@@ -1131,3 +1131,20 @@ test("template actions set to run by themselves fill an empty text field on crea
   await call("PUT", "/settings/template-actions", [act()]);
   assert.equal((await call("POST", "/entries", { collection: "posts", slug: "c", data: { title: "Hi", body } })).body.data.summary ?? "", "", "no auto setting: only by hand");
 });
+
+test("a file of more than 300 entries imports in batches, one after another", async () => {
+  const { chunkImport, mergeCounts } = await import("./importchunks.ts");
+  const { call } = testEnv();
+  const entries = Array.from({ length: 640 }, (_, i) => ({ id: `id-${i}`, collection: "posts", slug: `p-${i}`, locale: "", data: { title: `P ${i}` } }));
+  const file = { format: "cosycms-export", version: 1, collections: [{ key: "posts", label: "Posts", fields: [{ key: "title", label: "Title", type: "text" }] }], blocks: [], entries };
+  assert.equal((await call("POST", "/import", file)).status, 400, "one request is still capped");
+  const parts = chunkImport(file);
+  assert.ok(parts.length >= 3 && parts.every((p) => p.entries!.length <= 300));
+  const got = [];
+  for (const p of parts) { const r = await call("POST", "/import", p); assert.equal(r.status, 200, JSON.stringify(r.body)); got.push(r.body); }
+  const total = mergeCounts(got);
+  assert.deepEqual([total.collections, total.entries, total.skippedTotal], [1, 640, 0]);
+  assert.equal((await call("GET", "/entries/search?collection=posts&limit=1")).body.total, 640);
+  const again = mergeCounts(await Promise.all(parts.map((p) => call("POST", "/import", p).then((r) => r.body))));
+  assert.equal(again.entries, 0, "running it again adds nothing");
+});

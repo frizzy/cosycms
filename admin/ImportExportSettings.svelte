@@ -2,9 +2,10 @@
   import { api, type ImportResult } from "./api";
   import { refreshCollections, refreshCounts, store } from "./store.svelte";
   import { toast } from "./toast.svelte";
+  import { chunkImport, mergeCounts } from "../src/importchunks";
 
   // A file with collections, blocks and entries (drafts). Pictures are not in it; Backups covers those.
-  let picked = $state<string[]>([]), file = $state<unknown>(), name = $state(""), preview = $state<ImportResult>(), busy = $state(false), error = $state("");
+  let progress = $state(""), picked = $state<string[]>([]), file = $state<any>(), name = $state(""), preview = $state<ImportResult>(), busy = $state(false), error = $state("");
   const href = $derived(`/api/export${picked.length ? `?collections=${picked.map(encodeURIComponent).join(",")}` : ""}`);
   const flip = (k: string) => (picked = picked.includes(k) ? picked.filter((x) => x !== k) : [...picked, k]);
 
@@ -13,17 +14,24 @@
     preview = undefined; error = ""; file = undefined;
     if (!f) return;
     name = f.name;
-    try { file = JSON.parse(await f.text()); preview = await api.importFile(file, true); } catch (err) { error = err instanceof SyntaxError ? "That file isn't JSON." : (err as Error).message; }
+    try {
+      file = JSON.parse(await f.text());
+      // A big file goes in batches. Looking first asks every batch with the collections included, since none exist yet.
+      preview = mergeCounts(await Promise.all(chunkImport(file).map((p) => api.importFile({ ...p, collections: file.collections ?? [], blocks: file.blocks ?? [] }, true))));
+    } catch (err) { error = err instanceof SyntaxError ? "That file isn't JSON." : (err as Error).message; }
   }
   async function run() {
     busy = true; error = "";
     try {
-      const r = await api.importFile(file, false);
+      const parts = chunkImport(file), done: Awaited<ReturnType<typeof api.importFile>>[] = [];
+      try { for (const [i, p] of parts.entries()) { progress = parts.length > 1 ? `Importing batch ${i + 1} of ${parts.length}…` : ""; done.push(await api.importFile(p, false)); } }
+      catch (err) { throw new Error(`${done.length ? `${mergeCounts(done).entries} entries were imported before it stopped. ` : ""}${(err as Error).message}${done.length ? " Run the import again to add the rest: what is already here is skipped." : ""}`); }
+      const r = mergeCounts(done);
       await Promise.all([refreshCollections(), refreshCounts()]);
       toast(`Imported ${r.entries} ${r.entries === 1 ? "entry" : "entries"} as drafts`);
       preview = undefined; file = undefined; name = "";
     } catch (err) { error = (err as Error).message; }
-    busy = false;
+    busy = false; progress = "";
   }
   const nothing = $derived(!!preview && !preview.collections && !preview.blocks && !preview.entries);
 </script>
@@ -39,9 +47,10 @@
 
 <section class="stack" style="margin-top:2rem">
   <h2>Import</h2>
-  <p class="muted">Adds what is missing from an export file. Collections, blocks and entries that already exist are left alone, and entries arrive as drafts, so nothing goes live until you publish it. Up to 300 entries a file: export a big collection on its own.</p>
+  <p class="muted">Adds what is missing from an export file. Collections, blocks and entries that already exist are left alone, and entries arrive as drafts, so nothing goes live until you publish it. A big file is sent in batches.</p>
   <label>Export file<input type="file" accept="application/json,.json" onchange={choose} /></label>
   {#if error}<p class="error">{error}</p>{/if}
+  {#if progress}<p class="muted" role="status">{progress}</p>{/if}
   {#if preview}
     <p>{#if nothing}Nothing to add from {name}.{:else}{name} would add {preview.collections} {preview.collections === 1 ? "collection" : "collections"}{#if preview.blocks}, {preview.blocks} {preview.blocks === 1 ? "block" : "blocks"}{/if} and {preview.entries} {preview.entries === 1 ? "entry" : "entries"}.{/if}</p>
     {#if preview.skippedTotal}
