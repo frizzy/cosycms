@@ -11,6 +11,7 @@ import { INDEX_VERSION, type Indexable, ftsQuery, rebuild as rebuildAll, reindex
 import { futureTime, runDue, setJob, type Job } from "./schedule.ts";
 import { TemplateDef } from "./templates.ts";
 import { bump, tooMany } from "./ratelimit.ts";
+import { asPerson } from "./usage.ts";
 import { changedKeys, historyLimits, logActivity, pruneHistory, type Event } from "./activity.ts";
 import { fieldChanges } from "./diff.ts";
 import { BlockDef, blockLibraries } from "./blocks.ts";
@@ -707,7 +708,7 @@ app.post("/entries/:id/reviewed", async (c) => {
 // Fills a translation from its original with a language model: every text field ("all"), or only the fields the original changed since ("changes",
 // which keeps the translator's wording). Either way the translation then counts as up to date with the original. Saved into the draft with a history entry, so Undo works.
 // Language models cost money per call: a person gets 40 a minute, plenty for editing and a stop for a runaway loop.
-app.on("POST", ["/ai/*", "/entries/:id/ai-translate"], async (c, next) => { const w = await bump(c.env.DB, `ai:${c.get("user").email}`, 40, 60); return w ? tooMany(w) : next(); });
+app.on("POST", ["/ai/*", "/entries/:id/ai-translate"], async (c, next) => { const w = await bump(c.env.DB, `ai:${c.get("user").email}`, 40, 60); return w ? tooMany(w) : asPerson({ d1: c.env.DB, email: c.get("user").email }, next); });
 app.post("/entries/:id/ai-translate", humanOnly, async (c) => {
   const body = z.object({ mode: z.enum(["all", "changes"]) }).safeParse(await c.req.json().catch(() => null));
   const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
@@ -1198,6 +1199,12 @@ app.put("/settings/models", humanOnly, ownerOnly, async (c) => {
   try { await saveModels(c.env.DB, c.env, input.data); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
   await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Language models" }); // not `log`: this doesn't change the site, so it shouldn't queue a deploy
   return c.json(await loadModels(c.env.DB));
+});
+// Who used which model, the last 30 days (calls and tokens; a provider that doesn't report counts is estimated).
+app.get("/settings/models/usage", humanOnly, ownerOnly, async (c) => {
+  const since = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  const rows = (await c.env.DB.prepare("select email, connection, model, sum(calls) as calls, sum(tokensIn) as tokensIn, sum(tokensOut) as tokensOut from ai_usage where day >= ? group by email, connection, model order by tokensIn + tokensOut desc").bind(since).all()).results;
+  return c.json({ days: 30, rows });
 });
 // A picture sent to a model: the key of one in the media store, or the picture itself, scaled down by the browser.
 const PictureIn = z.union([z.string().regex(KEY_RE), z.object({ mime: z.enum(Object.keys(IMAGE_TYPES) as [ImageMime, ...ImageMime[]]), base64: z.string().max(7_000_000) })]);

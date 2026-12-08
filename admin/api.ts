@@ -124,6 +124,7 @@ export const api = {
   importFile: (file: unknown, dry: boolean) => call<ImportResult>(dry ? "/import?dry=1" : "/import", { method: "POST", body: JSON.stringify(file) }),
   oldSlugs: (id: string) => call<string[]>(`/entries/${id}/redirects`),
   dropOldSlug: (id: string, slug: string) => call<void>(`/entries/${id}/redirects/${encodeURIComponent(slug)}`, { method: "DELETE" }),
+  modelUsage: () => call<{ days: number; rows: { email: string; connection: string; model: string; calls: number; tokensIn: number; tokensOut: number }[] }>("/settings/models/usage"),
   setupStatus: () => call<SetupInfo>("/setup-checklist"),
   hideSetup: (hidden: boolean) => call<void>("/setup-checklist", { method: "PUT", body: JSON.stringify({ hidden }) }),
   healthSettings: () => call<HealthCfg>("/health/settings"),

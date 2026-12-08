@@ -937,3 +937,20 @@ test("export and import: a file from one instance fills another with drafts; imp
   assert.deepEqual([again.collections, again.entries, again.skippedTotal], [0, 0, 2], "same collection and same entry are skipped");
   assert.equal((await b.call("POST", "/import", { ...file, entries: [{ ...file.entries[0], id: "other-id" }] })).body.skipped[1].why, "that address is taken");
 });
+
+test("language model use is counted per person from what the provider reports, or estimated; owners see it", async () => {
+  const { call, member } = await setup(), real = globalThis.fetch;
+  globalThis.fetch = (async () => Response.json({ message: { content: "Fixed." }, prompt_eval_count: 120, eval_count: 30 })) as never;
+  try {
+    await call("PUT", "/settings/models", { connections: [{ id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434" }], tasks: { rewrite: { connection: "o1", model: "llama3.2" } } });
+    await call("POST", "/ai/run", { action: "proofread", text: "Teh kiln", field: "t" }, member);
+    await call("POST", "/ai/run", { action: "proofread", text: "Teh kiln", field: "t" }, member);
+    globalThis.fetch = (async () => Response.json({ message: { content: "Twelve chars" } })) as never; // no counts: estimated
+    await call("POST", "/ai/run", { action: "proofread", text: "Teh kiln", field: "t" });
+    const u = (await call("GET", "/settings/models/usage")).body.rows as { email: string; calls: number; tokensIn: number; tokensOut: number }[];
+    const m = u.find((r) => r.email === "member@example.com")!, o = u.find((r) => r.email === "owner@example.com")!;
+    assert.deepEqual([m.calls, m.tokensIn, m.tokensOut], [2, 240, 60]);
+    assert.equal(o.calls, 1); assert.ok(o.tokensIn > 0 && o.tokensOut === 3, "estimated from the text");
+    assert.equal((await call("GET", "/settings/models/usage", undefined, member)).status, 403);
+  } finally { globalThis.fetch = real; }
+});

@@ -3,11 +3,15 @@
   import { refreshCollections, store } from "./store.svelte";
   import { toast } from "./toast.svelte";
   import { ask } from "./confirm.svelte";
+  import { person } from "./people";
 
   // Connections (a provider, its address and key) are set up once. Which model does a job is chosen separately for each job and each action,
   // from the models its connection offers. A key is typed once and never shown again: an empty key box on a saved connection keeps the key it has.
   type Row = ModelConnection & { apiKey: string; models: string[]; tested: string; testing: boolean };
   let info = $state<Pick<ModelSettings, "providers" | "taskList" | "builtinActions"> | null>(null), rows = $state<Row[]>([]), tasks = $state<Record<string, ModelRef>>({}), actions = $state<AiAction[]>([]), persona = $state(""), imageSize = $state(1024), error = $state(""), saving = $state(false);
+  let usage = $state<Awaited<ReturnType<typeof api.modelUsage>>>();
+  $effect(() => { api.modelUsage().then((u) => (usage = u), () => {}); });
+  const n = (x: number) => x.toLocaleString();
   const row = (c: ModelConnection): Row => ({ ...c, apiKey: "", models: [], tested: "", testing: false });
   const none = (): ModelRef => ({ connection: "", model: "" });
   $effect(() => { api.models().then((m) => {
@@ -132,10 +136,24 @@
   {/if}
 </section>
 
+<section class="stack" style="margin-top:2rem">
+  <h2>Use in the last {usage?.days ?? 30} days</h2>
+  {#if !usage}<p class="muted" aria-busy="true">Loading…</p>
+  {:else if !usage.rows.length}<p class="muted">Nothing has been sent to a model yet.</p>
+  {:else}
+    <table class="usage">
+      <thead><tr><th>Person</th><th>Model</th><th class="num">Calls</th><th class="num">Tokens in</th><th class="num">Tokens out</th></tr></thead>
+      <tbody>{#each usage.rows as r}<tr><td>{person(r.email).name}</td><td>{r.connection} · {r.model}</td><td class="num">{n(r.calls)}</td><td class="num">{n(r.tokensIn)}</td><td class="num">{n(r.tokensOut)}</td></tr>{/each}</tbody>
+    </table>
+    <p class="muted">Counts are what the provider reported; where it said nothing they are estimated at about four characters to a token. Prices differ by model, so check them with the provider.</p>
+  {/if}
+</section>
+
 <style>
   .conn { border:1px solid var(--edge, var(--control)); border-radius:var(--radius); padding:.7rem .9rem; margin:0; display:grid; gap:.7rem; }
   .conn legend { font-weight:600; padding:0 .3rem; }
   .job small { display:block; font-weight:400; }
   .mpick { display:flex; gap:.5rem; width:100%; } .mpick > * { flex:1; min-width:0; }
+  .usage { width:100%; border-collapse:collapse; } .usage th, .usage td { text-align:left; padding:.45rem .6rem; border-bottom:1px solid var(--line); } .usage .num { text-align:right; font-variant-numeric:tabular-nums; }
   .builtin { margin:0; padding-left:1.1rem; display:grid; gap:.25rem; }
 </style>

@@ -1,3 +1,4 @@
+import { addUsage, estimate, reported, whoIsAsking, type Tokens } from "./usage.ts";
 import { baseOf, connectionKey, loadModels, pick, type Using } from "./models.ts";
 import { r2Store } from "./blobs.ts";
 import { IMAGE_TYPES, KEY_RE, sniffImage, type ImageMime } from "./images.ts";
@@ -72,15 +73,19 @@ async function open(conn: Using, apiKey: string | undefined, system: string, use
 
 /** One question to a model, answered with text. Plain error messages: they're shown to editors. */
 export async function complete(conn: Using, apiKey: string | undefined, system: string, user: string, image?: Image, history: Turn[] = []): Promise<string> {
+  const who = whoIsAsking();
   const b = (await (await open(conn, apiKey, system, user, image, history, false)).json().catch(() => null)) as { content?: { type: string; text?: string }[]; choices?: { message?: { content?: string } }[]; message?: { content?: string } } | null;
   const text = (conn.provider === "anthropic" ? b?.content?.filter((x) => x.type === "text").map((x) => x.text).join("") : conn.provider === "ollama" ? b?.message?.content : b?.choices?.[0]?.message?.content)?.trim();
   if (!text) throw new Error(`${conn.name} sent back nothing. Try again, or check the model name in Language models.`);
+  const got = reported(conn.provider, b), guess = estimate(system.length + user.length + history.reduce((n, t) => n + String(t.content).length, 0), text.length);
+  await addUsage(who, conn, { in: got.in ?? guess.in, out: got.out ?? guess.out });
   return text;
 }
 
 /** The same, as it is written: the pieces of text in the order they arrive. Connecting and key problems throw before the first piece. */
 export async function completeStream(conn: Using, apiKey: string | undefined, system: string, user: string, history: Turn[] = [], image?: Image) {
-  const res = await open(conn, apiKey, system, user, image, history, true), reader = res.body!.getReader(), dec = new TextDecoder();
+  const who = whoIsAsking(), res = await open(conn, apiKey, system, user, image, history, true), reader = res.body!.getReader(), dec = new TextDecoder();
+  const seen: Partial<Tokens> = {}, asked = system.length + user.length + history.reduce((n, t) => n + String(t.content).length, 0); let written = 0;
   // Anthropic and OpenAI send server-sent events ("data: {json}" lines); Ollama sends one JSON object per line.
   const piece = (line: string): string => {
     const l = line.startsWith("data:") ? line.slice(5).trim() : line.trim();
@@ -88,17 +93,20 @@ export async function completeStream(conn: Using, apiKey: string | undefined, sy
     let j: any; try { j = JSON.parse(l); } catch { return ""; }
     if (j.type === "error" || (j.error && conn.provider !== "ollama")) throw new Error(`${conn.name} stopped: ${j.error?.message ?? j.error ?? "an error"}.`);
     if (j.error) throw new Error(`${conn.name} stopped: ${j.error}.`);
+    const u = reported(conn.provider, j); if (u.in != null) seen.in = u.in; if (u.out != null) seen.out = u.out; // each provider reports its counts in a different piece
     return conn.provider === "anthropic" ? (j.type === "content_block_delta" ? j.delta?.text ?? "" : "") : conn.provider === "ollama" ? j.message?.content ?? "" : j.choices?.[0]?.delta?.content ?? "";
   };
   return (async function* () {
     let buf = "";
-    for (;;) {
-      const { value, done } = await reader.read().catch(() => { throw new Error(`The connection to ${conn.name} dropped.`); });
-      buf += dec.decode(value, { stream: !done });
-      const lines = buf.split("\n"); buf = done ? "" : lines.pop()!;
-      for (const line of done ? lines.concat(buf) : lines) { const t = piece(line); if (t) yield t; }
-      if (done) return;
-    }
+    try {
+      for (;;) {
+        const { value, done } = await reader.read().catch(() => { throw new Error(`The connection to ${conn.name} dropped.`); });
+        buf += dec.decode(value, { stream: !done });
+        const lines = buf.split("\n"); buf = done ? "" : lines.pop()!;
+        for (const line of done ? lines.concat(buf) : lines) { const t = piece(line); if (t) { written += t.length; yield t; } }
+        if (done) return;
+      }
+    } finally { const g = estimate(asked, written); await addUsage(who, conn, { in: seen.in ?? g.in, out: seen.out ?? g.out }); } // also when the reader stops early
   })();
 }
 

@@ -4,6 +4,7 @@
   "account_id": "499288dc88a6d7445479fa53b4cdff99",
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_als"], // AsyncLocalStorage: a language model call knows who asked (src/usage.ts)
   "workers_dev": false,
   "triggers": { "crons": ["* * * * *"] }, // the scheduler tick, every minute (see src/schedule.ts)
   "assets": { "directory": "admin/dist", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/oauth/*", "/auth/*", "/mcp", "/.well-known/*"] },

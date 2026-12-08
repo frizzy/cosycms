@@ -160,3 +160,9 @@ export const slugHistory = sqliteTable("slug_history", {
 
 // Counters for rate limits: how many times a key (a sign-in attempt source, a person using a language model) did something since `start`. See src/ratelimit.ts.
 export const rateLimit = sqliteTable("rate_limit", { key: text().primaryKey(), start: integer().notNull(), count: integer().notNull() });
+
+// Language model use per person per day (see src/usage.ts).
+export const aiUsage = sqliteTable("ai_usage", {
+  day: text().notNull(), email: text().notNull(), connection: text().notNull(), model: text().notNull(),
+  calls: integer().notNull().default(0), tokensIn: integer().notNull().default(0), tokensOut: integer().notNull().default(0),
+}, (t) => [primaryKey({ columns: [t.day, t.email, t.connection, t.model] })]);
