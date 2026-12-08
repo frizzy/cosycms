@@ -1,4 +1,5 @@
 // Tiptap JSON -> Markdown. Pure and dependency-free so it runs on Workers, Node and in the browser.
+import { parseVideo, videoHtml } from "./video.ts";
 import { isBlockNode, type BlockDef } from "./blocks.ts";
 // Rule: raw nodes (rawBlock / rawInline) hold Markdown or HTML the editor can't represent; they are written back verbatim.
 export type Mark = { type: string; attrs?: Record<string, any> };
@@ -54,6 +55,7 @@ const pick = (a: Record<string, unknown> = {}) => Object.fromEntries(["align", "
 
 /** The same document with each library image carrying its published path and alt text, for JSON output. */
 export function resolveDoc(n: Node, resolve: ImageResolver, defs?: Map<string, BlockDef>): Node {
+  if (n.type === "video") { const v = parseVideo(String(n.attrs?.url ?? "")); return v ? { type: "video", attrs: { url: v.watch, title: n.attrs?.title ?? "", provider: v.provider, id: v.id, embed: v.embed } } : n; }
   if (n.type === "libraryImage") { const r = resolve(String(n.attrs?.entry), n.attrs ?? {}); return r ? { type: "libraryImage", attrs: { src: r.src, alt: r.alt, ...pick(n.attrs) } } : n; }
   const content = n.content ? n.content.map((c) => resolveDoc(c, resolve, defs)) : undefined;
   if (isBlockNode(n.type)) {
@@ -221,6 +223,7 @@ function blockOne(n: Node, prev: Node | undefined, alt: boolean): string {
     }
     case "horizontalRule": return "---";
     case "rawBlock": return String(n.attrs?.source ?? "");
+    case "video": { const v = parseVideo(String(n.attrs?.url ?? "")); return v ? videoHtml(v, String(n.attrs?.title ?? "")) : String(n.attrs?.url ?? ""); }
     case "libraryImage": {
       const r = images?.(String(n.attrs?.entry), n.attrs ?? {}) ?? { src: String(n.attrs?.src ?? ""), alt: String(n.attrs?.alt ?? "") };
       const o = Object.entries(pick(n.attrs)).map(([k, v]) => ` ${k}=${jsxString(String(v))}`).join("");

@@ -208,8 +208,8 @@ function lenientJson(text: string): unknown {
   }
   try { return JSON.parse(out.replace(/,\s*([}\]])/g, "$1")); } catch { return undefined; }
 }
-const media = (n: any): any[] => [...(n.type === "libraryImage" || n.type === "image" || isBlockNode(n.type) ? [n] : []), ...(n.content ?? []).flatMap(media)];
-const mediaKey = (n: any) => n.type === "libraryImage" ? "l:" + n.attrs?.entry : n.type === "image" ? "i:" + n.attrs?.src : "b:" + JSON.stringify(n.attrs);
+const media = (n: any): any[] => [...(n.type === "libraryImage" || n.type === "image" || n.type === "video" || isBlockNode(n.type) ? [n] : []), ...(n.content ?? []).flatMap(media)];
+const mediaKey = (n: any) => n.type === "libraryImage" ? "l:" + n.attrs?.entry : n.type === "image" ? "i:" + n.attrs?.src : n.type === "video" ? "v:" + n.attrs?.url : "b:" + JSON.stringify(n.attrs);
 /** Pictures and blocks the model left out of a rewrite of existing content go back at the end, so a draft never silently drops them. */
 function keepMedia(old: unknown, next: { content: any[] }) {
   if (!old || typeof old !== "object") return;

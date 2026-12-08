@@ -58,6 +58,10 @@ fetch("{{origin}}/api/v1/posts?limit=5&key=cosy_p_…").then((r) => r.json())
 
 Picture addresses look like `{{origin}}/api/v1/files/<name>`. Any picture a published entry uses can be fetched without a token, so `<img>` tags work. Names are hashes of the picture, and the files are cached for a year.
 
+## Videos
+
+Rich text can hold a YouTube or Vimeo video. In Markdown (and MDX, and the files published to GitHub) it is an `<iframe>` with the privacy-friendly address (`youtube-nocookie.com`), a title for screen readers, `loading="lazy"` and `allowFullScreen`. With `format=json` the editor node arrives as `{ "type": "video", "attrs": { "url", "title", "provider", "id", "embed" } }`, so a site can render its own player. Only YouTube and Vimeo addresses are accepted, and the embed address is always rebuilt from the video's id.
+
 ## Caching
 
 Each answer has an `ETag` that changes when what you publish changes. Editing a draft doesn't change it. Send it back as `If-None-Match` and you get a 304 with no body, which costs the server one small query.

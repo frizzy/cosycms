@@ -5,6 +5,7 @@ import Link from "@tiptap/extension-link";
 import type { BlockDef } from "../src/blocks";
 import { OPEN_SVG } from "./openIcon";
 import { IMAGE_ALIGN, IMAGE_SIZE } from "../src/blocks";
+import { parseVideo, providerName } from "../src/video";
 
 // Markdown or HTML the editor can't represent is kept as written in these nodes (see src/markdown-import.ts).
 export const RawBlock = Node.create({
@@ -65,14 +66,35 @@ export const libraryImage = (hooks: { replace(pos: number): void; remove(pos: nu
   },
 });
 
+// A YouTube or Vimeo video. The editor shows a card (not the player: a third-party page doesn't belong in the editor); the site gets an embed (see src/video.ts).
+export const videoNode = (hooks: { edit(pos: number, attrs: { url: string; title: string }): void }) => Node.create({
+  name: "video", group: "block", atom: true, draggable: true, selectable: true, priority: 200,
+  addAttributes: () => ({ url: { default: "" }, title: { default: "" } }),
+  parseHTML: () => [{ tag: "div[data-video]", getAttrs: (el) => ({ url: (el as HTMLElement).getAttribute("data-video"), title: (el as HTMLElement).getAttribute("data-title") ?? "" }) }],
+  renderHTML: ({ node }) => ["div", { "data-video": node.attrs.url, "data-title": node.attrs.title, class: "videocard" }, node.attrs.title || node.attrs.url],
+  addNodeView: () => ({ node: initial, getPos, editor }) => {
+    let node = initial;
+    const dom = h("div", "block videoblock"), head = h("div", "block-head"), title = h("strong"), note = h("small", "muted");
+    const edit = h("button", "ghost", "Edit") as HTMLButtonElement, remove = h("button", "ghost remove", "×") as HTMLButtonElement;
+    edit.type = remove.type = "button"; head.contentEditable = "false"; head.draggable = true;
+    remove.setAttribute("aria-label", "Remove video"); remove.title = "Remove video";
+    add(head, title, h("span", "spacer"), edit, remove); add(dom, head, note);
+    const paint = () => { const v = parseVideo(node.attrs.url); title.textContent = v ? `${providerName(v)} video${node.attrs.title ? `: ${node.attrs.title}` : ""}` : "Video"; note.textContent = v ? node.attrs.url : `Not a YouTube or Vimeo address: ${node.attrs.url}`; dom.classList.toggle("bad", !v); };
+    paint();
+    edit.addEventListener("click", () => { const pos = getPos(); if (typeof pos === "number") hooks.edit(pos, { url: node.attrs.url, title: node.attrs.title }); });
+    remove.addEventListener("click", () => { const pos = getPos(); if (typeof pos === "number") editor.chain().focus().deleteRange({ from: pos, to: pos + node.nodeSize }).run(); });
+    return { dom, update: (n) => { if (n.type !== node.type) return false; node = n; paint(); return true; }, stopEvent: (e) => !!(e.target as Element).closest?.("button") && head.contains(e.target as Element), ignoreMutation: () => true };
+  },
+});
+
 // Markdown links can carry a title; the stock Link mark has no attribute for it.
 const RichLink = Link.extend({ addAttributes() { return { ...this.parent?.(), title: { default: null } }; } });
 
-export const richExtensions = (hooks: Parameters<typeof libraryImage>[0]) => [
+export const richExtensions = (hooks: Parameters<typeof libraryImage>[0] & Parameters<typeof videoNode>[0]) => [
   StarterKit.configure({ link: false }),
   RichLink.configure({ openOnClick: false, protocols: [{ scheme: "cosy", optionalSlashes: true }] }), // cosy:entry/<id> links to another entry
   Image.configure({ inline: true }),
-  RawBlock, RawInline, libraryImage(hooks),
+  RawBlock, RawInline, libraryImage(hooks), videoNode(hooks),
 ];
 
 // ---- Custom content blocks (see src/blocks.ts) ------------------------------------------------------------------------

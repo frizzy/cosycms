@@ -1,0 +1,32 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { parseVideo, videoHtml, videoFromHtml } from "./video.ts";
+import { toMarkdown, resolveDoc, type Node } from "./markdown.ts";
+import { fromMarkdown } from "./markdown-import.ts";
+
+test("video addresses: YouTube and Vimeo in their usual forms; nothing else", () => {
+  const yt = "dQw4w9WgXcQ";
+  for (const u of [`https://www.youtube.com/watch?v=${yt}&t=10s`, `https://youtu.be/${yt}?si=x`, `https://m.youtube.com/shorts/${yt}`, `https://www.youtube-nocookie.com/embed/${yt}`, `https://youtube.com/live/${yt}`])
+    assert.equal(parseVideo(u)?.id, yt, u);
+  assert.equal(parseVideo(`https://youtu.be/${yt}`)?.embed, `https://www.youtube-nocookie.com/embed/${yt}`);
+  assert.deepEqual([parseVideo("https://vimeo.com/76979871")?.embed, parseVideo("https://player.vimeo.com/video/76979871?h=abc")?.id], ["https://player.vimeo.com/video/76979871", "76979871"]);
+  for (const bad of ["", "not a url", "https://evil.example.com/watch?v=dQw4w9WgXcQ", "https://www.youtube.com/watch?v=short", "javascript:alert(1)", "https://youtube.com.evil.com/embed/dQw4w9WgXcQ", "https://vimeo.com/channels/staffpicks"])
+    assert.equal(parseVideo(bad), null, bad);
+});
+
+test("a video becomes an embed in Markdown and comes back as a video; other HTML stays raw", () => {
+  const doc = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Watch:" }] }, { type: "video", attrs: { url: "https://youtu.be/dQw4w9WgXcQ", title: "How it's \"fired\"" } }] } as Node;
+  const md = toMarkdown(doc);
+  assert.match(md, /<iframe src="https:\/\/www\.youtube-nocookie\.com\/embed\/dQw4w9WgXcQ" title="How it's &quot;fired&quot;" loading="lazy" allowFullScreen><\/iframe>/);
+  const back = fromMarkdown(md);
+  assert.deepEqual(back[1], { type: "video", attrs: { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", title: 'How it\'s "fired"' } });
+  assert.equal(toMarkdown({ type: "doc", content: back }), md, "stable after another trip");
+  assert.equal(fromMarkdown('<iframe src="https://evil.example.com/x"></iframe>')[0].type, "rawBlock", "any other embed is kept as written, not turned into a video");
+  assert.equal(fromMarkdown(md, { mdx: true })[1].type, "video", "also in MDX");
+  assert.equal(videoFromHtml(videoHtml(parseVideo("https://vimeo.com/76979871")!))?.attrs?.title, "", "the default title isn't kept as a title");
+});
+
+test("JSON output carries the provider, id and embed address", () => {
+  const out = resolveDoc({ type: "doc", content: [{ type: "video", attrs: { url: "https://vimeo.com/76979871", title: "" } }] } as Node, () => undefined);
+  assert.deepEqual(out.content![0].attrs, { url: "https://vimeo.com/76979871", title: "", provider: "vimeo", id: "76979871", embed: "https://player.vimeo.com/video/76979871" });
+});

@@ -14,6 +14,7 @@
   import { blobUrl, type FileValue } from "../src/images";
   import PickerDialog from "./PickerDialog.svelte";
   import LinkDialog from "./LinkDialog.svelte";
+  import VideoDialog from "./VideoDialog.svelte";
   import AiAction from "./AiAction.svelte";
   import { untrack } from "svelte";
 
@@ -81,7 +82,7 @@
         handlePaste: (_v, e) => takeImage(e.clipboardData?.files),
         handleDrop: (_v, e) => takeImage((e as DragEvent).dataTransfer?.files),
       },
-      extensions: [...richExtensions({ replace: (pos) => { replacing = pos; picker?.open(); }, remove: removeImage, href: (id) => (library ? `#/${library}/${id}` : undefined), options: () => !!imageComponent, set: setImage }), ...blockExtensions(blocks, { edit: editBlock, remove: removeBlock })],
+      extensions: [...richExtensions({ edit: (pos, attrs) => videoDlg.open(attrs, (a) => editor?.chain().focus().command(({ tr }) => { tr.setNodeMarkup(pos, undefined, a); return true; }).run()), replace: (pos) => { replacing = pos; picker?.open(); }, remove: removeImage, href: (id) => (library ? `#/${library}/${id}` : undefined), options: () => !!imageComponent, set: setImage }), ...blockExtensions(blocks, { edit: editBlock, remove: removeBlock })],
       content: typeof initial === "string" ? fromText(initial) : (initial as object | undefined),
       onTransaction: () => queueMicrotask(() => tick++), // deferred: a blur fired while the editor is being torn down must not mutate state mid-teardown
       onUpdate: ({ editor }) => (value = editor.getJSON()),
@@ -194,7 +195,7 @@
     else editor!.chain().focus().insertContent({ type: "libraryImage", attrs }).run();
   }
 
-  let linkDlg: LinkDialog;
+  let linkDlg: LinkDialog, videoDlg: VideoDialog;
   function link() {
     if (!editor) return;
     linkDlg.open(editor.getAttributes("link").href ?? "", (href) => {
@@ -213,6 +214,7 @@
       <button type="button" title={b.title} class:on={isActive(b.active)} onclick={() => b.on(editor!.chain().focus()).run()}>{b.label}</button>
     {/each}
     <button type="button" title="Link" class:on={isActive("link")} onclick={link}>🔗</button>
+    <button type="button" title="Embed a YouTube or Vimeo video" onclick={() => videoDlg.open(undefined, (a) => editor?.chain().focus().insertContent({ type: "video", attrs: a }).run())}>Video</button>
     {#if library}<button type="button" title="Insert an image from the library" onclick={() => { replacing = undefined; picker.open(); }}>Image</button>{/if}
     {#if blocks.length}
       <!-- A menu of our own, not a <select>: the toolbar cancels mousedown to keep the editor's selection, which native dropdowns don't survive in every browser. -->
@@ -266,3 +268,4 @@
 {#if library}<PickerDialog bind:this={picker} collection={library} onchange={insertImage} />{/if}
 <BlockDialog bind:this={blockDlg} />
 <LinkDialog bind:this={linkDlg} />
+<VideoDialog bind:this={videoDlg} />

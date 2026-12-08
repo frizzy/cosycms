@@ -40,13 +40,14 @@ export function collapse(lines: Line[], ctx = 1): (Line | Gap)[] {
 }
 
 type Node = { type?: string; text?: string; attrs?: Record<string, unknown>; content?: Node[] };
-const LINE_END = new Set(["paragraph", "heading", "codeBlock", "listItem", "blockquote", "rawBlock", "libraryImage", "horizontalRule"]);
+const LINE_END = new Set(["paragraph", "heading", "codeBlock", "listItem", "blockquote", "rawBlock", "libraryImage", "video", "horizontalRule"]);
 
 /** Rich text (an editor document) as plain lines, so two versions can be compared. Images and blocks show as a marker. */
 export function docText(doc: unknown): string {
   const walk = (n: Node): string => {
     if (n.type === "text") return n.text ?? "";
     if (n.type === "hardBreak") return "\n";
+    if (n.type === "video") return `[video: ${n.attrs?.url ?? ""}]\n`;
     if (n.type === "libraryImage") return `[image${n.attrs?.alt ? `: ${n.attrs.alt}` : ""}]\n`;
     if (n.type === "rawBlock" || n.type === "rawInline") return `[${String(n.attrs?.raw ?? n.attrs?.text ?? "block").slice(0, 60)}]${n.type === "rawBlock" ? "\n" : ""}`;
     const inner = (n.content ?? []).map(walk).join("");

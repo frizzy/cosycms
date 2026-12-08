@@ -1,6 +1,7 @@
 // Markdown -> Tiptap JSON (runs in the browser; uses `marked` only for tokenising).
 // Rule: anything the editor can't represent (tables, task lists, HTML, link definitions, linked images) becomes a raw
 // node holding the original source, so nothing is dropped or rewritten.
+import { videoFromHtml } from "./video.ts";
 import { marked, type Token, type Tokens } from "marked";
 import type { Mark, Node } from "./markdown.ts";
 import { IMAGE_ALIGN, IMAGE_SIZE, blockNodeType, type BlockDef, type PropDef } from "./blocks.ts";
@@ -210,7 +211,7 @@ function blocks(tokens: Token[] = []): Node[] {
         return [{ type: x.ordered ? "orderedList" : "bulletList", ...(x.ordered ? { attrs: { start: typeof x.start === "number" ? x.start : 1 } } : {}),
           content: x.items.map((i) => listItem(i.tokens)) }];
       }
-      default: { const b = mdx && t.type === "html" ? parseComponent(t.raw) : undefined; return b ? [b] : raw(t.raw); } // html, table, link definitions, ...
+      default: { const v = t.type === "html" ? videoFromHtml(t.raw) : undefined, b = !v && mdx && t.type === "html" ? parseComponent(t.raw) : undefined; return v ? [v] : b ? [b] : raw(t.raw); } // html, table, link definitions, ...
     }
   });
 }
