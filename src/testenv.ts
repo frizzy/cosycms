@@ -63,5 +63,5 @@ export function testEnv() {
   }
   /** Any request with the headers given, answered as the raw Response (headers, 304s and all). */
   const raw = (path: string, init?: RequestInit) => app.fetch(new Request(`http://localhost${path}`, init), env, { waitUntil() {}, passThroughOnException() {} } as never);
-  return { raw, script, bearer, db, env: env as unknown as { BLOBS: { put(k: string, b: Uint8Array, o: { httpMetadata: { contentType: string } }): Promise<void> } }, call, owner, member, tick: () => tick(env) };
+  return { raw, script, bearer, db, env: env as unknown as { DB: D1Database; BLOBS: { put(k: string, b: Uint8Array, o: { httpMetadata: { contentType: string } }): Promise<void> } }, call, owner, member, tick: () => tick(env) };
 }

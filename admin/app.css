@@ -541,3 +541,11 @@ ul.fr-list { list-style:none; margin:0; padding:0; } ul.fr-list > li { display:f
 .fr-hit del { background:color-mix(in srgb, var(--danger) 22%, transparent); text-decoration:line-through; } .fr-hit ins { background:color-mix(in srgb, var(--ok) 24%, transparent); text-decoration:none; }
 .hc { margin:1.2rem 0; } .hc h2 { display:flex; align-items:center; gap:.5rem; font-size:1.05rem; margin:0 0 .3rem; } .hc.clear { opacity:.65; margin:.35rem 0; } .hc.clear h2 { margin:0; font-weight:500; } .hc .badge.ok { color:var(--ok); }
 header.sub { justify-content:flex-end; align-items:center; gap:.4rem; margin:-.4rem 0 1rem; }
+.setup ul { list-style:none; padding:0; margin:.8rem 0; display:grid; gap:.3rem; }
+.setup li { display:flex; align-items:center; gap:.8rem; padding:.55rem .2rem; }
+.setup li .grow { display:grid; gap:.1rem; } .setup li small { font-size:.85rem; }
+.setup .tick { flex:none; width:1.5rem; height:1.5rem; border-radius:50%; border:2px solid var(--line-strong); display:grid; place-items:center; font-size:.85rem; font-weight:700; color:var(--bg); }
+.setup li.done .tick { background:var(--ok); border-color:var(--ok); } .setup li.done a { color:var(--muted); text-decoration:line-through; }
+.setup.card { margin:0 0 1.4rem; padding:1rem 1.2rem; border:1px solid var(--line-strong); border-radius:10px; background:var(--accent-soft); }
+.setup.card h2 { margin:0 0 .2rem; font-size:1.1rem; }
+.sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }

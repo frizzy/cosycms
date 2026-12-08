@@ -4,6 +4,7 @@
   import { entryLabel, type Collection } from "../src/fields";
   import { blobUrl } from "../src/images";
   import { pieces } from "./highlight";
+  import SetupChecklist from "./SetupChecklist.svelte";
   import ClockIcon from "./ClockIcon.svelte";
 
   let q = $state(""), hits = $state<Hit[]>([]), total = $state(0), recent = $state<Entry[]>([]), loading = $state(true), error = $state(""), input = $state<HTMLInputElement>();
@@ -56,6 +57,7 @@
   {:else}<p class="muted">Nothing matches “{q.trim()}”.</p>{/if}
 {:else if loading}<div class="stack" aria-busy="true" aria-label="Loading"><div class="skel" style="height:44px"></div><div class="skel" style="height:44px"></div></div>
 {:else}
+  {#if owner && store.setup && !store.setup.complete && !store.setup.hidden}<SetupChecklist card />{/if}
   {#if queued.length}
     <section class="hits-group">
       <h2>Scheduled</h2>

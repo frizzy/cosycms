@@ -70,6 +70,7 @@ Each answer has an `ETag` that changes when what you publish changes. Editing a 
 - `400` an unknown sort or filter field. The message lists what is allowed.
 - `401` no valid token or key. `403` the website isn't allowed for this public key.
 - `404` no such collection, entry or picture. `405` anything other than reading.
-- A collection called `schema`, `search` or `files` can't be reached by name.
+- A collection called `schema`, `search`, `files` or `redirects` can't be reached by name.
+- **Renamed addresses.** When you change an entry's slug and publish, the old one keeps working: `/api/v1/<collection>/<old-slug>` answers `301` to the new address (`Location` header), so a client that follows redirects never notices. `GET /api/v1/redirects` lists them all (`collection`, `locale`, `from`, `to`, and `fromUrl`/`toUrl` when the collection has a URL pattern) for a static site to turn into its own redirect rules. An address leaves the list when another entry takes it, or when the entry is deleted or unpublished.
 - Lists, filters and search run over the published entries in memory, which suits sites with thousands of entries.
 - There are no rate limits in cosyCMS. Put a CDN or Cloudflare in front if the key is public.

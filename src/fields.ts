@@ -103,7 +103,7 @@ const checkSlugSource = (v: { dates?: boolean; slugSource?: string | null; title
     ctx.addIssue({ code: "custom", message: `title field "${v.titleField}" must be a single-line text field`, path: ["titleField"] });
 };
 
-const RESERVED = ["settings", "collections", "new", "schedule", "activity", "trash", "blocks", "templates", "notifications", "media-health", "link-check", "health", "replace", "help", "schema", "search", "files"]; // admin routes, and the delivery API's own addresses (/api/v1/schema, /search, /files)
+const RESERVED = ["settings", "collections", "new", "schedule", "activity", "trash", "blocks", "templates", "notifications", "media-health", "link-check", "health", "replace", "help", "schema", "search", "files", "redirects"]; // admin routes, and the delivery API's own addresses (/api/v1/schema, /search, /files)
 export const CollectionDef = baseDef.superRefine(checkSlugSource);
 export const CollectionCreate = baseDef.extend({
   key: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase letters, numbers and dashes")

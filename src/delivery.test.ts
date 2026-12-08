@@ -169,3 +169,20 @@ test("delivery API: include= gives linked entries whole, one level deep; unpubli
   assert.equal(list.items[0].data.author.data.name, "Ann");
   assert.equal((await get("/api/v1/authors?include=photo", s)).status, 200, "a link to an image stays the image");
 });
+
+test("delivery API: a renamed address redirects to the new one and is listed", async () => {
+  const { post, token, get, call } = await site();
+  const id = await post("old-name", { title: "Old name" });
+  const s = authz((await token({ label: "S", channel: "live" })).secret);
+  const rename = (slug: string) => call("PUT", `/entries/${id}`, { collection: "posts", slug, data: { title: "Old name" } });
+  await rename("new-name");
+  assert.equal((await get("/api/v1/posts/old-name", { ...s, redirect: "manual" })).status, 200, "until the rename is published, the old address is still the live one");
+  await call("POST", `/entries/${id}/publish`);
+  const r = await get("/api/v1/posts/old-name?fields=title", { ...s, redirect: "manual" });
+  assert.equal(r.status, 301); assert.equal(r.headers.get("location"), "/api/v1/posts/new-name?fields=title");
+  assert.equal((await get("/api/v1/posts/new-name", s)).status, 200);
+  assert.deepEqual(await (await get("/api/v1/redirects", s)).json(), [{ collection: "posts", from: "old-name", to: "new-name", fromUrl: "/blog/old-name", toUrl: "/blog/new-name" }]);
+  await rename("old-name"); await call("POST", `/entries/${id}/publish`);
+  assert.deepEqual(await (await get("/api/v1/redirects", s)).json(), [{ collection: "posts", from: "new-name", to: "old-name", fromUrl: "/blog/new-name", toUrl: "/blog/old-name" }], "taking the old address back drops its redirect");
+  assert.equal((await get("/api/v1/posts/nope", s)).status, 404);
+});

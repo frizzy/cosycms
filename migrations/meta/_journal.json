@@ -225,6 +225,20 @@
       "when": 1796701000000,
       "tag": "0032_based_hash",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "6",
+      "when": 1796702000000,
+      "tag": "0033_slug_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "6",
+      "when": 1796702100000,
+      "tag": "0034_rate_limit",
+      "breakpoints": true
     }
   ]
 }

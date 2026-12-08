@@ -6,6 +6,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { and, count, eq, gt, lt } from "drizzle-orm";
 import { z } from "zod";
 import { clients, tokens, users } from "./schema.ts";
+import { bump, clientOf, tooMany, wait } from "./ratelimit.ts";
 import { hashPassword, verifyPassword } from "./passwords.ts";
 import { authorizeUrl, configured, isProvider, verifiedEmail, type ProviderEnv } from "./providers.ts";
 import { logActivity, type Event } from "./activity.ts";
@@ -177,9 +178,15 @@ authRoutes.post("/api/setup", async (c) => {
 });
 
 authRoutes.post("/api/login", async (c) => {
-  const input = Credentials.safeParse(await c.req.json().catch(() => ({}))); // shortcut: no rate limit; add one (or Cloudflare WAF rules) before exposing publicly
+  const input = Credentials.safeParse(await c.req.json().catch(() => ({})));
+  // Wrong passwords are counted per address and per email; past the limit even the right password waits.
+  const keys = [[`login:ip:${clientOf(c.req.raw.headers)}`, 20], ...(input.success ? [[`login:email:${input.data.email}`, 10] as const] : [])] as const;
+  for (const [k, n] of keys) { const w = await wait(c.env.DB, k, n, 600); if (w) return tooMany(w); }
   const [u] = input.success ? await db(c.env).select().from(users).where(eq(users.email, input.data.email)) : [];
-  if (!input.success || !(await verifyPassword(input.data.password, u?.passwordHash)) || !u) return c.json({ error: "Wrong email or password." }, 401);
+  if (!input.success || !(await verifyPassword(input.data.password, u?.passwordHash)) || !u) {
+    for (const [k, n] of keys) await bump(c.env.DB, k, n, 600);
+    return c.json({ error: "Wrong email or password." }, 401);
+  }
   await startSession(c, u.id);
   return c.body(null, 204);
 });

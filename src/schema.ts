@@ -1,6 +1,6 @@
 import type { Field } from "./fields.ts";
 import type { PropDef } from "./blocks.ts";
-import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index, uniqueIndex, primaryKey } from "drizzle-orm/sqlite-core";
 
 // DB is the source of truth. `body` is the editor's native JSON (e.g. Tiptap), serialised.
 export const entries = sqliteTable("entries", {
@@ -148,3 +148,15 @@ export const notifications = sqliteTable("notifications", {
   link: text(),            // an https address, or an admin route like #/posts/<id>
   readAt: integer({ mode: "timestamp_ms" }),
 }, (t) => [uniqueIndex("notifications_ref").on(t.kind, t.ref), index("notifications_at").on(t.at)]);
+
+// Addresses a published entry used to have; the delivery API redirects them to where the entry is now.
+export const slugHistory = sqliteTable("slug_history", {
+  collection: text().notNull(),
+  locale: text().notNull().default(""),
+  slug: text().notNull(),
+  entryId: text().notNull(),
+  at: integer({ mode: "timestamp_ms" }).notNull(),
+}, (t) => [primaryKey({ columns: [t.collection, t.locale, t.slug] }), index("slug_history_entry").on(t.entryId)]);
+
+// Counters for rate limits: how many times a key (a sign-in attempt source, a person using a language model) did something since `start`. See src/ratelimit.ts.
+export const rateLimit = sqliteTable("rate_limit", { key: text().primaryKey(), start: integer().notNull(), count: integer().notNull() });

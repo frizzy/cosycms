@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "./api";
-  import { store, refreshCollections, refreshCounts, refreshUnread, refreshPeople } from "./store.svelte";
+  import { store, refreshCollections, refreshCounts, refreshUnread, refreshPeople, refreshSetup } from "./store.svelte";
   import EntryList from "./EntryList.svelte";
   import EntryEditor from "./EntryEditor.svelte";
   import CollectionBuilder from "./CollectionBuilder.svelte";
@@ -53,6 +53,7 @@
   // Hash routes: #/<collection>, #/<collection>/new, #/<collection>/<id>, #/collections/<key|new>, #/settings
   let hash = $state(location.hash);
   const owner = $derived(store.me?.role === "owner");
+  const setupOpen = $derived(owner && !!store.setup && !store.setup.complete);
   let menuOpen = $state(false); // phone width: the menu is a dropdown behind the hamburger
   $effect(() => {
     // Covers link clicks and back/forward alike: if the open editor has unsaved work, ask first, and put the hash back on "stay".
@@ -68,13 +69,13 @@
       }
       prev = hash = location.hash;
       menuOpen = false;
-      if (store.me) { refreshCounts(); refreshUnread(); }
+      if (store.me) { refreshCounts(); refreshUnread(); refreshSetup(); }
     };
     addEventListener("hashchange", on);
     api.me().then((me) => (store.me = me));
     return () => removeEventListener("hashchange", on);
   });
-  $effect(() => { if (store.me) { refreshCollections(); refreshCounts(); refreshUnread(); refreshPeople(); } });
+  $effect(() => { if (store.me) { refreshCollections(); refreshCounts(); refreshUnread(); refreshPeople(); refreshSetup(); } });
   // Builds finish and jobs fail while nobody is looking: check for new notifications now and then.
   $effect(() => { if (!store.me) return; const t = setInterval(refreshUnread, 60_000); return () => clearInterval(t); });
   // Whether social sign-in is set up: until it is, the Sign-in section of Settings carries a red dot.
@@ -137,8 +138,8 @@
       {#if a === "settings"}
         <a href="#/" class="navrow"><BackIcon />Back to content</a>
         <div class="navhead"><span>Settings</span></div>
-        {#each settingsTabs(owner) as t (t.id)}
-          <a href="#/settings/{t.id}" class:active={t.id === (b ?? settingsTabs(owner)[0].id)}>{t.label}{#if t.id === "signin" && owner && store.signIn === 0} <span class="dot" title="Needs setup"></span>{/if}</a>
+        {#each settingsTabs(owner, setupOpen) as t (t.id)}
+          <a href="#/settings/{t.id}" class:active={t.id === (b ?? settingsTabs(owner, setupOpen)[0].id)}>{t.label}{#if t.id === "signin" && owner && store.signIn === 0} <span class="dot" title="Needs setup"></span>{/if}</a>
         {/each}
       {:else}
         <div class="navhead"><span>Collections</span>{#if owner}<span class="navtools">{#if store.collections.length > 1}<button type="button" class="icon-btn" onclick={() => (reordering = !reordering)} aria-pressed={reordering} aria-label={reordering ? "Done ordering" : "Change the order"} title={reordering ? "Done" : "Change the order of the collections"}><OrderIcon done={reordering} /></button>{/if}<a href="#/collections/new" class="icon-btn" aria-label="New collection" title="New collection"><PlusIcon /></a></span>{/if}</div>

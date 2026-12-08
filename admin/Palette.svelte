@@ -41,7 +41,7 @@
       { id: "newc", label: "New collection", hint: "Create", go: to("#/collections/new") },
       ...store.collections.map((c) => ({ id: `cs-${c.key}`, label: `Collection settings: ${c.label}`, hint: "Settings", go: to(`#/collections/${c.key}`) })),
     ] : []),
-    ...settingsTabs(owner).map((t) => ({ id: `s-${t.id}`, label: t.id === "apps" ? "Connected apps" : `Settings: ${t.label}`, hint: "Settings", go: to(`#/settings/${t.id}`) })),
+    ...settingsTabs(owner, !!store.setup && !store.setup.complete).map((t) => ({ id: `s-${t.id}`, label: t.id === "apps" ? "Connected apps" : `Settings: ${t.label}`, hint: "Settings", go: to(`#/settings/${t.id}`) })),
   ]);
   const words = $derived(q.toLowerCase().split(/\s+/).filter(Boolean));
   let recent = $state<Recent[]>([]);

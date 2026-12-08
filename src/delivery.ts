@@ -14,6 +14,7 @@ import { tokenOf, type Channel } from "./content.ts";
 //   /api/v1/schema                        the collections and their fields
 //   /api/v1/<collection>                  a list: ?limit=&page=&sort=-publishedAt,title&filter[field]=a,b&q=&locale=&fields=a,b&include=author&format=markdown|json
 //   /api/v1/<collection>/<slug>           one entry (?locale=, ?format=)
+//   /api/v1/redirects                     old addresses and where they lead now
 //   /api/v1/search?q=&collection=&locale= ranked matches with an excerpt
 //   /api/v1/files/<name>                  an image that a published entry uses
 // A secret token (Authorization header) sees either channel; a public key (?key= or the header) is for browsers: live only, and only from its origins.
@@ -22,7 +23,7 @@ import { tokenOf, type Channel } from "./content.ts";
 const DEFAULT_LIMIT = 20, MAX_LIMIT = 100;
 type Visible = Awaited<ReturnType<typeof visible>>;
 type Row = { id: string; collection: string; slug: string; locale: string; group: string; data: Record<string, unknown>; publishedAt: Date | null; revisedAt: Date | null };
-type Loaded = Omit<Visible, "rows"> & { rows: Row[]; byCollection: Map<string, Row[]>; files: Set<string>; ids: Set<string>; byId: Map<string, Row> };
+type Loaded = Omit<Visible, "rows"> & { rows: Row[]; byCollection: Map<string, Row[]>; files: Set<string>; ids: Set<string>; byId: Map<string, Row>; moved: { collection: string; locale: string; slug: string; entryId: string }[] };
 const memo = new Map<string, { version: string; loaded: Loaded }>();
 export const clearDeliveryCache = () => memo.clear(); // for tests: a new database restarts the version counter
 
@@ -40,11 +41,13 @@ async function load(d1: D1Database, channel: Channel, version: string): Promise<
     byCollection.set(r.collection, [...(byCollection.get(r.collection) ?? []), r]);
     for (const f of v.ctx.collections.get(r.collection)?.fields ?? []) if (f.type === "file") { const k = (r.data[f.key] as FileValue | undefined)?.key; if (k) files.add(k.slice("media/".length)); }
   }
-  const loaded: Loaded = { ...v, byCollection, files, ids: new Set(rows.map((r) => r.id)), byId: new Map(rows.map((r) => [r.id, r])) };
+  const moved = (await d1.prepare("select collection, locale, slug, entryId from slug_history").all<Loaded["moved"][number]>()).results.filter((m) => rows.some((r) => r.id === m.entryId)); // only those whose entry is published
+  const loaded: Loaded = { ...v, moved, byCollection, files, ids: new Set(rows.map((r) => r.id)), byId: new Map(rows.map((r) => [r.id, r])) };
   memo.set(channel, { version, loaded });
   return loaded;
 }
 
+class Moved extends Error { to: string; constructor(to: string) { super("moved"); this.to = to; } }
 class Problem extends Error { status: number; constructor(status: number, message: string) { super(message); this.status = status; } }
 const fileUrl = (origin: string, key: string) => `${origin}/api/v1/files/${key.slice("media/".length)}`;
 const num = (s: string | null, d: number, min: number, max: number) => Math.min(Math.max(Number.isFinite(parseInt(s ?? "")) ? parseInt(s!) : d, min), max);
@@ -176,9 +179,20 @@ function one(v: Loaded, key: string, slug: string, q: URLSearchParams, o0: Opts)
   if (!col) throw new Problem(404, `No collection "${key}".`);
   const o = withInclude(col, q, o0);
   const r = inLocale(v.byCollection.get(key) ?? [], v, q.get("locale")).find((x) => x.slug === slug);
-  if (!r) throw new Problem(404, "No such entry.");
+  if (!r) {
+    // An old address: send the caller to where the entry is now.
+    const now = inLocale(v.moved.filter((m) => m.collection === key && m.slug === slug).map((m) => v.byId.get(m.entryId)!), v, q.get("locale"))[0];
+    if (now) throw new Moved(`/api/v1/${encodeURIComponent(key)}/${encodeURIComponent(now.slug)}${q.size ? `?${q}` : ""}`);
+    throw new Problem(404, "No such entry.");
+  }
   const others = v.ctx.locales ? v.rows.filter((x) => x.group === r.group && x.id !== r.id) : [];
   return { ...shape(r, v, o), ...(v.ctx.locales ? { translations: others.map((x) => { const e = shape(x, v, { ...o, keys: new Set() }); return { locale: x.locale, slug: x.slug, ...(e.url ? { url: e.url } : {}) }; }) } : {}) };
+}
+
+/** Every old address and where it leads, for a site to turn into redirects. url / toUrl are the pages when the collection has a URL pattern. */
+function redirects(v: Loaded) {
+  const page = (collection: string, slug: string, locale: string) => { const t = v.ctx.collections.get(collection)?.urlTemplate; return t ? fillLocale(t.replace("{slug}", slug), locale || undefined) : undefined; };
+  return v.moved.flatMap((m) => { const to = v.byId.get(m.entryId); return to ? [{ collection: m.collection, ...(m.locale ? { locale: m.locale } : {}), from: m.slug, to: to.slug, ...(page(m.collection, m.slug, m.locale) ? { fromUrl: page(m.collection, m.slug, m.locale), toUrl: page(to.collection, to.slug, to.locale) } : {}) }] : []; });
 }
 
 function schema(v: Loaded) {
@@ -215,11 +229,13 @@ export async function deliver(env: { DB: D1Database; BLOBS: R2Bucket }, req: Req
     if (req.headers.get("if-none-match")?.split(",").some((t) => t.trim() === etag)) return send(null, 304, headers);
     const v = await load(env.DB, tok.channel, version), q = url.searchParams, o: Opts = { origin: url.origin, json: q.get("format") === "json", keys: q.get("fields") ? new Set(q.get("fields")!.split(",")) : undefined, full: parts.length === 2 };
     if (parts[0] === "schema" && parts.length === 1) return send(schema(v), 200, headers);
+    if (parts[0] === "redirects" && parts.length === 1) return send(redirects(v), 200, headers);
     if (parts[0] === "search" && parts.length === 1) return send(search(v, q, o), 200, headers);
     if (parts.length === 1) return send(list(v, parts[0], q, o), 200, headers);
     if (parts.length === 2) return send(one(v, parts[0], parts[1], q, o), 200, headers);
     throw new Problem(404, "No such address.");
   } catch (e) {
+    if (e instanceof Moved) return send({ moved: e.to }, 301, { ...cors, location: e.to, "cache-control": "private, no-cache" });
     if (e instanceof Problem) return send({ error: e.message }, e.status, { ...cors, "cache-control": "no-store" });
     throw e;
   }

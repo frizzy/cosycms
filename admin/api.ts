@@ -62,6 +62,7 @@ export type ContentToken = { id: string; label: string; channel: "live" | "previ
 export type Channel = "live" | "preview"; // where a deploy goes: the live branch, or the preview branch
 export type ReplacePreview = { entries: { id: string; collection: string; collectionLabel: string; label: string; locale: string; published: boolean; count: number; hits: { field: string; label: string; pre: string; match: string; repl: string; post: string }[] }[]; entryTotal: number; matches: number };
 export type HealthCheck = { id: string; title: string; hint: string; total: number; hidden: number; items: { id: string; collection: string; label: string; detail: string; dismissed?: true }[] };
+export type SetupInfo = { items: { id: string; title: string; hint: string; done: boolean; optional?: true; to: string }[]; complete: boolean; hidden: boolean };
 export type HealthCfg = { editsDays: number; draftDays: number; oldDays: number; off: string[] };
 export type LinkProblem = { id: string; collection: string; label: string; locale: string; where: "live" | "draft"; kind: "missing" | "draft" | "untranslated"; target: string; targetLabel: string | null; targetLocale?: string };
 export type Used = { id: string; collection: string; slug: string; title: string };
@@ -119,6 +120,8 @@ export const api = {
   replacePreview: (b: { find: string; replace: string; matchCase: boolean; wholeWord: boolean; keepCase: boolean; collections: string[] }) => call<ReplacePreview>("/replace/preview", { method: "POST", body: JSON.stringify(b) }),
   replaceApply: (b: { find: string; replace: string; matchCase: boolean; wholeWord: boolean; keepCase: boolean; collections: string[]; ids: string[] }) => call<{ changed: number; matches: number; undo: string[]; skipped: { id: string; collection: string; label: string; error: string }[] }>("/replace/apply", { method: "POST", body: JSON.stringify(b) }),
   health: (hidden = false) => call<HealthCheck[]>(hidden ? "/health?hidden=1" : "/health"),
+  setupStatus: () => call<SetupInfo>("/setup-checklist"),
+  hideSetup: (hidden: boolean) => call<void>("/setup-checklist", { method: "PUT", body: JSON.stringify({ hidden }) }),
   healthSettings: () => call<HealthCfg>("/health/settings"),
   saveHealthSettings: (s: HealthCfg) => call<HealthCfg>("/health/settings", { method: "PUT", body: JSON.stringify(s) }),
   healthDismiss: (check: string, id: string, undo = false) => call<void>("/health/dismiss", { method: "POST", body: JSON.stringify({ check, id, undo }) }),

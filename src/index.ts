@@ -3,13 +3,14 @@ import { drizzle } from "drizzle-orm/d1";
 import { getTableColumns } from "drizzle-orm";
 import { and, asc, count, desc, eq, gt, gte, inArray, lt, isNull, like, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { activity, blocks, collections, entries, notifications, schedule, settings, templates, users } from "./schema.ts";
+import { activity, blocks, collections, entries, notifications, schedule, settings, slugHistory, templates, users } from "./schema.ts";
 import { AVATAR_IDS } from "./avatars.ts";
 import { notify, successWanted } from "./notifications.ts";
 import { unitsOf } from "./casing.ts";
 import { INDEX_VERSION, type Indexable, ftsQuery, rebuild as rebuildAll, reindex, reindexTemplate, searchIndex, unindex, unindexTemplate } from "./search.ts";
 import { futureTime, runDue, setJob, type Job } from "./schedule.ts";
 import { TemplateDef } from "./templates.ts";
+import { bump, tooMany } from "./ratelimit.ts";
 import { changedKeys, historyLimits, logActivity, pruneHistory, type Event } from "./activity.ts";
 import { fieldChanges } from "./diff.ts";
 import { BlockDef, blockLibraries } from "./blocks.ts";
@@ -695,6 +696,8 @@ app.post("/entries/:id/reviewed", async (c) => {
 
 // Fills a translation from its original with a language model: every text field ("all"), or only the fields the original changed since ("changes",
 // which keeps the translator's wording). Either way the translation then counts as up to date with the original. Saved into the draft with a history entry, so Undo works.
+// Language models cost money per call: a person gets 40 a minute, plenty for editing and a stop for a runaway loop.
+app.on("POST", ["/ai/*", "/entries/:id/ai-translate"], async (c, next) => { const w = await bump(c.env.DB, `ai:${c.get("user").email}`, 40, 60); return w ? tooMany(w) : next(); });
 app.post("/entries/:id/ai-translate", humanOnly, async (c) => {
   const body = z.object({ mode: z.enum(["all", "changes"]) }).safeParse(await c.req.json().catch(() => null));
   const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
@@ -744,6 +747,9 @@ async function publishRow(c: { env: Env["Bindings"] }, row: Row, who: { email: s
   if (row.publishAt && row.publishAt > now) return { error: { error: `This entry is set to go live ${row.publishAt.toISOString().replace("T", " ").slice(0, 16)} UTC, so it can't be published yet. It publishes itself then; to publish now, set the go-live time to now or clear it.` } };
   const ok = await parseEntry(c, { collection: row.collection, slug: row.slug, data: row.data }, false);
   if (!ok.value) return { error: ok.error };
+  // A renamed address keeps working: remember the old one (and forget any that this entry now takes back).
+  if (row.live && row.live.slug !== row.slug) await db(c).insert(slugHistory).values({ collection: row.collection, locale: row.locale, slug: row.live.slug, entryId: row.id, at: now }).onConflictDoUpdate({ target: [slugHistory.collection, slugHistory.locale, slugHistory.slug], set: { entryId: row.id, at: now } });
+  await db(c).delete(slugHistory).where(and(eq(slugHistory.collection, row.collection), eq(slugHistory.locale, row.locale), eq(slugHistory.slug, row.slug)));
   const [res] = await db(c).update(entries).set({ live: { slug: row.slug, data: ok.value.data }, status: "published", pending: false, publishedAt: row.publishedAt ?? row.publishAt ?? now, revisedAt: now }).where(eq(entries.id, row.id)).returning();
   await indexEntry(c, res); // the published version counts as a use of what it points at
   await logActivity(c.env.DB, who, { action: "entry.publish", collection: res.collection, entryId: res.id, label: await labelOf(c, res), detail: (row.live ? "changes" : "first time") + via });
@@ -942,6 +948,7 @@ async function deleteRow(c: Ctx, row: Row): Promise<string | null> {
   const users = (await usedBy(c, row)).map((u) => `${u.collection}/${u.slug}`);
   if (users.length) return `Still used by ${users.join(", ")}. Remove it there first.`;
   await db(c).delete(entries).where(eq(entries.id, row.id));
+  await db(c).delete(slugHistory).where(eq(slugHistory.entryId, row.id));
   await db(c).delete(schedule).where(eq(schedule.ref, row.id));
   await unindex(c.env.DB, row.id);
   await log(c, { action: "entry.delete", collection: row.collection, entryId: row.id, label: await labelOf(c, row), before: { slug: row.slug, data: row.data, locale: row.locale, group: row.translationGroup } });
@@ -1021,6 +1028,27 @@ app.put("/views/:collection", humanOnly, async (c) => {
 app.delete("/views/:collection/:name", humanOnly, async (c) => {
   const col = c.req.param("collection");
   return c.json(await keepViews(c.env.DB, col, (await loadViews(c.env.DB, col)).filter((v) => v.name !== c.req.param("name"))));
+});
+
+// Setup checklist for a new instance. The first three are what a working site needs; the others are nice to have. `hidden` only hides the card on the overview.
+app.get("/setup-checklist", ownerOnly, async (c) => {
+  const one = async (q: string) => !!(await c.env.DB.prepare(q).first());
+  const [live, tokens, models, hidden, first] = await Promise.all([loadDeploy(c.env.DB, c.env, "live"), listTokens(c.env.DB), loadModels(c.env.DB), c.env.DB.prepare("select 1 from settings where key = 'setup.hidden'").first(), db(c).select({ key: collections.key }).from(collections).orderBy(asc(collections.position), asc(collections.key)).limit(1)]);
+  const [entry, published, people] = await Promise.all([one("select 1 from entries limit 1"), one("select 1 from entries where status = 'published' limit 1"), one("select 1 from users limit 1 offset 1")]);
+  const items = [
+    { id: "site", title: "Connect your site", hint: "Choose how the site gets its content: publish to GitHub or a build hook, or let the site read the Content API.", done: live.method !== "none" || tokens.length > 0, to: "#/settings/publishing" },
+    { id: "entry", title: "Write your first entry", hint: first[0] ? "Open a collection and add an entry." : "Create a collection, then add an entry.", done: entry, to: first[0] ? `#/${first[0].key}` : "#/collections/new" },
+    { id: "publish", title: "Publish something", hint: "Nothing reaches the site until an entry is published.", done: published, to: first[0] ? `#/${first[0].key}` : "#/collections/new" },
+    { id: "models", title: "Add a language model", hint: "Gives writing help, translation and draft chats.", done: models.connections.length > 0, optional: true, to: "#/settings/models" },
+    { id: "people", title: "Invite a teammate", hint: "Others can edit, and you can review each other's work.", done: people, optional: true, to: "#/settings/people" },
+  ];
+  return c.json({ items, complete: items.every((i) => i.done || i.optional), hidden: !!hidden });
+});
+app.put("/setup-checklist", ownerOnly, async (c) => {
+  const b = z.object({ hidden: z.boolean() }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: "bad request" }, 400);
+  if (b.data.hidden) await db(c).insert(settings).values({ key: "setup.hidden", value: "1" }).onConflictDoNothing(); else await db(c).delete(settings).where(eq(settings.key, "setup.hidden"));
+  return c.body(null, 204);
 });
 
 // History settings: how many saved versions each entry keeps, and how long a deleted entry stays in the trash.
