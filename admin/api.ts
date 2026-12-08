@@ -46,7 +46,7 @@ export type Method = "none" | "github" | "hook";
 export type Settings = { liveMethod?: Method; previewMethod?: Method; liveAuto?: boolean; previewAuto?: boolean; repo?: string; branch?: string; dir?: string; previewBranch?: string; previewDir?: string; hasLiveHook?: boolean; hasPreviewHook?: boolean; hasToken: boolean; tokenError?: string };
 export type SettingsInput = { liveMethod?: Method; previewMethod?: Method; liveAuto?: boolean; previewAuto?: boolean; repo: string; branch: string; dir: string; previewBranch: string; previewDir: string; liveHook?: string; previewHook?: string; token?: string };
 
-export type CollectionInput = { key?: string; label: string; slugSource?: string | null; titleField?: string | null; thumbField?: string | null; format?: "json" | "markdown" | "mdx" | null; folder?: string | null; bodyField?: string | null; urlTemplate?: string | null; single?: boolean; dates?: boolean; fields: Field[] };
+export type CollectionInput = { key?: string; label: string; slugSource?: string | null; titleField?: string | null; thumbField?: string | null; format?: "json" | "markdown" | "mdx" | null; folder?: string | null; bodyField?: string | null; urlTemplate?: string | null; single?: boolean; dates?: boolean; requireReview?: boolean; fields: Field[] };
 
 export type Me = { id: string; email: string; role: "owner" | "member"; name?: string | null; avatar?: string | null };
 export type Person = { id: string; name?: string | null; avatar?: string | null; email: string; role: "owner" | "member"; hasPassword: boolean };
@@ -65,6 +65,7 @@ export type HealthCheck = { id: string; title: string; hint: string; total: numb
 export type SetupInfo = { items: { id: string; title: string; hint: string; done: boolean; optional?: true; to: string }[]; complete: boolean; hidden: boolean };
 export type ImportResult = { dry: boolean; collections: number; blocks: number; entries: number; skipped: { what: string; why: string }[]; skippedTotal: number };
 export type Webhook = { id: string; host: string; events: string[]; signed: boolean };
+export type Gate = { required: boolean; approved: boolean; approvedBy: string | null };
 export type Review = { requestedBy: string; requestedByName: string; reviewer: string | null; reviewerName: string | null; note: string | null; at: string };
 export type HealthCfg = { editsDays: number; draftDays: number; oldDays: number; off: string[] };
 export type LinkProblem = { id: string; collection: string; label: string; locale: string; where: "live" | "draft"; kind: "missing" | "draft" | "untranslated"; target: string; targetLabel: string | null; targetLocale?: string };
@@ -132,7 +133,8 @@ export const api = {
   removeWebhook: (id: string) => call<void>(`/settings/webhooks/${id}`, { method: "DELETE" }),
   webhookLog: (id: string) => call<{ id: string; event: string; at: string; status: "ok" | "retrying" | "failed"; error: string | null; attempts: number }[]>(`/settings/webhooks/${id}/log`),
   testWebhook: (id: string) => call<{ ok: boolean; error?: string }>(`/settings/webhooks/${id}/test`, { method: "POST" }),
-  entryReview: (id: string) => call<Review | null>(`/entries/${id}/review`),
+  entryReview: (id: string) => call<{ review: Review | null; gate: Gate }>(`/entries/${id}/review`),
+  approveEntry: (id: string) => call<Gate>(`/entries/${id}/approve`, { method: "POST" }),
   askReview: (id: string, b: { to?: string; note?: string }) => call<Review>(`/entries/${id}/review`, { method: "POST", body: JSON.stringify(b) }),
   answerReview: (id: string, b: { outcome: "approved" | "changes"; note?: string }) => call<void>(`/entries/${id}/review/answer`, { method: "POST", body: JSON.stringify(b) }),
   withdrawReview: (id: string) => call<void>(`/entries/${id}/review`, { method: "DELETE" }),

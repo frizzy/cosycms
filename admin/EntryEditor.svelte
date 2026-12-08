@@ -415,7 +415,7 @@
       {/if}
     </div>
   {/if}
-  {#if id}<ReviewPanel {id} />{/if}
+  {#if id}<ReviewPanel {id} stamp={seenAt} />{/if}
   <form onsubmit={save} use:saveShortcut>
     <div class="field">Slug
       <div class="inline">

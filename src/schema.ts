@@ -56,6 +56,7 @@ export const collections = sqliteTable("collections", {
   bodyField: text(), // markdown: the rich text field written as the file body
   single: integer({ mode: "boolean" }).notNull().default(false), // holds exactly one entry (a home page, site settings): the list opens it directly and a second can't be added
   dates: integer({ mode: "boolean" }).notNull().default(false), // entries have publish dates: a go-live time they can be scheduled with, and publishedAt / revisedAt written into the published file
+  requireReview: integer({ mode: "boolean" }).notNull().default(false), // members need an owner's approval of the saved draft before they can publish it (see approvals)
   stats: integer({ mode: "boolean" }).notNull().default(false), // the published file carries wordCount and readingTime (see src/stats.ts)
   fields: text({ mode: "json" }).$type<Field[]>().notNull(),
   position: integer().notNull().default(0), // order in the menu
@@ -182,3 +183,6 @@ export const webhookLog = sqliteTable("webhook_log", {
   id: text().primaryKey(), hookId: text().notNull(), host: text().notNull(), event: text().notNull(), at: integer({ mode: "timestamp_ms" }).notNull(),
   body: text().notNull(), status: text({ enum: ["ok", "retrying", "failed"] }).notNull(), error: text(), attempts: integer().notNull().default(1), nextAt: integer({ mode: "timestamp_ms" }),
 }, (t) => [index("webhook_log_hook").on(t.hookId, t.at), index("webhook_log_retry").on(t.status, t.nextAt)]);
+
+// An owner's approval of one saved version of an entry's draft: it holds while the draft's updatedAt is still draftAt, and ends with the next save.
+export const approvals = sqliteTable("approvals", { entryId: text().primaryKey(), approvedBy: text().notNull(), draftAt: integer({ mode: "timestamp_ms" }).notNull(), at: integer({ mode: "timestamp_ms" }).notNull() });

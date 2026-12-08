@@ -84,6 +84,7 @@ const baseDef = z.object({
   folder: z.string().nullish(), // where this collection's files are published; empty = a folder named after the collection
   bodyField: z.string().nullish(), // markdown only: the rich text field that becomes the file's body
   single: z.boolean().optional(), // one entry only
+  requireReview: z.boolean().optional(), // members need an owner's approval of the draft before they can publish
   dates: z.boolean().optional(), // entries have publish dates: a go-live time, and publishedAt / revisedAt in the published file
   stats: z.boolean().optional(), // the published file carries wordCount and readingTime
   fields: fieldsSchema,
@@ -109,7 +110,7 @@ export const CollectionCreate = baseDef.extend({
   key: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase letters, numbers and dashes")
     .refine((k) => !RESERVED.includes(k), "reserved name: the admin or the delivery API uses it"),
 }).superRefine(checkSlugSource);
-export type Collection = { stats?: boolean; key: string; label: string; urlTemplate?: string | null; slugSource?: string | null; titleField?: string | null; thumbField?: string | null; dates?: boolean; format?: "json" | "markdown" | "mdx" | null; folder?: string | null; bodyField?: string | null; single?: boolean; fields: Field[] };
+export type Collection = { stats?: boolean; key: string; label: string; urlTemplate?: string | null; slugSource?: string | null; titleField?: string | null; thumbField?: string | null; dates?: boolean; requireReview?: boolean; format?: "json" | "markdown" | "mdx" | null; folder?: string | null; bodyField?: string | null; single?: boolean; fields: Field[] };
 
 /** Keys of existing fields whose type, single/multi shape or reference target changed; stored data would no longer fit. */
 const shape = (f: Field) =>

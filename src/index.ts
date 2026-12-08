@@ -3,7 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { getTableColumns } from "drizzle-orm";
 import { and, asc, count, desc, eq, gt, gte, inArray, lt, isNull, like, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { activity, blocks, collections, entries, notifications, reviews, schedule, settings, slugHistory, templates, users } from "./schema.ts";
+import { activity, approvals, blocks, collections, entries, notifications, reviews, schedule, settings, slugHistory, templates, users } from "./schema.ts";
 import { AVATAR_IDS } from "./avatars.ts";
 import { notify, successWanted } from "./notifications.ts";
 import { unitsOf } from "./casing.ts";
@@ -288,7 +288,7 @@ app.put("/collections/:key", ownerOnly, async (c) => {
   const changed = shapeChanges(old.fields, input.data.fields);
   if (changed.length) return c.json({ error: `type or single/multi can't change for: ${changed.join(", ")}. Add a new field instead.` }, 400);
   // Optional settings are set to null, not undefined, so that clearing them actually clears the column.
-  const [row] = await db(c).update(collections).set({ ...input.data, slugSource: input.data.slugSource ?? null, titleField: input.data.titleField ?? null, urlTemplate: input.data.urlTemplate ?? null, thumbField: input.data.thumbField ?? null, dates: input.data.dates ?? false, stats: input.data.stats ?? false, format: input.data.format ?? null, folder: input.data.folder ?? null, bodyField: input.data.bodyField ?? null, single: input.data.single ?? false, updatedAt: new Date() }).where(eq(collections.key, old.key)).returning();
+  const [row] = await db(c).update(collections).set({ ...input.data, slugSource: input.data.slugSource ?? null, titleField: input.data.titleField ?? null, urlTemplate: input.data.urlTemplate ?? null, thumbField: input.data.thumbField ?? null, dates: input.data.dates ?? false, requireReview: input.data.requireReview ?? false, stats: input.data.stats ?? false, format: input.data.format ?? null, folder: input.data.folder ?? null, bodyField: input.data.bodyField ?? null, single: input.data.single ?? false, updatedAt: new Date() }).where(eq(collections.key, old.key)).returning();
   await log(c, { action: "collection.save", collection: old.key, label: row.label, detail: "changed" });
   return c.json(row);
 });
@@ -754,11 +754,22 @@ app.post("/entries/:id/translate", async (c) => {
 
 // Publishing is a separate step from saving: it copies the working draft to `live`, which is what the site gets. Both re-check the draft
 // first (a file or an entry it points at may have gone since it was saved).
+// In a collection that asks for review, anyone but an owner publishes only a version an owner approved (the scheduler counts as "anyone": a scheduled go-live needs an approved version too).
+async function needsApproval(c: { env: Env["Bindings"] }, row: Row, email: string): Promise<string | null> {
+  const [col] = await db(c).select({ r: collections.requireReview }).from(collections).where(eq(collections.key, row.collection));
+  if (!col?.r) return null;
+  const [who] = await db(c).select({ role: users.role }).from(users).where(eq(users.email, email));
+  if (who?.role === "owner") return null;
+  const [a] = await db(c).select().from(approvals).where(eq(approvals.entryId, row.id));
+  return a && a.draftAt.getTime() === row.updatedAt.getTime() ? null : "This collection needs an owner's approval before a member can publish. Ask for a review; once an owner approves this version, publish it.";
+}
 async function publishRow(c: { env: Env["Bindings"] }, row: Row, who: { email: string; via?: string }, via = "") {
   const now = new Date();
   if (row.publishAt && row.publishAt > now) return { error: { error: `This entry is set to go live ${row.publishAt.toISOString().replace("T", " ").slice(0, 16)} UTC, so it can't be published yet. It publishes itself then; to publish now, set the go-live time to now or clear it.` } };
   const ok = await parseEntry(c, { collection: row.collection, slug: row.slug, data: row.data }, false);
   if (!ok.value) return { error: ok.error };
+  const unapproved = await needsApproval(c, row, who.email);
+  if (unapproved) return { error: { error: unapproved } };
   // A renamed address keeps working: remember the old one (and forget any that this entry now takes back).
   if (row.live && row.live.slug !== row.slug) await db(c).insert(slugHistory).values({ collection: row.collection, locale: row.locale, slug: row.live.slug, entryId: row.id, at: now }).onConflictDoUpdate({ target: [slugHistory.collection, slugHistory.locale, slugHistory.slug], set: { entryId: row.id, at: now } });
   await db(c).delete(slugHistory).where(and(eq(slugHistory.collection, row.collection), eq(slugHistory.locale, row.locale), eq(slugHistory.slug, row.slug)));
@@ -970,6 +981,7 @@ async function deleteRow(c: Ctx, row: Row): Promise<string | null> {
   await db(c).delete(entries).where(eq(entries.id, row.id));
   await db(c).delete(slugHistory).where(eq(slugHistory.entryId, row.id));
   await db(c).delete(reviews).where(eq(reviews.entryId, row.id));
+  await db(c).delete(approvals).where(eq(approvals.entryId, row.id));
   await db(c).delete(schedule).where(eq(schedule.ref, row.id));
   await unindex(c.env.DB, row.id);
   const gone = await labelOf(c, row);
@@ -1378,9 +1390,26 @@ app.delete("/notifications/:id", humanOnly, async (c) => { await db(c).delete(no
 const nameOf = async (c: Ctx, email: string) => { const [u] = await db(c).select({ name: users.name }).from(users).where(eq(users.email, email)); return u?.name || email; };
 const reviewView = async (c: Ctx, r: typeof reviews.$inferSelect) => ({ requestedBy: r.requestedBy, requestedByName: await nameOf(c, r.requestedBy), reviewer: r.reviewer, reviewerName: r.reviewer ? await nameOf(c, r.reviewer) : null, note: r.note, at: r.at.toISOString() });
 const owners = async (c: Ctx) => (await db(c).select({ email: users.email }).from(users).where(eq(users.role, "owner"))).map((u) => u.email);
+// The open request (or null) and where approval stands: `required` (the collection asks for it), `approved` (an owner approved this saved version; a later save ends it).
+const gateOf = async (c: Ctx, row: Row) => {
+  const [col] = await db(c).select({ r: collections.requireReview }).from(collections).where(eq(collections.key, row.collection)), [a] = await db(c).select().from(approvals).where(eq(approvals.entryId, row.id));
+  const ok = !!a && a.draftAt.getTime() === row.updatedAt.getTime();
+  return { required: !!col?.r, approved: ok, approvedBy: ok ? await nameOf(c, a.approvedBy) : null };
+};
+const approve = (c: Ctx, row: Row, by: string) => db(c).insert(approvals).values({ entryId: row.id, approvedBy: by, draftAt: row.updatedAt, at: new Date() }).onConflictDoUpdate({ target: approvals.entryId, set: { approvedBy: by, draftAt: row.updatedAt, at: new Date() } });
 app.get("/entries/:id/review", humanOnly, async (c) => {
-  const [r] = await db(c).select().from(reviews).where(eq(reviews.entryId, c.req.param("id")));
-  return c.json(r ? await reviewView(c, r) : null);
+  const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
+  if (!row) return c.json({ error: "not found" }, 404);
+  const [r] = await db(c).select().from(reviews).where(eq(reviews.entryId, row.id));
+  return c.json({ review: r ? await reviewView(c, r) : null, gate: await gateOf(c, row) });
+});
+// An owner approving the saved version without a request being open (for a scheduled go-live, or to let a member publish).
+app.post("/entries/:id/approve", humanOnly, ownerOnly, async (c) => {
+  const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
+  if (!row) return c.json({ error: "not found" }, 404);
+  await approve(c, row, c.get("user").email);
+  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "review.approve", collection: row.collection, entryId: row.id, label: await labelOf(c, row) });
+  return c.json(await gateOf(c, row));
 });
 app.post("/entries/:id/review", humanOnly, async (c) => {
   const b = z.object({ to: z.email().transform((e) => e.toLowerCase()).optional(), note: z.string().trim().max(1000).optional() }).safeParse(await c.req.json().catch(() => null));
@@ -1406,6 +1435,10 @@ app.post("/entries/:id/review/answer", humanOnly, async (c) => {
   if (!(r.reviewer === me || isOwner)) return c.json({ error: "This request is for someone else." }, 403);
   if (b.data.outcome === "changes" && !b.data.note) return c.json({ error: "Say what needs changing." }, 400);
   const [row] = await db(c).select().from(entries).where(eq(entries.id, id));
+  if (row && b.data.outcome === "approved") {
+    if (!isOwner && (await gateOf(c, row)).required) return c.json({ error: "In this collection only an owner can approve." }, 403);
+    await approve(c, row, me);
+  }
   await db(c).delete(reviews).where(eq(reviews.entryId, id));
   if (row) {
     const label = await labelOf(c, row), who = await nameOf(c, me);

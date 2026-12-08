@@ -1,27 +1,32 @@
 <script lang="ts">
-  import { api, type Review } from "./api";
+  import { api, type Gate, type Review } from "./api";
   import { refreshUnread, store } from "./store.svelte";
   import { toast } from "./toast.svelte";
 
   // Asking someone to look at an entry, and answering when asked. Nothing is blocked either way: it is a nudge with a note, and the answer comes back as a notification.
-  let { id }: { id: string } = $props();
-  let review = $state<Review | null>(), asking = $state(false), to = $state(""), note = $state(""), changes = $state(false), reply = $state(""), busy = $state(false), error = $state("");
+  let { id, stamp }: { id: string; stamp?: string } = $props(); // stamp changes when the entry is saved: approval belongs to one saved version
+  let review = $state<Review | null>(), gate = $state<Gate>(), loaded = $state(false), asking = $state(false), to = $state(""), note = $state(""), changes = $state(false), reply = $state(""), busy = $state(false), error = $state("");
   let people = $state<{ email: string; name: string | null }[]>([]);
   const me = $derived(store.me?.email?.toLowerCase() ?? ""), owner = $derived(store.me?.role === "owner");
-  $effect(() => { review = undefined; asking = false; changes = false; api.entryReview(id).then((r) => (review = r), () => (review = null)); });
+  const load = () => api.entryReview(id).then((r) => { review = r.review; gate = r.gate; loaded = true; }, () => { review = null; loaded = true; });
+  $effect(() => { void stamp; asking = false; changes = false; load(); });
   $effect(() => { if (asking && !people.length) api.directory().then((l) => (people = l.filter((p) => p.email.toLowerCase() !== me)), () => {}); });
   const canAnswer = $derived(!!review && (review.reviewer === me || owner) && review.requestedBy !== me);
   const canWithdraw = $derived(!!review && (review.requestedBy === me || owner));
 
   async function run(f: () => Promise<unknown>, done: string) {
     busy = true; error = "";
-    try { await f(); review = await api.entryReview(id); asking = false; changes = false; note = ""; reply = ""; toast(done); refreshUnread(); } catch (e) { error = (e as Error).message; }
+    try { await f(); await load(); asking = false; changes = false; note = ""; reply = ""; toast(done); refreshUnread(); } catch (e) { error = (e as Error).message; }
     busy = false;
   }
   const ask = () => run(() => api.askReview(id, { ...(to ? { to } : {}), ...(note.trim() ? { note: note.trim() } : {}) }), "Review asked for");
 </script>
 
-{#if review !== undefined}
+{#if loaded}
+  {#if gate?.required}
+    <p class="muted" style="margin:0 0 .6rem">{#if gate.approved}Approved by {gate.approvedBy}. {owner ? "" : "You can publish this version."}{:else}{owner ? "This collection asks for approval before members publish. Owners can publish directly." : "An owner has to approve this version before you can publish it."}{/if}
+      {#if owner && !gate.approved && !review} <button type="button" class="ghost" disabled={busy} onclick={() => run(() => api.approveEntry(id), "Approved")}>Approve this version</button>{/if}</p>
+  {/if}
   {#if review}
     <div class="notice stack" style="gap:.6rem; margin-bottom:1rem">
       <p style="margin:0"><strong>{review.requestedByName}</strong> asked {review.reviewerName ? (review.reviewer === me ? "you" : review.reviewerName) : "an owner"} to review this.{#if review.note} <em>“{review.note}”</em>{/if}</p>
