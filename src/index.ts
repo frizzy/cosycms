@@ -1285,9 +1285,10 @@ app.get("/settings/webhooks/:id/log", humanOnly, ownerOnly, async (c) => c.json(
 app.post("/settings/webhooks/:id/test", humanOnly, ownerOnly, async (c) => {
   const h = (await loadHooks(c.env.DB, c.env)).find((x) => x.id === c.req.param("id"));
   if (!h) return c.json({ error: "not found" }, 404);
-  const why = await callHook(h, { event: "test", at: new Date().toISOString(), by: c.get("user").email });
+  const why = await callHook(h, { event: "test", at: new Date().toISOString(), by: c.get("user").email }, 10_000); // longer than a real delivery: the first call to a host can be slow
   return c.json({ ok: !why, error: why || undefined });
 });
+app.post("/settings/webhooks/:id/send-now", humanOnly, ownerOnly, async (c) => c.json({ sent: await retryHooks(c.env.DB, c.env, Date.now(), c.req.param("id")) }));
 // Who used which model, the last 30 days (calls and tokens; a provider that doesn't report counts is estimated).
 app.get("/settings/models/usage", humanOnly, ownerOnly, async (c) => {
   const since = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);

@@ -136,6 +136,7 @@ export const api = {
   addWebhook: (b: { url: string; secret?: string; events: string[] }) => call<Webhook>("/settings/webhooks", { method: "POST", body: JSON.stringify(b) }),
   removeWebhook: (id: string) => call<void>(`/settings/webhooks/${id}`, { method: "DELETE" }),
   webhookLog: (id: string) => call<{ id: string; event: string; at: string; status: "ok" | "retrying" | "failed"; error: string | null; attempts: number }[]>(`/settings/webhooks/${id}/log`),
+  sendWebhooksNow: (id: string) => call<{ sent: number }>(`/settings/webhooks/${id}/send-now`, { method: "POST" }),
   testWebhook: (id: string) => call<{ ok: boolean; error?: string }>(`/settings/webhooks/${id}/test`, { method: "POST" }),
   entryReview: (id: string) => call<{ review: Review | null; gate: Gate }>(`/entries/${id}/review`),
   approveEntry: (id: string, seen: string) => call<Gate>(`/entries/${id}/approve`, { method: "POST", body: JSON.stringify({ seen }) }),

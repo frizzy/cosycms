@@ -36,10 +36,10 @@ export async function sign(secret: string, body: string) {
 }
 
 /** Calls one hook. Resolves to an error message, or "" when it answered with success. */
-export async function callHook(h: Hook, payload: unknown): Promise<string> {
+export async function callHook(h: Hook, payload: unknown, ms = 4000): Promise<string> {
   const body = JSON.stringify(payload);
   try {
-    const res = await fetch(h.url, { method: "POST", headers: { "content-type": "application/json", "user-agent": "cosycms-webhook", ...(h.secret ? { "x-cosy-signature": await sign(h.secret, body) } : {}) }, body, redirect: "manual", signal: AbortSignal.timeout(4000) });
+    const res = await fetch(h.url, { method: "POST", headers: { "content-type": "application/json", "user-agent": "cosycms-webhook", ...(h.secret ? { "x-cosy-signature": await sign(h.secret, body) } : {}) }, body, redirect: "manual", signal: AbortSignal.timeout(ms) });
     return res.status >= 200 && res.status < 300 ? "" : `answered ${res.status}`;
   } catch (e) { return (e as Error).name === "TimeoutError" ? "took too long" : (e as Error).message; }
 }
@@ -59,8 +59,9 @@ export async function emit(d1: D1Database, env: Env, event: HookEvent, entry: { 
 }
 
 /** Run by the every-minute job: sends the queued deliveries and tries the failed ones that are due again, gives up after three tries, and tidies old records. */
-export async function retryHooks(d1: D1Database, env: Env, now = Date.now()) {
-  const db = drizzle(d1), due = await db.select().from(webhookLog).where(and(eq(webhookLog.status, "retrying"), lte(webhookLog.nextAt, new Date(now)))).limit(50);
+export async function retryHooks(d1: D1Database, env: Env, now = Date.now(), only?: string) {
+  // only: one hook's id, for "Send now": its waiting deliveries go out at once instead of at their time.
+  const db = drizzle(d1), due = await db.select().from(webhookLog).where(and(eq(webhookLog.status, "retrying"), only ? eq(webhookLog.hookId, only) : lte(webhookLog.nextAt, new Date(now)))).limit(50);
   if (due.length) {
     let hooks: Hook[];
     try { hooks = await loadHooks(d1, env); } catch { return; } // can't read the list right now (not the same as removed): leave everything for the next run
@@ -75,6 +76,7 @@ export async function retryHooks(d1: D1Database, env: Env, now = Date.now()) {
       else await db.update(webhookLog).set({ error: why, attempts: tries, nextAt: new Date(now + RETRY_AFTER[tries - 1]) }).where(eq(webhookLog.id, r.id));
     }));
   }
+  if (only) return due.length;
   if (new Date(now).getMinutes() === 0) await db.delete(webhookLog).where(lt(webhookLog.at, new Date(now - DAYS * 864e5))); // hourly; the list per hook is capped when read
 }
 

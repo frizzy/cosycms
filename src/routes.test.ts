@@ -984,6 +984,12 @@ test("webhooks: owners add them, publishing calls the ones that want it (signed)
     assert.equal((await log())[0].status, "failed");
     assert.equal((await call("GET", "/notifications")).body.items.some((n: { kind: string }) => n.kind === "webhook"), true, "after the last try it is a notification");
     assert.equal((await call("POST", `/settings/webhooks/${a.id}/test`)).body.ok, false);
+    // Send now: a waiting delivery goes out at once, without waiting for its time; only the owner may.
+    await call("POST", `/entries/${id}/publish`); status = 500; await call("POST", `/entries/${id}/unpublish`); await tick(); // queued, then one failed try that waits a minute
+    status = 200; const before = got.length;
+    assert.equal((await call("POST", `/settings/webhooks/${a.id}/send-now`, {}, member)).status, 403);
+    assert.equal((await call("POST", `/settings/webhooks/${a.id}/send-now`)).body.sent, 2); // the publish and the unpublish
+    assert.deepEqual([got.length - before, (await log())[0].status], [2, "ok"]);
     assert.equal((await call("DELETE", `/settings/webhooks/${a.id}`)).status, 204);
   } finally { globalThis.fetch = real; }
 });
