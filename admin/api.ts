@@ -231,6 +231,7 @@ export const api = {
   backupStatus: () => call<{ last: { at: string; detail: string } | null }>("/backup/status"),
   searchStatus: () => call<{ entries: number; indexed: number; links: number }>("/search/status"),
   rebuildSearch: () => call<void>("/search/rebuild", { method: "POST" }),
+  pulse: () => call<{ unread: number; reviews: string }>("/pulse"),
   notices: () => call<{ items: Notice[]; unread: number }>("/notifications"),
   readNotices: (id?: string) => call<void>(id ? `/notifications/${id}/read` : "/notifications/read", { method: "POST" }),
   dismissNotice: (id: string) => call<void>(`/notifications/${id}`, { method: "DELETE" }),

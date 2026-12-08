@@ -1387,6 +1387,12 @@ app.get("/notifications", humanOnly, async (c) => {
   const [{ n }] = await db(c).select({ n: count() }).from(notifications).where(and(isNull(notifications.readAt), mine(c)));
   return c.json({ items, unread: n });
 });
+// What the open admin polls for: the unread count, and a marker that changes whenever a review is asked, answered or approved (so panels reload only then).
+app.get("/pulse", humanOnly, async (c) => {
+  const [{ n }] = await db(c).select({ n: count() }).from(notifications).where(and(isNull(notifications.readAt), mine(c)));
+  const row = await c.env.DB.prepare("select (select count(*) || ':' || coalesce(max(at), 0) from reviews) || '/' || (select count(*) || ':' || coalesce(max(at), 0) from approvals) as m").first<{ m: string }>();
+  return c.json({ unread: n, reviews: row?.m ?? "" });
+});
 app.post("/notifications/read", humanOnly, async (c) => { await db(c).update(notifications).set({ readAt: new Date() }).where(and(isNull(notifications.readAt), mine(c))); return c.body(null, 204); });
 app.post("/notifications/:id/read", humanOnly, async (c) => { await db(c).update(notifications).set({ readAt: new Date() }).where(and(eq(notifications.id, c.req.param("id")), mine(c))); return c.body(null, 204); });
 app.delete("/notifications/:id", humanOnly, async (c) => { await db(c).delete(notifications).where(and(eq(notifications.id, c.req.param("id")), mine(c))); return c.body(null, 204); });

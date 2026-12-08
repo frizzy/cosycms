@@ -1035,3 +1035,13 @@ test("a collection that requires review: members publish only a version an owner
   assert.equal((await call("POST", "/entries/bulk", { ids: [id], action: "publish" }, member)).body.failed?.length ?? 1, 1, "bulk publish is held too");
   assert.equal((await call("POST", `/entries/${id}/publish`)).status, 200, "owners need no approval");
 });
+
+test("pulse: unread count, and a marker that changes when a review is asked or withdrawn", async () => {
+  const { call, member, id } = await setup();
+  const a = (await call("GET", "/pulse")).body;
+  await call("POST", `/entries/${id}/review`, {}, member);
+  const b = (await call("GET", "/pulse")).body;
+  assert.notEqual(b.reviews, a.reviews); assert.equal(b.unread, a.unread + 1, "the owner was told");
+  await call("DELETE", `/entries/${id}/review`, undefined, member);
+  assert.notEqual((await call("GET", "/pulse")).body.reviews, b.reviews);
+});

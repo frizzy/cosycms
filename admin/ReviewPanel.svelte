@@ -9,6 +9,7 @@
   let people = $state<{ email: string; name: string | null }[]>([]);
   const me = $derived(store.me?.email?.toLowerCase() ?? ""), owner = $derived(store.me?.role === "owner");
   const load = () => api.entryReview(id).then((r) => { review = r.review; gate = r.gate; loaded = true; }, () => { review = null; loaded = true; });
+  $effect(() => { void store.pulse; load(); }); // someone asked, answered or approved: reload without closing a form being filled in
   $effect(() => { void stamp; asking = false; changes = false; load(); });
   $effect(() => { if (asking && !people.length) api.directory().then((l) => (people = l.filter((p) => p.email.toLowerCase() !== me)), () => {}); });
   const canAnswer = $derived(!!review && (review.reviewer === me || owner) && review.requestedBy !== me);

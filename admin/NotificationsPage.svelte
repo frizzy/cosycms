@@ -1,12 +1,12 @@
 <script lang="ts">
   import { api, type Notice } from "./api";
-  import { refreshUnread } from "./store.svelte";
+  import { store, refreshUnread } from "./store.svelte";
   let items = $state<Notice[]>([]), loading = $state(true), error = $state("");
   async function load() {
     try { items = (await api.notices()).items; } catch (e) { error = (e as Error).message; }
     loading = false; refreshUnread();
   }
-  $effect(() => { load(); });
+  $effect(() => { store.unread; load(); }); // reloads when the poll finds a new one
   const when = (at: string) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   const ext = (l: string) => /^https?:/.test(l);
   const act = async (f: () => Promise<unknown>) => { try { await f(); await load(); } catch (e) { error = (e as Error).message; } };
