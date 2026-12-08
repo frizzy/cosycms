@@ -20,6 +20,8 @@ import { r2Store } from "./blobs.ts";
 import { IMAGE_TYPES, KEY_RE, MAX_IMAGE_BYTES, blobKey, blobUrl, sniffImage, type FileValue, type ImageMime } from "./images.ts";
 import { weakAlt } from "./alt.ts";
 import { Destination, getPassword, getPubkey, getTest, jobScript, loadDest, publicView, saveDest, setPubkey, setTest } from "./backup.ts";
+import { replaceIn } from "./replace.ts";
+import { contentHealth } from "./health.ts";
 import { docBlockNames, docImageIds, docLinkIds, fillPictures } from "./markdown.ts";
 import { sha256 } from "./plan.ts";
 import { contentResponse, createToken, listTokens, revokeToken } from "./content.ts";
@@ -62,8 +64,9 @@ async function queueAutoDeploy(env: Env["Bindings"]) {
   for (const ch of ["live", "preview"] as const) if ((await loadDeploy(env.DB, env, ch)).auto) await setJob(env.DB, "deploy.auto", ch, new Date(Date.now() + AUTO_DELAY_MS));
 }
 const log = async (c: { env: Env["Bindings"]; get(k: "user"): Env["Variables"]["user"] }, e: Event) => {
-  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, e);
+  const id = await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, e);
   if (AFFECTS_SITE.has(e.action)) await autoDeploy(c);
+  return id;
 };
 async function autoDeploy(c: { env: Env["Bindings"] }) {
   await queueAutoDeploy(c.env).catch(() => {});
@@ -568,6 +571,50 @@ app.put("/entries/:id", async (c) => {
     await indexEntry(c, res);
     return c.json((await attach(c, [shape(res)]))[0]);
   } catch (e) { if (isConflict(e)) return c.json({ error: `slug already exists in this collection${old.locale ? ` in ${old.locale}` : ""}` }, 409); throw e; }
+});
+
+// Find and replace over drafts. Preview lists what would change; apply redoes the search for the chosen entries, saves each as a normal draft edit (in Activity, so it can be undone) and returns the activity ids.
+const ReplaceIn = z.object({ find: z.string().min(1).max(200), replace: z.string().max(1000), matchCase: z.boolean().default(false), wholeWord: z.boolean().default(false), collections: z.array(z.string().max(100)).max(200).optional(), ids: z.array(z.string().max(100)).max(5000).optional() });
+const PREVIEW_ENTRIES = 200;
+app.post("/replace/preview", ownerOnly, async (c) => {
+  const b = ReplaceIn.safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: "Enter the text to find." }, 400);
+  const cols = new Map((await db(c).select().from(collections)).map((k) => [k.key, k])), rows = (await db(c).select().from(entries)).filter((e) => !b.data.collections?.length || b.data.collections.includes(e.collection)); // filtered here: a long IN list can exceed a database's variable limit
+  const found = [];
+  let matches = 0;
+  for (const e of rows) {
+    const col = cols.get(e.collection);
+    if (!col) continue;
+    const r = replaceIn(col.fields, e.data, b.data);
+    if (r.count) { matches += r.count; found.push({ id: e.id, collection: e.collection, collectionLabel: col.label, label: entryLabel(col.fields, e.data, e.slug, col.titleField), locale: e.locale, published: !!e.live, count: r.count, hits: r.hits }); }
+  }
+  return c.json({ entries: found.slice(0, PREVIEW_ENTRIES), entryTotal: found.length, matches });
+});
+app.post("/replace/apply", ownerOnly, humanOnly, async (c) => {
+  const b = ReplaceIn.safeParse(await c.req.json().catch(() => null));
+  if (!b.success || !b.data.ids?.length) return c.json({ error: "Choose the entries to change." }, 400);
+  const cols = new Map((await db(c).select().from(collections)).map((k) => [k.key, k])), chosen = new Set(b.data.ids), rows = (await db(c).select().from(entries)).filter((e) => chosen.has(e.id));
+  const undo: string[] = [], skipped: { id: string; collection: string; label: string; error: string }[] = [];
+  let matches = 0;
+  for (const e of rows) {
+    const col = cols.get(e.collection);
+    if (!col) continue;
+    const r = replaceIn(col.fields, e.data, b.data), label = entryLabel(col.fields, e.data, e.slug, col.titleField);
+    if (!r.count) continue;
+    const ok = dataSchema(col, e.keepCase ?? {}).safeParse(r.data);
+    if (!ok.success) { skipped.push({ id: e.id, collection: e.collection, label, error: `${ok.error.issues[0].path.join(".") || "value"}: ${ok.error.issues[0].message}` }); continue; } // e.g. the new text is too long for a field
+    const [res] = await db(c).update(entries).set({ data: r.data, updatedAt: new Date(), pending: differs(e.live, e.slug, r.data) }).where(eq(entries.id, e.id)).returning();
+    undo.push(await log(c, { action: "entry.save", collection: res.collection, entryId: res.id, label, detail: changedKeys(e.data, res.data).join(", "), before: { slug: e.slug, data: e.data } }));
+    await indexEntry(c, res);
+    matches += r.count;
+  }
+  return c.json({ changed: undo.length, matches, undo, skipped });
+});
+
+// Things in the content worth a look (see health.ts).
+app.get("/health", async (c) => {
+  const [rows, cols, jobs] = await Promise.all([db(c).select().from(entries), db(c).select().from(collections), db(c).select().from(schedule).where(and(inArray(schedule.kind, ["entry.publish", "entry.unpublish"]), eq(schedule.status, "failed")))]);
+  return c.json(contentHealth({ rows, cols, behind: await behindOf(c, rows.map((e) => e.id)), failed: new Map(jobs.map((j) => [j.ref, j.error ?? ""])) }));
 });
 
 // Languages. The entries of one thing in each language share a translationGroup (its own id until it has a translation).

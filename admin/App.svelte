@@ -47,6 +47,10 @@
   import LogoutIcon from "./LogoutIcon.svelte";
   import PlusIcon from "./PlusIcon.svelte";
   import OrderIcon from "./OrderIcon.svelte";
+  import HealthIcon from "./HealthIcon.svelte";
+  import ReplaceIcon from "./ReplaceIcon.svelte";
+  import HealthPage from "./HealthPage.svelte";
+  import FindReplacePage from "./FindReplacePage.svelte";
   import { toast } from "./toast.svelte";
   import "./app.css";
 
@@ -156,6 +160,8 @@
         <div class="navgap"></div>
         <a href="#/schedule" class="navrow" class:active={a === "schedule"}><ClockIcon size={18} />Schedule</a>
         {#if owner}<a href="#/media-health" class="navrow" class:active={a === "media-health"}><ImageIcon />Media health</a>{/if}
+        <a href="#/health" class="navrow" class:active={a === "health"}><HealthIcon />Health check</a>
+        {#if owner}<a href="#/replace" class="navrow" class:active={a === "replace"}><ReplaceIcon />Replace text</a>{/if}
         <a href="#/link-check" class="navrow" class:active={a === "link-check"}><LinkIcon />Broken links</a>
         <a href="#/activity" class="navrow" class:active={a === "activity"}><ActivityIcon />Activity</a>
         <a href="#/trash" class="navrow" class:active={a === "trash"}><TrashIcon />Trash</a>
@@ -178,6 +184,10 @@
       <MediaHealthPage />
     {:else if a === "link-check"}
       <LinksPage />
+    {:else if a === "health"}
+      <HealthPage />
+    {:else if a === "replace" && owner}
+      <FindReplacePage />
     {:else if a === "schedule"}
       <SchedulePage start={b} />
     {:else if a === "trash"}

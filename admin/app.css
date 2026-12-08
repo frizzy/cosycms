@@ -530,3 +530,12 @@ ul.people li { display:flex; align-items:center; gap:.9rem; flex-wrap:wrap; padd
 ul.people .avatar { flex:none; width:36px; height:36px; border-radius:50%; } ul.people svg:not(.avatar) { flex:none; width:36px; height:36px; padding:7px; }
 ul.people .who { flex:1 1 14rem; min-width:0; display:grid; gap:.1rem; } ul.people .who strong, ul.people .who small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 ul.people .acts { display:flex; gap:.4rem; flex-wrap:wrap; margin-left:auto; } ul.people .acts button { padding:.35rem .75rem; font-size:.85rem; }
+/* Find and replace, Content health */
+form.fr { display:grid; gap:.8rem; max-width:40rem; } form.fr label:not(.check) { display:grid; gap:.3rem; font-weight:600; }
+.fr-opts, fieldset.fr-scope { display:flex; flex-wrap:wrap; gap:.4rem 1.2rem; align-items:center; } fieldset.fr-scope { border:0; padding:0; margin:0; } fieldset.fr-scope legend { padding:0; margin-bottom:.3rem; font-weight:600; }
+label.check { display:inline-flex; align-items:center; gap:.4rem; font-weight:400; margin:0; }
+.fr-bar { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; margin:1rem 0 .4rem; position:sticky; top:var(--bar); background:var(--bg); padding:.5rem 0; z-index:3; } .fr-bar .grow { flex:1; }
+ul.fr-list { list-style:none; margin:0; padding:0; } ul.fr-list > li { display:flex; align-items:flex-start; gap:.7rem; padding:.7rem 0; border-top:1px solid var(--line); } ul.fr-list > li > label.check { padding-top:.15rem; }
+.fr-entry { min-width:0; flex:1; display:grid; gap:.25rem; } .fr-hit { margin:0; font-size:.9rem; overflow-wrap:anywhere; }
+.fr-hit del { background:color-mix(in srgb, var(--danger) 22%, transparent); text-decoration:line-through; } .fr-hit ins { background:color-mix(in srgb, var(--ok) 24%, transparent); text-decoration:none; }
+.hc { margin:1.2rem 0; } .hc h2 { display:flex; align-items:center; gap:.5rem; font-size:1.05rem; margin:0 0 .3rem; } .hc.clear { opacity:.65; margin:.35rem 0; } .hc.clear h2 { margin:0; font-weight:500; } .hc .badge.ok { color:var(--ok); }

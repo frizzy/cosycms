@@ -850,3 +850,25 @@ test("collections come in the menu order and it can be changed", async () => {
   assert.deepEqual(await keys(), ["c", "a", "b"]);
   assert.equal((await call("POST", "/collections/order", { keys: ["c", "a"] })).status, 400); // must name every collection
 });
+
+test("find and replace: preview, apply to chosen entries as drafts, undo from Activity; owners only", async () => {
+  const { call, member, id } = await setup();
+  const two = (await call("POST", "/entries", { collection: "posts", slug: "two", data: { title: "Say hello to Hello" } })).body.id;
+  await call("POST", `/entries/${id}/publish`);
+  const p = await call("POST", "/replace/preview", { find: "hello", replace: "goodbye" });
+  assert.equal(p.body.entryTotal, 2); assert.equal(p.body.matches, 3); assert.equal(p.body.entries.find((e: { id: string }) => e.id === two).count, 2);
+  assert.equal((await call("POST", "/replace/preview", { find: "hello", replace: "x" }, member)).status, 403);
+  assert.equal((await call("POST", "/replace/preview", { find: "", replace: "x" })).status, 400);
+  const a = await call("POST", "/replace/apply", { find: "hello", replace: "goodbye", matchCase: true, ids: [id, two] });
+  assert.equal(a.body.changed, 1, "case-sensitive: only the one with a lowercase hello"); // "Hello" in the first stays; the second has "hello" once
+  const one = (await call("GET", `/entries/${id}`)).body, mine = (await call("GET", `/entries/${two}`)).body;
+  assert.equal(mine.data.title, "Say goodbye to Hello"); assert.equal(one.data.title, "Hello");
+  const after = await call("POST", "/replace/apply", { find: "Hello", replace: "Hi", matchCase: true, ids: [id] });
+  assert.equal(after.body.changed, 1);
+  const pub = (await call("GET", `/entries/${id}`)).body;
+  assert.equal(pub.data.title, "Hi"); assert.equal(pub.published, true); assert.equal(pub.pending, true, "the site still has the old text until it is published");
+  assert.equal((await call("POST", `/activity/${after.body.undo[0]}/undo`)).status, 200);
+  assert.equal((await call("GET", `/entries/${id}`)).body.data.title, "Hello");
+  const h = await call("GET", "/health");
+  assert.deepEqual(h.body.map((c: { id: string }) => c.id), ["invalid", "failed", "behind", "edits", "draft", "old"]);
+});

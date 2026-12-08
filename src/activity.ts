@@ -22,9 +22,11 @@ export async function pruneHistory(d1: D1Database, entryId?: string) {
 
 /** Appends to the activity history. A change that keeps a copy (`before`) then trims copies past the history limits. */
 export async function logActivity(d1: D1Database, who: Actor, e: Event) {
-  await drizzle(d1).insert(activity).values({ id: crypto.randomUUID(), at: new Date(), actor: who.email, via: who.via ?? null, action: e.action,
+  const id = crypto.randomUUID();
+  await drizzle(d1).insert(activity).values({ id, at: new Date(), actor: who.email, via: who.via ?? null, action: e.action,
     collection: e.collection ?? null, entryId: e.entryId ?? null, label: e.label ?? null, detail: e.detail ?? null, before: e.before ?? null });
   if (e.before) await pruneHistory(d1, e.entryId);
+  return id;
 }
 
 /** The fields whose values differ between two versions of an entry's data. */
