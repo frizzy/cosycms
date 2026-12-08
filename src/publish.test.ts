@@ -457,6 +457,11 @@ test("image folder and file name templates", () => {
   assert.equal(filePath(e, siteFields, keep, { key: KEY("a", "webp"), name: "photo.jpg" }), "src/assets/posts/my-post/photo.webp", "the extension follows the stored (re-encoded) file");
   assert.equal(filePath(e, siteFields, plain, { key: KEY("a", "jpg"), name: "x.jpg" }), "src/assets/posts/my-post/my-post.jpg", "without keepName: the slug");
   assert.equal(filePath(e, siteFields, keep, { key: KEY("a", "png"), name: "???.png" }), "src/assets/posts/my-post/image.png", "nothing usable in the name");
+  const alt = { ...keep, keepName: false, nameFrom: "alt" } as Field, file = { key: KEY("a", "webp"), name: "IMG_0042.jpg" };
+  assert.equal(filePath({ ...e, data: { alt: "A red fox, curled up in the snow!" } }, siteFields, alt, file), "src/assets/posts/my-post/a-red-fox-curled-up-in-the-snow.webp", "named after the alt text");
+  assert.equal(filePath({ ...e, data: { alt: "x".repeat(100) } }, siteFields, alt, file).length < 70 + "src/assets/posts/my-post/.webp".length, true, "long alt text is cut");
+  assert.equal(filePath({ ...e, data: { alt: "  " } }, siteFields, alt, file), "src/assets/posts/my-post/my-post.webp", "no alt text: the slug");
+  assert.ok(!CollectionDef.safeParse({ label: "L", fields: [{ ...alt, folder: undefined }] }).success, "alt naming needs a folder");
 });
 
 test("an MDX collection publishes .mdx into its folder, with a path-string cover and an unquoted timestamp", () => {

@@ -38,7 +38,7 @@
     maxSize: number | null; format: string; quality: number | null; strip: boolean; // image options; null = default
     casing: string; // text, long text, rich text headings: "" | "words" | "title"
     autoSet: string; // datetime: "" | "create" | "save"
-    folder: string; keepName: boolean; publishAs: string; // image: where it is published, under what name, and the entry's value
+    folder: string; nameFrom: string; publishAs: string; // image: where it is published, under what name, and the entry's value
     imageComponent: string; // rich text: MDX component for images with settings
     library: string; // rich text: collection its body images come from
     blocks: string[]; // rich text: keys of the content blocks it may contain
@@ -52,13 +52,13 @@
     maxSize: f.type === "file" ? f.maxSize ?? null : null, format: f.type === "file" ? f.format ?? "keep" : "keep",
     quality: f.type === "file" ? f.quality ?? null : null, strip: f.type === "file" ? f.stripMetadata ?? true : true,
     casing: (f.type === "text" || f.type === "textarea" || f.type === "richtext") ? f.casing ?? "" : "",
-    autoSet: f.type === "datetime" ? f.autoSet ?? "" : "", folder: f.type === "file" ? f.folder ?? "" : "", keepName: f.type === "file" && !!f.keepName,
+    autoSet: f.type === "datetime" ? f.autoSet ?? "" : "", folder: f.type === "file" ? f.folder ?? "" : "", nameFrom: f.type === "file" ? f.nameFrom ?? (f.keepName ? "file" : "slug") : "slug",
     publishAs: f.type === "file" ? f.publishAs ?? "object" : "object",
     target: f.type === "reference" ? f.collection : "", libOnly: false, library: f.type === "richtext" ? f.imageLibrary ?? "" : "", imageComponent: f.type === "richtext" ? f.imageComponent ?? "" : "", blocks: f.type === "richtext" ? f.blocks ?? [] : [], templates: f.type === "richtext" ? f.templates ?? [] : [],
   });
   const blank = (): Row => ({ uid: crypto.randomUUID(), key: "", label: "", type: "text", preset: "text", required: false,
     options: "", multiple: false, allowCustom: false, isNew: true, touched: false,
-    maxSize: null, format: "keep", quality: null, strip: true, target: "", libOnly: false, library: "", imageComponent: "", casing: "", autoSet: "", folder: "", keepName: false, publishAs: "object", blocks: [], templates: [] });
+    maxSize: null, format: "keep", quality: null, strip: true, target: "", libOnly: false, library: "", imageComponent: "", casing: "", autoSet: "", folder: "", nameFrom: "slug", publishAs: "object", blocks: [], templates: [] });
 
   const toField = (r: Row) => ({
     key: r.key, label: r.label, type: r.type,
@@ -67,7 +67,7 @@
     ...(r.type === "file" ? {
       ...(r.maxSize != null ? { maxSize: r.maxSize } : {}), ...(r.format !== "keep" ? { format: r.format } : {}),
       ...(r.quality != null ? { quality: r.quality } : {}), ...(!r.strip ? { stripMetadata: false } : {}),
-      ...(r.folder.trim() ? { folder: r.folder.trim(), ...(r.keepName ? { keepName: true } : {}) } : {}), ...(r.publishAs === "path" ? { publishAs: "path" } : {}),
+      ...(r.folder.trim() ? { folder: r.folder.trim(), ...(r.nameFrom !== "slug" ? { nameFrom: r.nameFrom } : {}) } : {}), ...(r.publishAs === "path" ? { publishAs: "path" } : {}),
     } : {}),
     ...(r.type === "datetime" && r.autoSet ? { autoSet: r.autoSet } : {}),
     ...((r.type === "text" || r.type === "textarea" || r.type === "richtext") && r.casing ? { casing: r.casing } : {}),
@@ -281,9 +281,9 @@
           <label>Publish image into folder<input bind:value={row.folder} placeholder="next to the entry" pattern={FILE_FOLDER} /></label>
           <div class="inline">
             <label>Entry value<select bind:value={row.publishAs}><option value="object">Path and size</option><option value="path">Just the path</option></select></label>
-            <label class="check"><input type="checkbox" bind:checked={row.keepName} disabled={!row.folder.trim()} />Keep the uploaded file's name</label>
+            <label>File name<select bind:value={row.nameFrom} disabled={!row.folder.trim()}><option value="slug">The entry's slug</option><option value="file">The uploaded file's name</option><option value="alt">The alt text</option></select></label>
           </div>
-          <small class="muted">Folders can use {"{slug}"} and {"{collection}"}, like src/assets/{"{collection}"}/{"{slug}"}. Without a folder the image sits beside its entry. "Just the path" publishes a relative path string; "Path and size" an object with src, width and height.</small>
+          <small class="muted">Folders can use {"{slug}"} and {"{collection}"}, like src/assets/{"{collection}"}/{"{slug}"}. Without a folder the image sits beside its entry. "The alt text" uses this entry's field with the key alt (as in an image library), and falls back to the slug when it is empty. "Just the path" publishes a relative path string; "Path and size" an object with src, width and height.</small>
         {:else if row.type === "datetime"}
           <label>Fill in automatically
             <select bind:value={row.autoSet}>

@@ -50,7 +50,8 @@ export const FieldDef = z.discriminatedUnion("type", [
     stripMetadata: z.boolean().optional(),                          // location, camera etc. (re-encoding drops it)
     // Where the image is published. Unset: next to the entry. A folder may use {slug} and {collection}.
     folder: z.string().optional(),
-    keepName: z.boolean().optional(),                               // publish under the uploaded file's name (needs a folder)
+    keepName: z.boolean().optional(),                               // older form of nameFrom: "file"
+    nameFrom: z.enum(["slug", "file", "alt"]).optional(),           // what the published file is named after: the entry's slug (default), the uploaded file's name, or the entry's alt text; the last two need a folder
     publishAs: z.enum(["object", "path"]).optional(),               // the entry's value: {src, width, height}, or just the path
   }),
 ]);
@@ -63,8 +64,8 @@ const fieldsSchema = z.array(FieldDef).superRefine((fields, ctx) => {
     seen.add(f.key);
     if (f.type === "file" && f.folder && folderError(f.folder, true))
       ctx.addIssue({ code: "custom", message: `"${f.label}": ${folderError(f.folder, true)}`, path: [i, "folder"] });
-    if (f.type === "file" && f.keepName && !f.folder)
-      ctx.addIssue({ code: "custom", message: `"${f.label}": keeping file names needs a folder`, path: [i, "keepName"] });
+    if (f.type === "file" && (f.keepName || (f.nameFrom && f.nameFrom !== "slug")) && !f.folder)
+      ctx.addIssue({ code: "custom", message: `"${f.label}": naming files after the upload or the alt text needs a folder`, path: [i, "nameFrom"] });
     if (f.type === "select" && !f.options.length && !f.allowCustom)
       ctx.addIssue({ code: "custom", message: `"${f.label}" needs at least one option`, path: [i, "options"] });
   });

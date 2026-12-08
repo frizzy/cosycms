@@ -1,4 +1,4 @@
-import { entryLabel, fileFieldOf, type Field } from "./fields.ts";
+import { entryLabel, fileFieldOf, slugify, type Field } from "./fields.ts";
 import { frontmatter } from "./frontmatter.ts";
 import type { FileValue } from "./images.ts";
 import { docImageIds, docLinkIds, resolveDoc, resolveLinks, toMarkdown, type ImageResolver } from "./markdown.ts";
@@ -35,18 +35,19 @@ const safeName = (name: string) =>
 
 /** Where an uploaded image is published. With a folder set: `<folder>/<name>`, where {slug} and {collection} fill in and the name is
  *  the uploaded file's own (if kept) or the entry's slug. Without one: next to its entry. With several image fields, the field key keeps them apart. */
-export function filePath(e: { collection: string; slug: string; locale?: string }, fields: Field[], f: Field, file: { key: string; name: string }) {
+export function filePath(e: { collection: string; slug: string; locale?: string; data?: Record<string, unknown> }, fields: Field[], f: Field, file: { key: string; name: string }) {
   const single = fields.filter((x) => x.type === "file").length === 1, tail = ext(file.key);
   if (f.type === "file" && f.folder) {
     const dir = f.folder.replace(/\{slug\}/g, e.slug).replace(/\{collection\}/g, e.collection);
-    return fillLocale(`${dir}/${f.keepName ? safeName(file.name) : e.slug + (single ? "" : "." + f.key)}.${tail}`, e.locale);
+    const from = f.nameFrom ?? (f.keepName ? "file" : "slug"), alt = from === "alt" ? slugify(String(e.data?.alt ?? "")).slice(0, 60).replace(/-+$/, "") : ""; // alt text: the entry's "alt" field; empty falls back to the slug
+    return fillLocale(`${dir}/${from === "file" ? safeName(file.name) : alt || e.slug + (single ? "" : "." + f.key)}.${tail}`, e.locale);
   }
   return `${e.collection}/${e.locale ? e.locale + "/" : ""}${e.slug}${single ? "" : "." + f.key}.${tail}`;
 }
 
 /** Where an entry's image file is published. A version in another language that uses the very same file as the default language's published version
  *  doesn't get a copy: both point at the default's. A different file (words in the picture) has its own path. */
-export function fileAt(e: { collection: string; slug: string; locale?: string; group?: string }, fields: Field[], f: Field, file: { key: string; name: string }, ctx?: RenderCtx) {
+export function fileAt(e: { collection: string; slug: string; locale?: string; group?: string; data?: Record<string, unknown> }, fields: Field[], f: Field, file: { key: string; name: string }, ctx?: RenderCtx) {
   const own = filePath(e, fields, f, file), l = ctx?.locales;
   if (!l || !e.locale || e.locale === l.default || !e.group) return own;
   const sibId = l.siblings.get(e.group)?.get(l.default), sib = sibId ? ctx!.entries.get(sibId) : undefined, theirs = sib?.data[f.key] as FileValue | undefined;
