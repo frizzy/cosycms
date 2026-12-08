@@ -3,7 +3,7 @@ import { slugify } from "./fields.ts";
 // Template actions: fill a text field (or the slug) from the entry's other fields, with no language model. A template is text with {name} and
 // {name|filter|filter:arg} in it, e.g. `{date|year}-{title|slugify}`. It runs in the editor, where the person sees the result before using it.
 // shortcut: no escape for a literal "{"; and no conditions or loops. Upgrade if a real template needs them.
-export type TemplateAction = { id: string; label: string; collections: string[]; target: string; template: string };
+export type TemplateAction = { id: string; label: string; collections: string[]; target: string; template: string; auto?: "create" | "save" }; // auto: also fill the target by itself when it is empty, on the first save or on every save
 
 const MONTHS = /^(\d{4})-(\d{2})-(\d{2})/;
 // A filter gets the text so far and its argument (or undefined). Dates are read from the start of the text: 2026-12-08, with or without a time.
@@ -15,6 +15,7 @@ const FILTERS: Record<string, { arg?: "number"; run: (s: string, n?: number) => 
   trim: { run: (s) => s.trim() },
   truncate: { arg: "number", run: (s, n = 60) => (s.length <= n ? s : s.slice(0, n).replace(/\s+\S*$/, "").replace(/[\s-]+$/, "")) }, // cuts at a word
   words: { arg: "number", run: (s, n = 5) => s.trim().split(/\s+/).slice(0, n).join(" ") },
+  sentence: { run: (s) => (s.trim().match(/^[\s\S]*?[.!?](?=\s|$)/)?.[0] ?? s.trim()).trim() }, // the first sentence
   year: { run: (s) => MONTHS.exec(s)?.[1] ?? "" },
   month: { run: (s) => MONTHS.exec(s)?.[2] ?? "" },
   day: { run: (s) => MONTHS.exec(s)?.[3] ?? "" },

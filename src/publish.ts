@@ -17,10 +17,11 @@ export async function visible(d1: D1Database, targetName: string) {
   // In collections with dates the file also carries publishedAt and revisedAt.
   const dated = new Set(cols.filter((c) => c.dates).map((c) => c.key)), now = new Date();
   const dates = (e: (typeof all)[number]) => (dated.has(e.collection) ? { ...(e.publishedAt ? { publishedAt: e.publishedAt.toISOString() } : {}), ...(e.revisedAt ? { revisedAt: e.revisedAt.toISOString() } : {}) } : {});
-  // The preview also gets entries scheduled for later, marked with scheduledFor, so they can be seen before they go live.
+  // The preview also gets entries scheduled for later, marked with scheduledFor, so they can be seen before they go live, and the working draft of entries put there on purpose (draftPreview).
   const lang = (e: (typeof all)[number]) => ({ locale: e.locale, group: e.translationGroup ?? e.id });
   const rows = all.flatMap((e) => {
     const held = dated.has(e.collection) && e.publishAt && e.publishAt > now;
+    if (e.previewUntil && e.previewUntil > now && targetName.endsWith("preview")) return [{ ...e, ...lang(e), data: { ...e.data, ...dates(e), draftPreview: true } }]; // the working draft, as if it were published
     if (held && targetName.endsWith("preview")) return [{ ...e, ...lang(e), slug: e.live?.slug ?? e.slug, data: { ...(e.live?.data ?? e.data), ...dates(e), scheduledFor: e.publishAt!.toISOString() } }];
     return e.live && !held ? [{ ...e, ...lang(e), slug: e.live.slug, data: { ...e.live.data, ...dates(e) } }] : [];
   });

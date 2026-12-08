@@ -267,6 +267,13 @@
       "when": 1796702500000,
       "tag": "0038_review_gate",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "6",
+      "when": 1796702600000,
+      "tag": "0039_draft_preview",
+      "breakpoints": true
     }
   ]
 }

@@ -147,7 +147,7 @@
     snap = { slug: e.slug, publishAt: e.publishAt ?? null, unpublishAt: e.unpublishAt ?? null, data: copy(e.data) };
     liveSnap = e.live ? { slug: e.live.slug, publishAt: null, data: copy(e.live.data) } : null;
     kept = e.keepCase ?? {}; seenAt = e.updatedAt; liveSlug = e.liveSlug;
-    savedSlug = e.slug; locale = e.locale; ({ slug, data, published, pending, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt } = e);
+    savedSlug = e.slug; locale = e.locale; ({ slug, data, published, pending, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt, previewUntil } = e);
   }
   $effect(() => {
     if (!id) return;
@@ -201,7 +201,15 @@
     return !t ? null : /^https?:/.test(t) ? t : base ? base + t : null;
   };
   const siteLink = $derived(published ? pageAt(store.siteUrl, liveSlug) : null);
-  const previewLink = $derived(published || sched ? pageAt(store.previewUrl, liveSlug ?? snap?.slug) : null); // the preview has what is published and what is scheduled
+  let previewUntil = $state<string | null | undefined>();
+  const onSite = $derived(!!previewUntil && new Date(previewUntil) > new Date()); // the draft is on the preview site (the in-app "preview" dialog is `previewing`)
+  const previewLink = $derived(published || sched || onSite ? pageAt(store.previewUrl, onSite ? snap?.slug : liveSlug ?? snap?.slug) : null); // the preview has what is published, what is scheduled and drafts put there on purpose
+  async function toSite(on: boolean) {
+    if (!id) return;
+    if (on && dirty) { error = "Save the draft first: the preview shows what is saved."; return; }
+    try { ({ previewUntil } = await (on ? api.previewOnSite(id) : api.stopPreviewOnSite(id))); toast(on ? "On the preview site in about a minute. It follows your saved changes for a week, or until you publish." : "Taken off the preview site"); }
+    catch (e) { error = (e as Error).message; }
+  }
   const collLabel = (key: string) => store.collections.find((x) => x.key === key)?.label ?? key;
 
   // Saving only ever changes the draft. Returns the entry's id when it saved.
@@ -213,12 +221,15 @@
     try {
       const body = { collection, slug, data: clean, ...(!id && store.locales ? { locale } : {}), ...(Object.keys(keepCase).length ? { keepCase } : {}), ...(c.dates ? { publishAt: publishAt || null, unpublishAt: unpublishAt || null } : {}) };
       let target = id, saved: Record<string, unknown> = {};
-      if (id) { const e = await api.update(id, body); seenAt = e.updatedAt; liveSlug = e.liveSlug; saved = e.data; kept = e.keepCase ?? {}; ({ published, pending, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt } = e); }
+      if (id) { const e = await api.update(id, body); seenAt = e.updatedAt; liveSlug = e.liveSlug; saved = e.data; kept = e.keepCase ?? {}; ({ published, pending, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt, previewUntil } = e); }
       else { const e = await api.create(body); target = createdId = e.id; sched = e.schedule; saved = e.data; kept = e.keepCase ?? {}; }
       // Capitalisation is applied by the server; take its result, and remember which fields it touched.
       const fixed = c.fields.filter((f) => "casing" in f && f.casing && JSON.stringify(saved[f.key] ?? null) !== JSON.stringify(clean[f.key] ?? null));
       tidied = fixed.map((f) => f.label || f.key);
       for (const f of fixed) { clean[f.key] = saved[f.key]; data[f.key] = saved[f.key]; }
+      const filled = c.fields.filter((f) => (f.type === "text" || f.type === "textarea") && !String(clean[f.key] ?? "").trim() && String(saved[f.key] ?? "").trim()); // template actions that fill an empty field by themselves
+      for (const f of filled) { clean[f.key] = saved[f.key]; data[f.key] = saved[f.key]; }
+      if (filled.length) toast(`Filled in ${filled.map((f) => f.label || f.key).join(", ")}`);
       if (fixed.some((f) => f.type === "richtext")) rev++;
       refreshCounts();
       savedSlug = slug; if (source) locked = true;
@@ -315,7 +326,7 @@
     view = { ...review, stage: "working", error: "" };
     if (dirty && !(await persist(keepNext))) { view = { ...review, error }; return; }
     try {
-      ({ published, pending, liveSlug, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt } = await api.publishEntry(id));
+      ({ published, pending, liveSlug, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt, previewUntil } = await api.publishEntry(id));
       liveSnap = nowSnap(); refreshCounts();
       view = { stage: "done", title: "Published", status: `It goes to the site ${reaches()}.`, changes: review.changes, empty: "", note: tidyNote() };
     } catch (e) { view = { ...review, error: (e as Error).message }; }
@@ -326,10 +337,10 @@
     const same = !pending;
     if (!same && !(await ask({ title: "Take this off the site?", message: `The draft has changes that aren't live. They stay in the draft. It comes off the site ${reaches()}.`, confirm: "Unpublish" }))) return;
     try {
-      ({ published, pending, liveSlug, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt } = await api.unpublishEntry(id));
+      ({ published, pending, liveSlug, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt, previewUntil } = await api.unpublishEntry(id));
       liveSnap = null; refreshCounts();
       toast(`Unpublished. It comes off the site ${reaches()}.`, "ok", same ? { label: "Undo", run: async () => {
-        ({ published, pending, liveSlug, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt } = await api.publishEntry(id!));
+        ({ published, pending, liveSlug, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt, previewUntil } = await api.publishEntry(id!));
         liveSnap = nowSnap(); refreshCounts(); toast("Published again");
       } } : undefined);
     } catch (e) { error = (e as Error).message; }
@@ -460,7 +471,9 @@
       {#if id && published && pending && !dirty}<button type="button" class="ghost" onclick={revert}>Discard draft changes</button>{/if}
       {#if id && published}<button type="button" class="ghost" onclick={unpublish}>Unpublish</button>{/if}
       <button type="button" class="ghost" onclick={() => (previewing = true)}>Preview</button>
+      {#if id && store.preview && !onSite}<button type="button" class="ghost" onclick={() => toSite(true)} title="Show this draft on the preview site, built like the real one">Preview on site</button>{/if}
       {#if previewLink}<button type="button" class="ghost" onclick={() => window.open(previewLink, "_blank", "noopener")}>View on preview</button>{/if}
+      {#if onSite}<button type="button" class="ghost" onclick={() => toSite(false)}>Stop previewing</button>{/if}
       {#if siteLink}<button type="button" class="ghost" onclick={() => window.open(siteLink, "_blank", "noopener")}>{pending ? "View live version" : "View on site"}</button>{/if}
       {#if id && !c.single}<button type="button" class="ghost" onclick={duplicate}>Duplicate</button>{/if}
       {#if id}<button type="button" class="danger" onclick={remove}>Delete</button>{/if}

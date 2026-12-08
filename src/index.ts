@@ -31,7 +31,7 @@ import { sha256 } from "./plan.ts";
 import { contentResponse, createToken, listTokens, revokeToken } from "./content.ts";
 import { deliver as serveContent } from "./delivery.ts";
 import { build, publish } from "./publish.ts";
-import { templateError } from "./template.ts";
+import { fillTemplate, templateError } from "./template.ts";
 import { hasHook, loadDeploy, loadGithub, loadHook, loadPreview, loadTemplateActions, saveDeploy, saveGithub, saveHook, savePreview, saveTemplateActions } from "./settings.ts";
 import { hookTarget } from "./hook.ts";
 import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts";
@@ -90,7 +90,7 @@ const blocksOf = async (c: { env: Env["Bindings"] }, keys?: string[]) =>
   keys?.length ? await db(c).select().from(blocks).where(inArray(blocks.key, keys)) : [];
 
 /** Validates an entry against its collection's current fields; unknown data keys are stripped. */
-async function parseEntry(c: { env: Env["Bindings"] }, raw: unknown, creating: boolean, remembered?: Record<string, string[]> | null) {
+async function parseEntry(c: { env: Env["Bindings"] }, raw: unknown, creating: boolean, remembered?: Record<string, string[]> | null, auto = false) {
   const base = Input.safeParse(raw);
   if (!base.success) return { error: base.error.flatten() };
   const [col] = await db(c).select().from(collections).where(eq(collections.key, base.data.collection));
@@ -98,6 +98,15 @@ async function parseEntry(c: { env: Env["Bindings"] }, raw: unknown, creating: b
   // Automatic timestamps are filled in before validation, so a required one never blocks the save.
   const given = { ...base.data.data }, now = new Date().toISOString();
   for (const f of col.fields) if (f.type === "datetime" && f.autoSet && (f.autoSet === "save" || (creating && !given[f.key]))) given[f.key] = now;
+  if (auto) { // template actions set to fill a field by themselves: only a text field that is empty, so nothing typed is ever replaced
+    const vars = { slug: base.data.slug, collection: col.key, locale: base.data.locale ?? "", today: now.slice(0, 10) };
+    for (const a of await loadTemplateActions(c.env.DB)) {
+      if (!a.auto || a.target === "slug" || (a.auto === "create" && !creating) || (a.collections.length && !a.collections.includes(col.key))) continue;
+      const f = col.fields.find((x) => x.key === a.target);
+      if ((f?.type !== "text" && f?.type !== "textarea") || String(given[a.target] ?? "").trim()) continue;
+      try { const v = fillTemplate(a.template, { ...given, ...vars }); if (v) given[a.target] = v; } catch { /* a broken template is reported when it is saved in Settings */ }
+    }
+  }
   const keep = base.data.keepCase ?? remembered ?? {}, data = dataSchema(col, keep).safeParse(given);
   if (!data.success) return { error: flat("data", data.error.issues.map((i) => `${i.path.join(".") || "value"}: ${i.message}`)) };
   // Uploaded files: the object must exist, and size/type come from storage, not from what the client claims.
@@ -549,7 +558,7 @@ app.get("/entries/:id", async (c) => {
 });
 
 app.post("/entries", async (c) => {
-  const input = await parseEntry(c, await c.req.json(), true);
+  const input = await parseEntry(c, await c.req.json(), true, undefined, true);
   if (!input.value) return c.json(input.error, 400);
   const [col] = await db(c).select({ single: collections.single, dates: collections.dates }).from(collections).where(eq(collections.key, input.value.collection));
   const langs = await loadLocales(c.env.DB), locale = langs ? input.value.locale ?? langs.default : "";
@@ -562,13 +571,13 @@ app.post("/entries", async (c) => {
   await syncSchedule(c, { ...row, live: null });
   await approveIfScheduledByOwner(c, row as Row);
   await indexEntry(c, { ...row, live: null });
-  return c.json((await attach(c, [shape({ ...row, status: "draft", live: null, pending: false, publishedAt: null, revisedAt: null, translationGroup: null, basedOn: null, basedHash: null })]))[0], 201);
+  return c.json((await attach(c, [shape({ ...row, status: "draft", live: null, pending: false, publishedAt: null, revisedAt: null, translationGroup: null, basedOn: null, basedHash: null, previewUntil: null })]))[0], 201);
 });
 
 app.put("/entries/:id", async (c) => {
   const [old] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
   if (!old) return c.json({ error: "not found" }, 404);
-  const input = await parseEntry(c, await c.req.json(), false, old.keepCase);
+  const input = await parseEntry(c, await c.req.json(), false, old.keepCase, true);
   if (!input.value) return c.json(input.error, 400);
   const [col] = await db(c).select({ dates: collections.dates }).from(collections).where(eq(collections.key, old.collection));
   const given = input.value.publishAt, publishAt = !col?.dates ? null : given === undefined ? old.publishAt : given ? new Date(given) : null;
@@ -582,6 +591,7 @@ app.put("/entries/:id", async (c) => {
     const changed = [...(old.slug !== res.slug ? ["slug"] : []), ...changedKeys(old.data, res.data)];
     if (changed.length) await log(c, { action: "entry.save", collection: res.collection, entryId: res.id, label: await labelOf(c, res), detail: changed.join(", "), before: { slug: old.slug, data: old.data } });
     await syncSchedule(c, res);
+    if (res.previewUntil && res.previewUntil > new Date()) await autoDeploy(c); // what is on the preview site follows the draft
     await approveIfScheduledByOwner(c, res);
     await indexEntry(c, res);
     return c.json((await attach(c, [shape(res)]))[0]);
@@ -793,7 +803,7 @@ async function publishRow(c: { env: Env["Bindings"] }, row: Row, who: { email: s
   // A renamed address keeps working: remember the old one (and forget any that this entry now takes back).
   if (row.live && row.live.slug !== row.slug) await db(c).insert(slugHistory).values({ collection: row.collection, locale: row.locale, slug: row.live.slug, entryId: row.id, at: now }).onConflictDoUpdate({ target: [slugHistory.collection, slugHistory.locale, slugHistory.slug], set: { entryId: row.id, at: now } });
   await db(c).delete(slugHistory).where(and(eq(slugHistory.collection, row.collection), eq(slugHistory.locale, row.locale), eq(slugHistory.slug, row.slug)));
-  const [res] = await db(c).update(entries).set({ live: { slug: row.slug, data: ok.value.data }, status: "published", pending: false, publishedAt: row.publishedAt ?? row.publishAt ?? now, revisedAt: now }).where(eq(entries.id, row.id)).returning();
+  const [res] = await db(c).update(entries).set({ previewUntil: null, live: { slug: row.slug, data: ok.value.data }, status: "published", pending: false, publishedAt: row.publishedAt ?? row.publishAt ?? now, revisedAt: now }).where(eq(entries.id, row.id)).returning();
   await indexEntry(c, res); // the published version counts as a use of what it points at
   const label = await labelOf(c, res);
   await logActivity(c.env.DB, who, { action: "entry.publish", collection: res.collection, entryId: res.id, label, detail: (row.live ? "changes" : "first time") + via });
@@ -802,6 +812,18 @@ async function publishRow(c: { env: Env["Bindings"] }, row: Row, who: { email: s
   return { res };
 }
 
+// Put an entry's working draft on the preview channel (for a week, kept current as it is saved) so it can be seen on the real site; or take it off.
+const PREVIEW_DAYS = 7;
+async function setPreview(c: Ctx, id: string, on: boolean) {
+  const [row] = await db(c).select().from(entries).where(eq(entries.id, id));
+  if (!row) return { error: "not found", code: 404 as const };
+  if (on && (await loadDeploy(c.env.DB, c.env, "preview")).method === "none") return { error: "Set up the preview channel in Settings, Publishing first.", code: 400 as const };
+  const [res] = await db(c).update(entries).set({ previewUntil: on ? new Date(Date.now() + PREVIEW_DAYS * 864e5) : null }).where(eq(entries.id, row.id)).returning();
+  await autoDeploy(c);
+  return { entry: (await attach(c, [shape(res)]))[0] };
+}
+app.post("/entries/:id/preview", humanOnly, async (c) => { const r = await setPreview(c, c.req.param("id"), true); return "error" in r ? c.json({ error: r.error }, r.code) : c.json(r.entry); });
+app.delete("/entries/:id/preview", humanOnly, async (c) => { const r = await setPreview(c, c.req.param("id"), false); return "error" in r ? c.json({ error: r.error }, r.code) : c.json(r.entry); });
 app.post("/entries/:id/publish", humanOnly, async (c) => {
   const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
   if (!row) return c.json({ error: "not found" }, 404);
@@ -1277,7 +1299,7 @@ const PictureIn = z.union([z.string().regex(KEY_RE), z.object({ mime: z.enum(Obj
 // Actions on text: what can be run (those with a model behind them), and running one. The answer is a suggestion; nothing is saved.
 app.get("/ai/actions", humanOnly, async (c) => c.json({ recipes: await loadTemplateActions(c.env.DB), actions: (await availableActions(c.env.DB)).map(({ id, label, collections, page, picture }) => ({ id, label, collections, page, picture })), translate: (await connectionFor(c.env.DB, c.env, ["translate"]))?.conn.name ?? null, chat: !!(await connectionFor(c.env.DB, c.env, ["chat", "rewrite"])), imageSize: (await loadModels(c.env.DB)).imageSize }));
 // Template actions (src/template.ts): written by an owner, run in the editor. The whole list is saved at once.
-const TemplateActions = z.array(z.object({ id: z.string().min(1).max(60), label: z.string().trim().min(1).max(60), collections: z.array(z.string().max(100)).max(100), target: z.string().regex(/^(slug|[A-Za-z][A-Za-z0-9]*)$/), template: z.string().trim().max(500) })).max(50);
+const TemplateActions = z.array(z.object({ id: z.string().min(1).max(60), label: z.string().trim().min(1).max(60), collections: z.array(z.string().max(100)).max(100), target: z.string().regex(/^(slug|[A-Za-z][A-Za-z0-9]*)$/), template: z.string().trim().max(500), auto: z.enum(["create", "save"]).optional() }).refine((a) => !a.auto || a.target !== "slug", "A slug cannot be filled in automatically: it is never empty.")).max(50);
 app.put("/settings/template-actions", humanOnly, ownerOnly, async (c) => {
   const b = TemplateActions.safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: "Each template action needs a name, a field to fill and a template." }, 400);

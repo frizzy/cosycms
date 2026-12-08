@@ -7,7 +7,7 @@
 
   // Actions that fill a field from the entry's other fields, with no language model. They appear in the little menu beside the field they fill.
   let list = $state<TemplateAction[]>(), editing = $state<string | null>(null), error = $state(""), busy = $state(false);
-  let label = $state(""), collection = $state(""), target = $state("slug"), template = $state("");
+  let label = $state(""), collection = $state(""), target = $state("slug"), template = $state(""), auto = $state("");
   $effect(() => { api.aiActions().then((a) => (list = a.recipes), (e) => (error = e.message)); }); // read fresh: saving sends the whole list, so it must be the real one
   const col = $derived(store.collections.find((c) => c.key === collection));
   const targets = $derived([{ key: "slug", label: "Slug" }, ...(col?.fields ?? []).filter((f) => f.type === "text" || f.type === "textarea")]);
@@ -20,11 +20,11 @@
     catch (e) { error = (e as Error).message; return false; }
     finally { busy = false; }
   }
-  function edit(a: TemplateAction) { editing = a.id; label = a.label; collection = a.collections[0] ?? ""; target = a.target; template = a.template; }
-  function reset() { editing = null; label = ""; collection = ""; target = "slug"; template = ""; }
+  function edit(a: TemplateAction) { editing = a.id; label = a.label; collection = a.collections[0] ?? ""; target = a.target; template = a.template; auto = a.auto ?? ""; }
+  function reset() { editing = null; label = ""; collection = ""; target = "slug"; template = ""; auto = ""; }
   async function save(ev: SubmitEvent) {
     ev.preventDefault();
-    const a: TemplateAction = { id: editing ?? crypto.randomUUID(), label: label.trim(), collections: collection ? [collection] : [], target, template: template.trim() };
+    const a: TemplateAction = { id: editing ?? crypto.randomUUID(), label: label.trim(), collections: collection ? [collection] : [], target, template: template.trim(), ...(auto && target !== "slug" ? { auto: auto as "create" | "save" } : {}) };
     if (await persist(editing ? list!.map((x) => (x.id === editing ? a : x)) : [...list!, a], editing ? "Saved" : "Added")) reset();
   }
   async function remove(a: TemplateAction) {
@@ -39,7 +39,7 @@
   {:else if list.length}
     <ul class="people">
       {#each list as a (a.id)}
-        <li><span class="grow"><strong>{a.label}</strong><small class="muted">{nameOf(a)} · <code>{a.template}</code></small></span>
+        <li><span class="grow"><strong>{a.label}</strong><small class="muted">{nameOf(a)} · <code>{a.template}</code>{a.auto ? ` · fills itself ${a.auto === "create" ? "on creation" : "on save"}` : ""}</small></span>
           <button type="button" class="ghost" onclick={() => edit(a)}>Edit</button>
           <button type="button" class="ghost" onclick={() => remove(a)} disabled={busy}>Remove</button></li>
       {/each}
@@ -50,9 +50,10 @@
     <h2>{editing ? "Edit the action" : "Add an action"}</h2>
     <label>Name<input bind:value={label} required maxlength="60" placeholder="Slug from date and title" /></label>
     <div class="inline">
-      <label>Collection<select bind:value={collection} required onchange={() => (target = "slug")}><option value="" disabled>Choose…</option>{#each store.collections as c (c.key)}<option value={c.key}>{c.label}</option>{/each}</select></label>
+      <label>Collection<select bind:value={collection} required onchange={() => { target = "slug"; auto = ""; }}><option value="" disabled>Choose…</option>{#each store.collections as c (c.key)}<option value={c.key}>{c.label}</option>{/each}</select></label>
       <label>Fills in<select bind:value={target} disabled={!collection}>{#each targets as t (t.key)}<option value={t.key}>{t.label}</option>{/each}</select></label>
     </div>
+    {#if target !== "slug"}<label>Also fill it by itself<select bind:value={auto}><option value="">No, only when I choose it</option><option value="create">When the entry is first saved, if the field is empty</option><option value="save">On every save, if the field is empty</option></select></label>{/if}
     <label>Template<input bind:value={template} required maxlength="500" placeholder={"{date|year}-{title|truncate:40|slugify}"} aria-invalid={!!problem} /></label>
     {#if problem}<p class="error" style="margin:0">{problem}</p>{/if}
     <small class="muted">Write text, and put a field's key in braces: <code>{"{title}"}</code>. Also available: <code>{"{slug}"}</code>, <code>{"{collection}"}</code>, <code>{"{locale}"}</code> and <code>{"{today}"}</code> (as 2026-12-08). Change a value with filters after a bar, and chain them: <code>{"{title|slugify}"}</code>. Filters: {FILTER_NAMES.join(", ")}. <code>truncate</code> and <code>words</code> take a number, like <code>{"{title|words:4}"}</code>. To shorten a slug at a whole word, cut before slugifying: <code>{"{title|truncate:30|slugify}"}</code>.</small>

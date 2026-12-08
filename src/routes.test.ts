@@ -1095,3 +1095,39 @@ test("health: an entry whose image file has gone from storage is listed, and a p
   assert.deepEqual(files.items.map((i) => i.id), [b.id]); assert.match(files.items[0].detail, /Image: the file is missing/);
   assert.ok(!files.items.some((i) => i.id === a.id));
 });
+
+test("a draft can be put on the preview channel for the real site, and comes off again; publishing clears it", async () => {
+  const { call, id } = await setup();
+  const paths = async (q: string) => (await call("POST", `/build${q}`)).body.paths.map((p: { path: string }) => p.path).sort();
+  assert.equal((await call("POST", `/entries/${id}/preview`)).status, 400, "needs a preview channel first");
+  assert.equal((await call("PUT", "/settings", { previewHook: "https://hook.test/preview" })).status, 204);
+  const on = await call("POST", `/entries/${id}/preview`);
+  assert.equal(on.status, 200); assert.ok(on.body.previewUntil, "marked as previewing");
+  assert.deepEqual(await paths("?channel=preview"), ["posts/hello.json"], "the unpublished draft is on the preview channel");
+  assert.deepEqual(await paths(""), [], "and not on the live one");
+  assert.equal((await call("DELETE", `/entries/${id}/preview`)).body.previewUntil, null);
+  assert.deepEqual(await paths("?channel=preview"), []);
+  await call("POST", `/entries/${id}/preview`);
+  assert.equal((await call("POST", `/entries/${id}/publish`)).body.previewUntil, null, "publishing ends the preview");
+  assert.equal((await call("POST", "/entries/nope/preview")).status, 404);
+});
+
+test("template actions set to run by themselves fill an empty text field on create or save, and never replace what is typed", async () => {
+  const { call } = testEnv();
+  await call("POST", "/collections", { key: "posts", label: "Posts", titleField: "title", fields: [{ key: "title", label: "Title", type: "text" }, { key: "summary", label: "Summary", type: "textarea" }, { key: "body", label: "Body", type: "richtext" }] });
+  const act = (auto?: string) => ({ id: "a", label: "Summary", collections: ["posts"], target: "summary", template: "{body|sentence} ({title|upper})", ...(auto ? { auto } : {}) });
+  const body = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "A small garden. It grows slowly." }] }] };
+  assert.equal((await call("PUT", "/settings/template-actions", [{ ...act("save"), target: "slug" }])).status, 400, "a slug is never empty");
+  assert.equal((await call("PUT", "/settings/template-actions", [act("create")])).status, 204);
+  const a = (await call("POST", "/entries", { collection: "posts", slug: "a", data: { title: "Hi", body } })).body;
+  assert.equal(a.data.summary, "A small garden. (HI)", "filled on create");
+  const typed = (await call("POST", "/entries", { collection: "posts", slug: "b", data: { title: "Hi", summary: "Mine", body } })).body;
+  assert.equal(typed.data.summary, "Mine", "what was typed stays");
+  const cleared = (await call("PUT", `/entries/${a.id}`, { collection: "posts", slug: "a", data: { title: "Hi", summary: "", body } })).body;
+  assert.equal(cleared.data.summary ?? "", "", "'create' only runs the first time");
+  await call("PUT", "/settings/template-actions", [act("save")]);
+  const again = (await call("PUT", `/entries/${a.id}`, { collection: "posts", slug: "a", data: { title: "Hi", summary: "", body } })).body;
+  assert.equal(again.data.summary, "A small garden. (HI)", "'save' fills it on a later save");
+  await call("PUT", "/settings/template-actions", [act()]);
+  assert.equal((await call("POST", "/entries", { collection: "posts", slug: "c", data: { title: "Hi", body } })).body.data.summary ?? "", "", "no auto setting: only by hand");
+});

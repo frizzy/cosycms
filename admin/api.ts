@@ -19,6 +19,7 @@ export type Entry = {
   id: string; collection: string; slug: string;
   langs?: { id: string; locale: string; status: string; pending: boolean; behind?: boolean }[]; // grouped list only: every language this page exists in
   review?: "asked" | "approved"; // list/read: someone asked for a review of this entry, or an owner approved the version as saved now
+  previewUntil?: string | null; // its working draft is on the preview channel until then
   behind?: boolean; // a translation whose original was saved after it
   locale: string; group: string; // language code ("" on a site without languages); what the translations of one thing share
   liveSlug?: string; published: boolean; pending: boolean; // has a published version; the draft differs from it
@@ -240,6 +241,8 @@ export const api = {
   dismissNotice: (id: string) => call<void>(`/notifications/${id}`, { method: "DELETE" }),
   notifySettings: () => call<{ success: boolean }>("/settings/notifications"),
   saveNotifySettings: (success: boolean) => call<void>("/settings/notifications", { method: "PUT", body: JSON.stringify({ success }) }),
+  previewOnSite: (id: string) => call<Entry>(`/entries/${id}/preview`, { method: "POST" }),
+  stopPreviewOnSite: (id: string) => call<Entry>(`/entries/${id}/preview`, { method: "DELETE" }),
   publishEntry: (id: string) => call<Entry>(`/entries/${id}/publish`, { method: "POST" }),
   unpublishEntry: (id: string) => call<Entry>(`/entries/${id}/unpublish`, { method: "POST" }),
   revertEntry: (id: string) => call<Entry>(`/entries/${id}/revert`, { method: "POST" }),

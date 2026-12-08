@@ -46,3 +46,11 @@ Pictures are scaled down in your browser before they go to a model. The size is 
 ## What leaves your server
 
 The text you are working on, and any page text or picture you chose to send, go to the provider of the connection used. With a model on your own server, they stay with you. The activity list records that an action was run, and by which model, but not the text.
+
+## Template actions
+
+Not everything needs a model. **Template actions** (Settings, Template actions) fill a field from the entry's other fields with a small template, so there is nothing to pay and the result is always the same. They appear in the same little menu beside the field they fill, and you see the result before you use it.
+
+A template is text with a field's key in braces, optionally followed by filters: `{date|year}-{title|truncate:30|slugify}`. Besides the entry's fields, `{slug}`, `{collection}`, `{locale}` and `{today}` (as 2026-12-08) are available. Filters: `slugify`, `lower`, `upper`, `title`, `trim`, `truncate:N` (at a whole word), `words:N`, `sentence` (the first one), and `year`, `month`, `day` for a date. Rich text reads as its plain words. To shorten a slug at a whole word, cut before slugifying.
+
+An action can also run **by itself**: on the first save, or on every save. It only ever fills a text field that is empty, so nothing you typed is replaced. This works for entries made through the API or an assistant too, not only in the editor. A slug can't be filled this way, because it is never empty.

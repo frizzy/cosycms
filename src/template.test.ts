@@ -9,6 +9,8 @@ test("templates fill from fields, with filters", () => {
   assert.equal(fillTemplate("{tags} / {body}", v), "a, b / Hello there");
   assert.equal(fillTemplate("{missing} {slug|title}", v), "Cafe", "an empty value is just empty, and spaces are tidied");
   assert.equal(fillTemplate("{date|month}/{date|day}", v), "12/08");
+  assert.equal(fillTemplate("{body|sentence}", { body: "First one. Second one." }), "First one.");
+  assert.equal(fillTemplate("{body|sentence}", { body: "No full stop here" }), "No full stop here");
 });
 
 test("bad templates are explained", () => {

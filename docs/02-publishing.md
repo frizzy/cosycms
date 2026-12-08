@@ -20,6 +20,7 @@ cosyCMS commits the published content to a branch of a repository, and your site
 - Each collection says how its entries are written: a JSON file per entry, or Markdown with the fields as frontmatter (MDX if it uses blocks).
 - Tick **Deploy by itself when something is published** to have the CMS deploy shortly after something is published, so there is no need to press Deploy.
 - The **preview** channel can use a second branch of the same repository, built from the first the first time.
+- **Preview on site** (a button in the entry editor, once the preview channel is set up) puts the entry's saved draft on the preview channel, so you can see it on your real site, built the way the site is built, before publishing. The file is marked `draftPreview: true`. It follows your saved changes for a week, or until you publish it or press **Stop previewing**. It is as quick as your site's build of the preview branch (a minute or so for a site that polls or builds on every push). Drafts that stay on the preview channel never reach the live one.
 
 ### Build hook
 

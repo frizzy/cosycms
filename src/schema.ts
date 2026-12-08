@@ -18,6 +18,7 @@ export const entries = sqliteTable("entries", {
   publishAt: integer({ mode: "timestamp_ms" }),
   publishedAt: integer({ mode: "timestamp_ms" }), // the first time it went live
   revisedAt: integer({ mode: "timestamp_ms" }),   // the latest publish
+  previewUntil: integer({ mode: "timestamp_ms" }), // while in the future, the preview channel carries this entry's working draft (marked draftPreview)
   unpublishAt: integer({ mode: "timestamp_ms" }), // when a published entry takes itself off the site (collections with `dates`); a job in `schedule` carries it out
   keepCase: text({ mode: "json" }).$type<Record<string, string[]> | null>(), // per field, the text pieces the person opted out of automatic capitalisation for (matched by their text as typed)
   // Languages (see src/locales.ts). locale is "" until the site sets languages up. Translations of one thing share a translationGroup;
