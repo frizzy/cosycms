@@ -1,5 +1,6 @@
 <script lang="ts">
   import MarkdownIcon from "./MarkdownIcon.svelte";
+  import LinkIcon from "./LinkIcon.svelte";
   import { Editor } from "@tiptap/core";
   import { blockExtensions, richExtensions } from "./extensions";
   import BlockDialog from "./BlockDialog.svelte";
@@ -213,7 +214,7 @@
     {#each buttons as b}
       <button type="button" title={b.title} class:on={isActive(b.active)} onclick={() => b.on(editor!.chain().focus()).run()}>{b.label}</button>
     {/each}
-    <button type="button" title="Link" class:on={isActive("link")} onclick={link}>🔗</button>
+    <button type="button" title="Link" aria-label="Link" class:on={isActive("link")} onclick={link}><LinkIcon size={16} /></button>
     <button type="button" title="Embed a YouTube or Vimeo video" onclick={() => videoDlg.open(undefined, (a) => editor?.chain().focus().insertContent({ type: "video", attrs: a }).run())}>Video</button>
     {#if library}<button type="button" title="Insert an image from the library" onclick={() => { replacing = undefined; picker.open(); }}>Image</button>{/if}
     {#if blocks.length}
