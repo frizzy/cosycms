@@ -30,10 +30,6 @@
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { ask } from "./confirm.svelte";
   import ThemeToggle from "./ThemeToggle.svelte";
-  import MediaHealthPage from "./MediaHealthPage.svelte";
-  import ImageIcon from "./ImageIcon.svelte";
-  import LinkIcon from "./LinkIcon.svelte";
-  import LinksPage from "./LinksPage.svelte";
   import SchedulePage from "./SchedulePage.svelte";
   import ClockIcon from "./ClockIcon.svelte";
   import UserIcon from "./UserIcon.svelte";
@@ -159,14 +155,12 @@
         {/each}
         <div class="navgap"></div>
         <a href="#/schedule" class="navrow" class:active={a === "schedule"}><ClockIcon size={18} />Schedule</a>
-        {#if owner}<a href="#/media-health" class="navrow" class:active={a === "media-health"}><ImageIcon />Media health</a>{/if}
-        <a href="#/health" class="navrow" class:active={a === "health"}><HealthIcon />Health check</a>
+        <a href="#/health" class="navrow" class:active={a === "health" || a === "link-check" || a === "media-health"}><HealthIcon />Health</a>
         {#if owner}<a href="#/replace" class="navrow" class:active={a === "replace"}><ReplaceIcon />Replace text</a>{/if}
-        <a href="#/link-check" class="navrow" class:active={a === "link-check"}><LinkIcon />Broken links</a>
         <a href="#/activity" class="navrow" class:active={a === "activity"}><ActivityIcon />Activity</a>
-        <a href="#/trash" class="navrow" class:active={a === "trash"}><TrashIcon />Trash</a>
         {#if owner}<a href="#/blocks" class="navrow" class:active={a === "blocks"}><BlocksIcon />Blocks</a>{/if}
         {#if owner}<a href="#/templates" class="navrow" class:active={a === "templates"}><TemplatesIcon />Templates</a>{/if}
+        <a href="#/trash" class="navrow" class:active={a === "trash"}><TrashIcon />Trash</a>
       {/if}
     </div>
   </nav>
@@ -180,12 +174,8 @@
       <p class="muted">Only an owner can change collections, blocks and templates.</p>
     {:else if a === "notifications"}
       <NotificationsPage />
-    {:else if a === "media-health" && owner}
-      <MediaHealthPage />
-    {:else if a === "link-check"}
-      <LinksPage />
-    {:else if a === "health"}
-      <HealthPage />
+    {:else if a === "media-health" || a === "link-check" || a === "health"}
+      <HealthPage tab={a === "media-health" ? "media" : a === "link-check" ? "links" : b} />
     {:else if a === "replace" && owner}
       <FindReplacePage />
     {:else if a === "schedule"}

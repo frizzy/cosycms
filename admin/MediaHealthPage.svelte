@@ -36,7 +36,7 @@
   }
 </script>
 
-<header><h1>Media health</h1><button type="button" class="ghost" onclick={load} disabled={loading}>{loading ? "Checking…" : "Check again"}</button></header>
+<header class="sub"><button type="button" class="ghost" onclick={load} disabled={loading}>{loading ? "Checking…" : "Check again"}</button></header>
 {#if error}<p class="error">{error}</p>{/if}
 {#if loading && !health}<div class="stack" aria-busy="true" aria-label="Loading"><div class="skel" style="height:44px"></div><div class="skel" style="height:44px"></div></div>
 {:else if health}
