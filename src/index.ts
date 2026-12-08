@@ -860,20 +860,24 @@ app.get("/media-health", ownerOnly, async (c) => {
     const s = byId.get(r.src), t = byId.get(r.dst);
     if (s?.live && s.locale && t && t.locale !== s.locale && !have.get(groupOf(t))?.has(s.locale)) need.set(t.id, (need.get(t.id) ?? new Set()).add(s.locale));
   }
-  const out = { total: 0, unused: [] as unknown[], large: [] as unknown[], weakAlt: [] as unknown[], untranslated: [] as unknown[], counts: { unused: 0, large: 0, weakAlt: 0, untranslated: 0 } };
-  const add = (kind: "unused" | "large" | "weakAlt" | "untranslated", row: Record<string, unknown>) => { out.counts[kind]++; if (out[kind].length < 200) out[kind].push(row); };
+  const out = { total: 0, unused: [] as unknown[], large: [] as unknown[], weakAlt: [] as unknown[], untranslated: [] as unknown[], duplicates: [] as unknown[], counts: { unused: 0, large: 0, weakAlt: 0, untranslated: 0, duplicates: 0 } };
+  const sameFile = new Map<string, (Record<string, unknown> & { group: string })[]>();
+  const add = (kind: "unused" | "large" | "weakAlt" | "untranslated" | "duplicates", row: Record<string, unknown>) => { out.counts[kind]++; if (out[kind].length < 200) out[kind].push(row); };
   for (const { col, ff, alt } of libs) {
     for (const e of await db(c).select().from(entries).where(eq(entries.collection, col.key)).orderBy(desc(entries.updatedAt))) {
       const file = e.data[ff.key] as FileValue | undefined;
       if (!file) continue;
       out.total++;
       const base = { id: e.id, collection: col.key, label: entryLabel(col.fields, e.data, e.slug, col.titleField), file: { key: file.key, size: file.size, width: file.width, height: file.height } };
+      // File names are hashes of the picture, so the same key on two entries is the same picture uploaded twice. A translation of an image shares its file on purpose.
+      sameFile.set(file.key, [...(sameFile.get(file.key) ?? []), { ...base, group: groupOf(e) }]);
       if (!used.has(e.id)) add("unused", base);
       if (need.has(e.id)) add("untranslated", { ...base, locale: e.locale, languages: [...need.get(e.id)!] });
       if (file.size > LARGE_BYTES || Math.max(file.width ?? 0, file.height ?? 0) > LARGE_SIDE) add("large", base);
       if (alt) { const text = String(e.data[alt.key] ?? ""); const why = weakAlt(text, file.name, e.slug); if (why) add("weakAlt", { ...base, alt: text, altKey: alt.key, why }); }
     }
   }
+  for (const list of sameFile.values()) if (new Set(list.map((x) => x.group)).size > 1) for (const { group: _, ...row } of list) add("duplicates", { ...row, copies: list.length });
   return c.json(out);
 });
 
@@ -1049,6 +1053,44 @@ app.put("/setup-checklist", ownerOnly, async (c) => {
   if (!b.success) return c.json({ error: "bad request" }, 400);
   if (b.data.hidden) await db(c).insert(settings).values({ key: "setup.hidden", value: "1" }).onConflictDoNothing(); else await db(c).delete(settings).where(eq(settings.key, "setup.hidden"));
   return c.body(null, 204);
+});
+
+// Export and import. A file holds collection definitions, block definitions and entries (their drafts); pictures are files in storage and are not in it (Backups covers those).
+// Import only adds: what already exists (same key, same id, same address) is left alone, entries arrive as drafts, and anything that doesn't fit its fields shows up in Health.
+app.get("/export", humanOnly, ownerOnly, async (c) => {
+  const keys = c.req.query("collections")?.split(",").filter(Boolean), cols = (await db(c).select().from(collections).orderBy(asc(collections.position))).filter((k) => !keys || keys.includes(k.key));
+  const rows = (await db(c).select().from(entries)).filter((e) => cols.some((k) => k.key === e.collection));
+  const body = { format: "cosycms-export", version: 1, exportedAt: new Date().toISOString(), collections: cols.map(({ position: _p, updatedAt: _u, ...k }) => k), blocks: await db(c).select().from(blocks),
+    entries: rows.map((e) => ({ id: e.id, collection: e.collection, slug: e.slug, locale: e.locale, translationGroup: e.translationGroup, published: e.status === "published", keepCase: e.keepCase, data: e.data })) };
+  return new Response(JSON.stringify(body, null, 1), { headers: { "content-type": "application/json", "content-disposition": `attachment; filename="cosycms-export-${body.exportedAt.slice(0, 10)}.json"` } });
+});
+const MAX_IMPORT = 300; // entries per file: each is a few database writes, and a request has a limit on them (export one collection at a time for more)
+const ImportFile = z.object({ format: z.literal("cosycms-export"), collections: z.array(z.unknown()).default([]), blocks: z.array(z.unknown()).default([]),
+  entries: z.array(z.object({ id: z.string().min(1).max(64), collection: z.string().max(100), slug: z.string().min(1).max(200), locale: z.string().max(20).default(""), translationGroup: z.string().max(64).nullish(), keepCase: z.record(z.string(), z.array(z.string())).nullish(), data: z.record(z.string(), z.unknown()) })).max(MAX_IMPORT) });
+app.post("/import", humanOnly, ownerOnly, async (c) => {
+  const file = ImportFile.safeParse(await c.req.json().catch(() => null));
+  if (!file.success) return c.json({ error: `That isn't a cosyCMS export file, or it holds more than ${MAX_IMPORT} entries. Export one collection at a time for a big site.` }, 400);
+  const dry = c.req.query("dry") === "1", have = { cols: await db(c).select().from(collections), blocks: await db(c).select({ key: blocks.key }).from(blocks), entries: await db(c).select({ id: entries.id, collection: entries.collection, locale: entries.locale, slug: entries.slug }).from(entries), langs: await loadLocales(c.env.DB) };
+  const skipped: { what: string; why: string }[] = [], newCols = [] as z.infer<typeof CollectionCreate>[], newBlocks = [] as BlockDef[];
+  for (const raw of file.data.collections) { const k = CollectionCreate.safeParse(raw); if (!k.success) skipped.push({ what: `collection ${(raw as { key?: string })?.key ?? "?"}`, why: "isn't valid" }); else if (have.cols.some((x) => x.key === k.data.key)) skipped.push({ what: `collection ${k.data.key}`, why: "already exists" }); else newCols.push(k.data); }
+  for (const raw of file.data.blocks) { const b = BlockDef.safeParse(raw); if (!b.success) skipped.push({ what: `block ${(raw as { key?: string })?.key ?? "?"}`, why: "isn't valid" }); else if (!have.blocks.some((x) => x.key === b.data.key)) newBlocks.push(b.data); }
+  const known = new Set([...have.cols.map((k) => k.key), ...newCols.map((k) => k.key)]), ids = new Set([...have.entries.map((e) => e.id), ...file.data.entries.map((e) => e.id)]);
+  const taken = new Set(have.entries.map((e) => `${e.collection}\u0000${e.locale}\u0000${e.slug}`)), add: (typeof entries.$inferInsert)[] = [], now = new Date();
+  for (const e of file.data.entries) {
+    const path = `${e.collection}\u0000${e.locale}\u0000${e.slug}`, what = `${e.collection}/${e.slug}${e.locale ? ` (${e.locale})` : ""}`;
+    const why = !known.has(e.collection) ? "no such collection" : have.entries.some((x) => x.id === e.id) ? "already here" : taken.has(path) ? "that address is taken" : (have.langs ? e.locale && !have.langs.list.includes(e.locale) : e.locale) ? "its language isn't set up" : "";
+    if (why) { skipped.push({ what, why }); continue; }
+    taken.add(path);
+    add.push({ id: e.id, collection: e.collection, slug: e.slug, status: "draft", data: e.data, keepCase: e.keepCase ?? null, locale: e.locale, translationGroup: e.translationGroup && ids.has(e.translationGroup) ? e.translationGroup : null, updatedAt: now });
+  }
+  const result = { dry, collections: newCols.length, blocks: newBlocks.length, entries: add.length, skipped: skipped.slice(0, 50), skippedTotal: skipped.length };
+  if (dry || (!newCols.length && !newBlocks.length && !add.length)) return c.json(result);
+  const [{ last }] = await db(c).select({ last: sql<number>`coalesce(max(${collections.position}), -1)` }).from(collections);
+  const batch = [...newCols.map((k, i) => db(c).insert(collections).values({ ...k, position: last + 1 + i, updatedAt: now })), ...newBlocks.map((b) => db(c).insert(blocks).values({ ...b, updatedAt: now })), ...add.map((e) => db(c).insert(entries).values(e))];
+  await db(c).batch(batch as [(typeof batch)[number], ...(typeof batch)[number][]]);
+  await rebuildIndex(c);
+  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "import", label: "Import", detail: `${newCols.length} collections, ${add.length} entries` });
+  return c.json(result);
 });
 
 // History settings: how many saved versions each entry keeps, and how long a deleted entry stays in the trash.

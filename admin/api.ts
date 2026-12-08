@@ -55,7 +55,7 @@ export type Hit = Entry & { match: { title: string; snippet: string | null } }; 
 export type Notice = { id: string; at: string; kind: string; level: "error" | "success" | "info"; title: string; body: string | null; link: string | null; readAt: string | null };
 export type Activity = { id: string; at: string; actor: string; via: string | null; action: string; collection: string | null; entryId: string | null; label: string | null; detail: string | null; undoable: number };
 export type HealthRow = { id: string; collection: string; label: string; file: { key: string; size: number; width?: number; height?: number } };
-export type MediaHealth = { total: number; counts: { unused: number; large: number; weakAlt: number; untranslated: number }; unused: HealthRow[]; large: HealthRow[]; untranslated: (HealthRow & { locale: string; languages: string[] })[]; weakAlt: (HealthRow & { alt: string; altKey: string; why: string })[] };
+export type MediaHealth = { total: number; counts: { unused: number; large: number; weakAlt: number; untranslated: number; duplicates: number }; duplicates: (HealthRow & { copies: number })[]; unused: HealthRow[]; large: HealthRow[]; untranslated: (HealthRow & { locale: string; languages: string[] })[]; weakAlt: (HealthRow & { alt: string; altKey: string; why: string })[] };
 export type BackupDest = { type: "r2"; accountId: string; bucket: string; accessKeyId: string; hasSecret?: boolean; prefix?: string } | { type: "ssh"; host: string; port?: number; user: string; path: string };
 export type BackupState = { dest: BackupDest | null; pubkey: string | null; hasPassword: boolean; test: { state: "pending" | "running" | "ok" | "failed"; at: string; detail?: string } | null };
 export type ContentToken = { id: string; label: string; channel: "live" | "preview"; at: string; key?: string; origins?: string[] };
@@ -63,6 +63,7 @@ export type Channel = "live" | "preview"; // where a deploy goes: the live branc
 export type ReplacePreview = { entries: { id: string; collection: string; collectionLabel: string; label: string; locale: string; published: boolean; count: number; hits: { field: string; label: string; pre: string; match: string; repl: string; post: string }[] }[]; entryTotal: number; matches: number };
 export type HealthCheck = { id: string; title: string; hint: string; total: number; hidden: number; items: { id: string; collection: string; label: string; detail: string; dismissed?: true }[] };
 export type SetupInfo = { items: { id: string; title: string; hint: string; done: boolean; optional?: true; to: string }[]; complete: boolean; hidden: boolean };
+export type ImportResult = { dry: boolean; collections: number; blocks: number; entries: number; skipped: { what: string; why: string }[]; skippedTotal: number };
 export type HealthCfg = { editsDays: number; draftDays: number; oldDays: number; off: string[] };
 export type LinkProblem = { id: string; collection: string; label: string; locale: string; where: "live" | "draft"; kind: "missing" | "draft" | "untranslated"; target: string; targetLabel: string | null; targetLocale?: string };
 export type Used = { id: string; collection: string; slug: string; title: string };
@@ -120,6 +121,7 @@ export const api = {
   replacePreview: (b: { find: string; replace: string; matchCase: boolean; wholeWord: boolean; keepCase: boolean; collections: string[] }) => call<ReplacePreview>("/replace/preview", { method: "POST", body: JSON.stringify(b) }),
   replaceApply: (b: { find: string; replace: string; matchCase: boolean; wholeWord: boolean; keepCase: boolean; collections: string[]; ids: string[] }) => call<{ changed: number; matches: number; undo: string[]; skipped: { id: string; collection: string; label: string; error: string }[] }>("/replace/apply", { method: "POST", body: JSON.stringify(b) }),
   health: (hidden = false) => call<HealthCheck[]>(hidden ? "/health?hidden=1" : "/health"),
+  importFile: (file: unknown, dry: boolean) => call<ImportResult>(dry ? "/import?dry=1" : "/import", { method: "POST", body: JSON.stringify(file) }),
   setupStatus: () => call<SetupInfo>("/setup-checklist"),
   hideSetup: (hidden: boolean) => call<void>("/setup-checklist", { method: "PUT", body: JSON.stringify({ hidden }) }),
   healthSettings: () => call<HealthCfg>("/health/settings"),

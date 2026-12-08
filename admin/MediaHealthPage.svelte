@@ -4,6 +4,7 @@
   import { toast } from "./toast.svelte";
   import { refreshCounts, store } from "./store.svelte";
   import { langName } from "./locales";
+  import { pictureForModel } from "./aiPicture";
 
   // Checks every image library for images nothing uses, files that are bigger than a web page needs, and alt text that says nothing.
   let health = $state<MediaHealth>(), loading = $state(true), error = $state("");
@@ -30,6 +31,16 @@
     } catch (e) { error = (e as Error).message; }
     saving = "";
   }
+  // Asks the language model's picture action for alt text, one image at a time (each is a paid call); it goes into the box and is saved only when you press Save.
+  let suggesting = $state("");
+  const describe = $derived(store.aiActions.find((a) => a.picture && a.id === "alt-text") ?? store.aiActions.find((a) => a.picture));
+  async function suggest(r: MediaHealth["weakAlt"][number]) {
+    if (!describe || (describe.collections.length && !describe.collections.includes(r.collection))) return;
+    suggesting = r.id; error = "";
+    try { draft[r.id] = (await api.runAi({ action: describe.id, text: draft[r.id] ?? "", field: r.altKey, collection: r.collection, image: await pictureForModel(r.file.key, store.aiImageSize) })).text.trim(); }
+    catch (e) { error = (e as Error).message; }
+    suggesting = "";
+  }
   async function publishFixed() {
     try { const r = await api.bulk(fixed, "publish"); toast(r.failed.length ? `${r.failed.length} couldn't be published` : "Published"); fixed = r.failed.map((f) => f.id); refreshCounts(); }
     catch (e) { error = (e as Error).message; }
@@ -55,7 +66,7 @@
           <li>{@render thumb(r)}
             <form class="mh-alt" onsubmit={(e) => { e.preventDefault(); saveAlt(r); }}>
               <a href="#/{r.collection}/{r.id}">{r.label}</a><small class="muted">{r.why}</small>
-              <span class="inline"><input bind:value={draft[r.id]} placeholder="Describe the image" aria-label="Alt text for {r.label}" style="flex:1" /><button type="submit" disabled={saving === r.id || !(draft[r.id] ?? "").trim()}>Save</button></span>
+              <span class="inline"><input bind:value={draft[r.id]} placeholder="Describe the image" aria-label="Alt text for {r.label}" style="flex:1" />{#if describe && (!describe.collections.length || describe.collections.includes(r.collection))}<button type="button" class="ghost" disabled={!!suggesting} onclick={() => suggest(r)} title="Ask the language model to describe this picture">{suggesting === r.id ? "Looking…" : "Suggest"}</button>{/if}<button type="submit" disabled={saving === r.id || !(draft[r.id] ?? "").trim()}>Save</button></span>
             </form>
           </li>
         {/each}
@@ -80,6 +91,14 @@
       <ul class="mh">{#each health.large as r (r.id)}<li>{@render thumb(r)}<span class="mh-alt"><a href="#/{r.collection}/{r.id}">{r.label}</a><small class="muted">{dims(r.file)}</small></span></li>{/each}</ul>
       <p class="tip muted">Over 1.5 MB or 3000 px on the longest side. Replace the file with an optimised one, or lower the field's max size so new uploads are shrunk.</p>
     {:else}<p class="muted">No large files.</p>{/if}
+  </section>
+
+  <section class="hits-group">
+    <h2>Same picture more than once <span class="muted">{health.counts.duplicates}</span></h2>
+    {#if health.duplicates.length}
+      <ul class="mh">{#each health.duplicates as r (r.id)}<li>{@render thumb(r)}<span class="mh-alt"><a href="#/{r.collection}/{r.id}">{r.label}</a><small class="muted">The same file is in {r.copies} entries</small></span></li>{/each}</ul>
+      <p class="tip muted">The identical file was uploaded more than once. Point everything at one of them and delete the rest; the page keeps one copy in storage either way.</p>
+    {:else}<p class="muted">No picture is in the library twice.</p>{/if}
   </section>
 
   <section class="hits-group">

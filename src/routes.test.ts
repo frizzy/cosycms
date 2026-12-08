@@ -96,6 +96,10 @@ test("media health flags weak alt text, unused images and large files", async ()
   const h = (await t.call("GET", "/media-health")).body;
   assert.deepEqual([h.total, h.counts.weakAlt, h.counts.large, h.counts.unused], [2, 1, 1, 2]);
   assert.equal(h.weakAlt[0].why, "Same as the file name");
+  assert.equal(h.counts.duplicates, 0);
+  await t.call("POST", "/entries", { collection: "media", slug: "b2", data: { image: await upload("b", 10_000), alt: "Another kitchen picture" } });
+  const h2 = (await t.call("GET", "/media-health")).body;
+  assert.deepEqual([h2.counts.duplicates, h2.duplicates[0].copies], [2, 2], "the same file in two entries is listed for both");
   assert.equal((await t.call("GET", "/media-health", undefined, t.member)).status, 403, "owners only");
 });
 
@@ -912,4 +916,21 @@ test("setup checklist: required steps tick off as the instance is used; owners o
   assert.equal((await call("GET", "/setup-checklist")).body.complete, true);
   assert.equal((await call("PUT", "/setup-checklist", { hidden: true })).status, 204);
   assert.equal((await call("GET", "/setup-checklist")).body.hidden, true);
+});
+
+test("export and import: a file from one instance fills another with drafts; importing again changes nothing; owners only", async () => {
+  const a = await setup();
+  assert.equal((await a.call("GET", "/export", undefined, a.member)).status, 403);
+  const file = (await a.call("GET", "/export?collections=posts")).body;
+  assert.deepEqual([file.format, file.collections.length, file.entries.length], ["cosycms-export", 1, 1]);
+  const b = testEnv();
+  assert.equal((await b.call("POST", "/import", { nope: 1 })).status, 400);
+  const dry = (await b.call("POST", "/import?dry=1", file)).body;
+  assert.deepEqual([dry.dry, dry.collections, dry.entries], [true, 1, 1]);
+  assert.equal((await b.call("GET", "/collections")).body.length, 0, "a dry run writes nothing");
+  assert.deepEqual([(await b.call("POST", "/import", file)).body.entries, (await b.call("GET", `/entries/${a.id}`)).body.data.title, (await b.call("GET", `/entries/${a.id}`)).body.published], [1, "Hello", false]);
+  assert.equal((await b.call("GET", "/search?q=Hello")).body.total, 1, "imported entries are searchable");
+  const again = (await b.call("POST", "/import", file)).body;
+  assert.deepEqual([again.collections, again.entries, again.skippedTotal], [0, 0, 2], "same collection and same entry are skipped");
+  assert.equal((await b.call("POST", "/import", { ...file, entries: [{ ...file.entries[0], id: "other-id" }] })).body.skipped[1].why, "that address is taken");
 });
