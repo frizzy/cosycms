@@ -18,7 +18,6 @@ Each job has its own connection and model:
 - **Checking translations**: updating a translation after its original changed. Falls back to the translating model.
 - **Rewriting and tidying text**: actions on the text you select or on a whole field.
 - **Chatting about text**: conversations about a selection, and the new-entry chat. Falls back to the rewriting model.
-- **Summaries and descriptions**: has a setting, but nothing uses it yet.
 
 ## About your site
 

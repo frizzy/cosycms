@@ -24,6 +24,7 @@ export const entries = sqliteTable("entries", {
   // null means the entry has none yet, and its own id stands in for it (so nothing is backfilled and a new entry needs nothing).
   locale: text().notNull().default(""),
   translationGroup: text(),
+  basedHash: text(), // translations: a fingerprint of the original's text at that moment (see translatable.ts); null = use the date rule
   basedOn: integer({ mode: "timestamp_ms" }), // translations: when the default language's entry was last saved at the time this was made or last marked up to date (null = not tracked yet: its own last save stands in)
 }, (t) => [uniqueIndex("entries_path").on(t.collection, t.locale, t.slug), index("entries_status").on(t.status), index("entries_group").on(t.translationGroup)]);
 

@@ -30,3 +30,12 @@ test("content health: finds each kind of problem and ignores what is fine", () =
   assert.equal(r.invalid.length, 1); assert.match(r.invalid[0], /^empty:Title: /); assert.deepEqual(r.draft.map((x) => x.split(":")[0]), ["draft"]); assert.deepEqual(r.edits.map((x) => x.split(":")[0]), ["edits"]);
   assert.deepEqual(r.old.map((x) => x.split(":")[0]), ["old"]); assert.deepEqual(r.behind.map((x) => x.split(":")[0]), ["late"]); assert.deepEqual(r.failed, ["fail:no token"]);
 });
+
+test("translation fingerprint: only text changes it", async () => {
+  const { translatableHash } = await import("./translatable.ts");
+  const f: Field[] = [{ key: "title", label: "T", type: "text" }, { key: "n", label: "N", type: "number" }, { key: "body", label: "B", type: "richtext" }];
+  const base = translatableHash(f, { title: "A", n: 1, body: doc });
+  assert.equal(translatableHash(f, { title: "A", n: 2, body: JSON.parse(JSON.stringify(doc)) }), base, "a number or a re-save doesn't change it");
+  assert.notEqual(translatableHash(f, { title: "B", n: 1, body: doc }), base);
+  assert.notEqual(translatableHash(f, { title: "A", n: 1, body: { ...doc, content: [] } }), base);
+});

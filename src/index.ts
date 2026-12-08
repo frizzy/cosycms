@@ -21,6 +21,7 @@ import { IMAGE_TYPES, KEY_RE, MAX_IMAGE_BYTES, blobKey, blobUrl, sniffImage, typ
 import { weakAlt } from "./alt.ts";
 import { Destination, getPassword, getPubkey, getTest, jobScript, loadDest, publicView, saveDest, setPubkey, setTest } from "./backup.ts";
 import { replaceIn } from "./replace.ts";
+import { translatableHash } from "./translatable.ts";
 import { contentHealth } from "./health.ts";
 import { docBlockNames, docImageIds, docLinkIds, fillPictures } from "./markdown.ts";
 import { sha256 } from "./plan.ts";
@@ -33,7 +34,7 @@ import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts
 import type { Target } from "./targets.ts";
 import { accountRoutes, authRoutes, humanOnly, ownerOnly, requireAuth } from "./auth.ts";
 import { mcpHandler } from "./mcp.ts";
-import { BUILTIN_ACTIONS, MAX_CHAT, MAX_TEXT, chatStream, draftStream, parseDraft, splitReply, availableActions, connectionFor, runAction, translateFields } from "./ai.ts";
+import { BUILTIN_ACTIONS, MAX_CHAT, MAX_TEXT, chatStream, draftStream, parseDraft, splitReply, availableActions, connectionFor, runAction, translatable, translateFields } from "./ai.ts";
 import { splitDraft } from "./aichat.ts";
 import { PROVIDERS, TASKS, connectionKey, listModels, loadModels, saveModels } from "./models.ts";
 
@@ -312,12 +313,15 @@ async function attach<T extends { id: string }>(c: { env: Env["Bindings"] }, ite
   const up = pick("entry.publish"), down = pick("entry.unpublish"), behind = await behindOf(c, items.map((e) => e.id));
   return items.map((e) => ({ ...e, schedule: up.get(e.id), takeDown: down.get(e.id), ...(behind.has(e.id) ? { behind: true } : {}) }));
 }
-/** Translations whose default-language version was saved after the one they were made from (or last marked up to date): the ones that may need another look. Translations from before this was tracked (no basedOn) clear when saved, as they did. */
+/** Translations whose default-language text changed after the one they were made from (or last marked up to date): the ones that may need another look. Translations from before this was tracked (no basedOn) clear when saved, as they did. */
 async function behindOf(c: { env: Env["Bindings"] }, ids: string[]) {
   const langs = ids.length ? await loadLocales(c.env.DB) : null;
   if (!langs) return new Set<string>();
-  const { results } = await c.env.DB.prepare("select e.id from entries e join entries d on coalesce(d.translationGroup, d.id) = coalesce(e.translationGroup, e.id) and d.locale = ?1 where e.locale != '' and e.locale != ?1 and d.updatedAt > coalesce(e.basedOn, e.updatedAt) and e.id in (select value from json_each(?2))").bind(langs.default, JSON.stringify(ids)).all<{ id: string }>();
-  return new Set(results.map((r) => r.id));
+  const { results } = await c.env.DB.prepare("select e.id, e.basedHash, e.collection, d.data as orig from entries e join entries d on coalesce(d.translationGroup, d.id) = coalesce(e.translationGroup, e.id) and d.locale = ?1 where e.locale != '' and e.locale != ?1 and d.updatedAt > coalesce(e.basedOn, e.updatedAt) and e.id in (select value from json_each(?2))").bind(langs.default, JSON.stringify(ids)).all<{ id: string; basedHash: string | null; collection: string; orig: string }>();
+  if (!results.length) return new Set<string>();
+  // The original was saved since: only a change to its text counts (translations made before this was tracked keep the date rule).
+  const cols = new Map((await db(c).select({ key: collections.key, fields: collections.fields }).from(collections)).map((k) => [k.key, k.fields]));
+  return new Set(results.filter((r) => !(r.basedHash && cols.has(r.collection) && translatableHash(cols.get(r.collection)!, JSON.parse(r.orig)) === r.basedHash)).map((r) => r.id));
 }
 
 // Search and "where used" indexes (see search.ts): updated after every write, built on first use.
@@ -548,7 +552,7 @@ app.post("/entries", async (c) => {
   await log(c, { action: "entry.create", collection: row.collection, entryId: row.id, label: await labelOf(c, row) });
   await syncSchedule(c, { ...row, live: null });
   await indexEntry(c, { ...row, live: null });
-  return c.json((await attach(c, [shape({ ...row, status: "draft", live: null, pending: false, publishedAt: null, revisedAt: null, translationGroup: null, basedOn: null })]))[0], 201);
+  return c.json((await attach(c, [shape({ ...row, status: "draft", live: null, pending: false, publishedAt: null, revisedAt: null, translationGroup: null, basedOn: null, basedHash: null })]))[0], 201);
 });
 
 app.put("/entries/:id", async (c) => {
@@ -656,7 +660,7 @@ app.get("/entries/:id/source-changes", async (c) => {
   if (!row || !orig || orig.id === row.id) return c.json({ error: "This isn't a translation." }, 404);
   const [col] = await db(c).select().from(collections).where(eq(collections.key, row.collection));
   const before = await originalThen(c, row, orig);
-  return c.json({ changes: col && before ? fieldChanges(col.fields, before, orig.data) : [], original: orig.id });
+  return c.json({ changes: col && before ? fieldChanges(col.fields.filter(translatable), before, orig.data) : [], original: orig.id }); // only text a translator would redo
 });
 
 // "This is up to date": the person has read the original's latest version and the translation says the same.
@@ -665,7 +669,8 @@ app.post("/entries/:id/reviewed", async (c) => {
   const langs = await loadLocales(c.env.DB);
   const orig = row && langs && (await originalOf(c, row.translationGroup ?? row.id, langs.default));
   if (!row || !orig || orig.id === row.id) return c.json({ error: "This isn't a translation." }, 404);
-  await db(c).update(entries).set({ basedOn: orig.updatedAt }).where(eq(entries.id, row.id));
+  const [col] = await db(c).select({ fields: collections.fields }).from(collections).where(eq(collections.key, row.collection));
+  await db(c).update(entries).set({ basedOn: orig.updatedAt, basedHash: col ? translatableHash(col.fields, orig.data) : null }).where(eq(entries.id, row.id));
   return c.body(null, 204);
 });
 
@@ -680,7 +685,7 @@ app.post("/entries/:id/ai-translate", humanOnly, async (c) => {
   const using = await connectionFor(c.env.DB, c.env, body.data.mode === "changes" ? ["review", "translate"] : ["translate"]);
   if (!col || !using) return c.json({ error: "Choose a model for translating pages in Settings > Language models." }, 400);
   const before = body.data.mode === "changes" ? await originalThen(c, row, orig) : undefined;
-  const upToDate = () => db(c).update(entries).set({ basedOn: orig.updatedAt }).where(eq(entries.id, row.id));
+  const based = { basedOn: orig.updatedAt, basedHash: translatableHash(col.fields, orig.data) }, upToDate = () => db(c).update(entries).set(based).where(eq(entries.id, row.id));
   if (body.data.mode === "changes" && !before) { await upToDate(); return c.json({ ...(await attach(c, [shape(row)]))[0], updated: [] }); }
   let out: Record<string, unknown>;
   try { out = await translateFields(using.conn, using.key, { fields: col.fields, format: col.format, defs: await blocksOf(c, [...new Set(col.fields.flatMap((f) => (f.type === "richtext" ? f.blocks ?? [] : [])))]), from: orig.data, mine: row.data, locale: row.locale, before, persona: using.persona }); }
@@ -689,7 +694,7 @@ app.post("/entries/:id/ai-translate", humanOnly, async (c) => {
   if (!updated.length) { await upToDate(); return c.json({ ...(await attach(c, [shape(row)]))[0], updated }); } // nothing in the text needed changing
   const ok = await parseEntry(c, { collection: row.collection, slug: row.slug, data: { ...row.data, ...out } }, false, row.keepCase);
   if (!ok.value) return c.json({ error: "The translation didn't fit the fields. Try again." }, 502);
-  const [res] = await db(c).update(entries).set({ data: ok.value.data, updatedAt: new Date(), pending: differs(row.live, row.slug, ok.value.data), basedOn: orig.updatedAt }).where(eq(entries.id, row.id)).returning();
+  const [res] = await db(c).update(entries).set({ data: ok.value.data, updatedAt: new Date(), pending: differs(row.live, row.slug, ok.value.data), ...based }).where(eq(entries.id, row.id)).returning();
   await log(c, { action: "entry.save", collection: res.collection, entryId: res.id, label: await labelOf(c, res), detail: `${updated.join(", ")} (${body.data.mode === "all" ? "translated" : "updated"} by ${using.conn.name})`, before: { slug: row.slug, data: row.data } });
   await indexEntry(c, res);
   return c.json({ ...(await attach(c, [shape(res)]))[0], updated });
@@ -705,7 +710,8 @@ app.post("/entries/:id/translate", async (c) => {
   const have = await db(c).select({ slug: entries.slug, id: entries.id, locale: entries.locale, group: entries.translationGroup }).from(entries).where(and(eq(entries.collection, src.collection), or(eq(entries.locale, to), eq(entries.translationGroup, group))));
   if (have.some((e) => e.locale === to && (e.group ?? e.id) === group)) return c.json({ error: `This already has a version in ${to}.` }, 409);
   const slug = have.some((e) => e.locale === to && e.slug === src.slug) ? nextFreeSlug(src.slug, have.filter((e) => e.locale === to).map((e) => e.slug)) : src.slug;
-  const row = { id: crypto.randomUUID(), collection: src.collection, slug, data: src.data, keepCase: src.keepCase, locale: to, translationGroup: group, updatedAt: new Date(), basedOn: (await originalOf(c, group, langs.default))?.updatedAt ?? src.updatedAt };
+  const from = (await originalOf(c, group, langs.default)) ?? src, [srcCol] = await db(c).select({ fields: collections.fields }).from(collections).where(eq(collections.key, src.collection));
+  const row = { id: crypto.randomUUID(), collection: src.collection, slug, data: src.data, keepCase: src.keepCase, locale: to, translationGroup: group, updatedAt: new Date(), basedOn: from.updatedAt, basedHash: srcCol ? translatableHash(srcCol.fields, from.data) : null };
   await db(c).batch([db(c).update(entries).set({ translationGroup: group }).where(eq(entries.id, src.id)), db(c).insert(entries).values(row)]);
   await log(c, { action: "entry.create", collection: row.collection, entryId: row.id, label: await labelOf(c, row), detail: `${to} version of ${src.slug}` });
   await indexEntry(c, { ...row, live: null } as never);

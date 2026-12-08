@@ -406,6 +406,9 @@ test("languages: a translation is marked as behind once its original is saved af
   const state = async () => Object.fromEntries((await call("GET", `/entries/${id}/translations`)).body.map((t: { locale: string; behind: boolean }) => [t.locale, t.behind]));
   assert.deepEqual(await state(), { en: false, fr: false });
   await new Promise((r) => setTimeout(r, 5));
+  await call("PUT", `/entries/${id}`, { collection: "posts", slug: "hello", data: { title: "Hello" } }); // saved again with nothing changed
+  assert.deepEqual(await state(), { en: false, fr: false }, "a save that leaves the text as it was doesn't make a translation outdated");
+  await new Promise((r) => setTimeout(r, 5));
   await call("PUT", `/entries/${id}`, { collection: "posts", slug: "hello", data: { title: "Hello again" } });
   assert.deepEqual(await state(), { en: false, fr: true });
   assert.equal((await call("GET", `/entries/${fr.id}`)).body.behind, true);
@@ -630,8 +633,11 @@ test("language models translate a page, update a translation from the original's
     assert.deepEqual(upd.body.updated, ["body"]); assert.equal(asked.length, 1); assert.match(asked[0], /Original before[\s\S]*Hot inside\.[\s\S]*Original now[\s\S]*very hot[\s\S]*Current French translation[\s\S]*Chaud à l'intérieur\./);
     assert.equal(upd.body.data.body.content[0].content[0].text, "Chaud à l'intérieur, très chaud.");
     assert.equal(((await call("GET", `/entries/${en.id}/translations`)).body as { locale: string; behind: boolean }[]).find((t) => t.locale === "fr")!.behind, false, "updated, so no longer behind");
-    // The original was touched but no saved change can be found (nothing to translate): it still counts as up to date.
+    // The original is touched without its text changing: the translation isn't outdated (only text counts)...
     db.prepare("update entries set updatedAt = updatedAt + 60000 where id = ?").run(en.id);
+    assert.equal(((await call("GET", `/entries/${en.id}/translations`)).body as { locale: string; behind: boolean }[]).find((t) => t.locale === "fr")!.behind, false);
+    // ...but one made before the fingerprint was kept (none stored) still goes by the date, and asking for changes finds nothing to do.
+    db.prepare("update entries set basedHash = null where id = ?").run(fr.id);
     assert.equal(((await call("GET", `/entries/${en.id}/translations`)).body as { locale: string; behind: boolean }[]).find((t) => t.locale === "fr")!.behind, true);
     asked.length = 0;
     assert.deepEqual((await call("POST", `/entries/${fr.id}/ai-translate`, { mode: "changes" })).body.updated, []); assert.equal(asked.length, 0);
@@ -745,9 +751,9 @@ test("model connections: saved with sealed keys that never come back, assigned t
     const a = { id: "a1", name: "Claude", provider: "anthropic", baseUrl: "", apiKey: "sk-ant-secret" }, o = { id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434" };
     assert.equal((await call("PUT", "/settings/models", { connections: [{ ...a, apiKey: undefined }], tasks: {} })).status, 400, "Anthropic needs a key");
     assert.equal((await call("PUT", "/settings/models", { connections: [{ ...o, provider: "compatible", baseUrl: "" }], tasks: {} })).status, 400, "an OpenAI-compatible server needs an address");
-    const saved = await call("PUT", "/settings/models", { connections: [a, o], tasks: { translate: { connection: "o1", model: "llama3.2" }, summary: { connection: "a1", model: "claude-x" }, alt: { connection: "gone", model: "x" }, chat: { connection: "a1", model: " " }, bogus: { connection: "a1", model: "x" } } });
+    const saved = await call("PUT", "/settings/models", { connections: [a, o], tasks: { translate: { connection: "o1", model: "llama3.2" }, review: { connection: "a1", model: "claude-x" }, alt: { connection: "gone", model: "x" }, chat: { connection: "a1", model: " " }, bogus: { connection: "a1", model: "x" } } });
     assert.equal(saved.status, 200, JSON.stringify(saved.body));
-    assert.deepEqual(saved.body.tasks, { translate: { connection: "o1", model: "llama3.2" }, summary: { connection: "a1", model: "claude-x" } }, "unknown tasks, missing connections and empty models are dropped");
+    assert.deepEqual(saved.body.tasks, { translate: { connection: "o1", model: "llama3.2" }, review: { connection: "a1", model: "claude-x" } }, "unknown tasks, missing connections and empty models are dropped");
     assert.deepEqual(saved.body.connections.map((c: { hasKey: boolean }) => c.hasKey), [true, false]);
     assert.ok(!JSON.stringify(saved.body).includes("sk-ant-secret"), "the key is never returned");
     const stored = (db.prepare("select value from settings where key = 'models.key.a1'").get() as { value: string }).value;

@@ -19,7 +19,6 @@ export const TASKS = [
   { key: "review", label: "Checking translations", hint: "Comparing a translation with the changed original." },
   { key: "rewrite", label: "Rewriting and tidying text", hint: "Edits to text you select in the editor." },
   { key: "chat", label: "Chatting about text", hint: "Conversations about a selection. Uses the model for rewriting if you leave it empty." },
-  { key: "summary", label: "Summaries and descriptions", hint: "Page descriptions, excerpts and similar short texts." },
 ] as const;
 
 /** The longest side, in pixels, a picture is scaled down to before it goes to a model (0: sent as it is). */

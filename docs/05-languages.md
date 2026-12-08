@@ -14,7 +14,7 @@ Links and references inside a page point at the entry's version in the same lang
 
 ## When the original changes
 
-A translation remembers which version of the original it was made from. If the original is saved afterwards, the translation shows a notice that it is behind:
+A translation remembers which text of the original it was made from. If that text changes afterwards (titles, text fields and rich text; a tag, a date or a save that changes nothing doesn't count), the translation shows a notice that it is behind:
 
 - **See what changed** shows the original's changes field by field.
 - **This is up to date** marks it as current without changing it.
