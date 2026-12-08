@@ -296,7 +296,11 @@
   async function publish() {
     if (!id) return;
     if (dirty) { const keep = await casingReview(); if (!keep) return; keepNext = keep; } else keepNext = kept;
+    // Where a collection needs approval, a member can't publish an unapproved version (the server says so too); say it up front instead of after the click.
+    const gate = store.me?.role === "owner" ? null : await api.entryReview(id).then((r) => r.gate, () => null);
+    const blocked = !!gate?.required && (dirty || !gate.approved);
     view = {
+      blocked, error: blocked ? (dirty ? "This collection needs an owner's approval before a member can publish, and approval covers one saved version. Save your changes, ask for a review, and publish once an owner approves." : "This collection needs an owner's approval before a member can publish. Ask for a review; once an owner approves this version, publish it.") : "",
       stage: "review", title: published ? "Publish these changes?" : "Publish this entry?",
       status: published ? `These replace the live version. They reach the site ${reaches()}.` : `It has never been published. It reaches the site ${reaches()}.`,
       changes: published && liveSnap ? changesBetween(liveSnap, nowSnap(), false) : [], confirm: published ? "Publish changes" : "Publish", empty: published ? "Nothing in the content differs from the live version." : "",
