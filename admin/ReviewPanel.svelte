@@ -36,7 +36,7 @@
         <div class="inline"><button type="button" disabled={busy || !reply.trim()} onclick={() => run(() => api.answerReview(id, { outcome: "changes", note: reply.trim() }), "Sent back")}>Send back</button><button type="button" class="ghost" onclick={() => (changes = false)}>Cancel</button></div>
       {:else}
         <div class="inline">
-          {#if canAnswer}<button type="button" disabled={busy} onclick={() => run(() => api.answerReview(id, { outcome: "approved", seen: stamp }), "Approved")}>Approve</button><button type="button" class="ghost" onclick={() => (changes = true)}>Ask for changes</button>{/if}
+          {#if canAnswer}{#if owner || !gate?.required}<button type="button" disabled={busy} onclick={() => run(() => api.answerReview(id, { outcome: "approved", seen: stamp }), "Approved")}>Approve</button>{/if}<button type="button" class="ghost" onclick={() => (changes = true)}>Ask for changes</button>{/if}
           {#if canWithdraw}<button type="button" class="ghost" disabled={busy} onclick={() => run(() => api.withdrawReview(id), "Withdrawn")}>Withdraw</button>{/if}
         </div>
       {/if}

@@ -37,6 +37,16 @@ test("a start time in the address is kept in the embed and survives Markdown", (
   assert.equal(videoHtml(parseVideo(node!.attrs.url)!), html, "same embed after the round trip");
 });
 
+test("an unlisted Vimeo video keeps the key it needs to play", () => {
+  for (const u of ["https://vimeo.com/76979871/abcdef1234", "https://player.vimeo.com/video/76979871?h=ABCDEF1234", "https://vimeo.com/76979871?h=abcdef1234"]) {
+    const v = parseVideo(u)!;
+    assert.equal(v.embed, "https://player.vimeo.com/video/76979871?h=abcdef1234", u);
+    assert.equal(videoFromHtml(videoHtml(v))?.attrs.url, "https://vimeo.com/76979871/abcdef1234", "survives Markdown");
+  }
+  assert.equal(parseVideo("https://vimeo.com/76979871/not-a-hash!")?.embed, "https://player.vimeo.com/video/76979871", "junk after the id is ignored, not trusted");
+  assert.equal(parseVideo("https://vimeo.com/76979871/abcdef1234#t=30s")?.embed, "https://player.vimeo.com/video/76979871?h=abcdef1234#t=30s");
+});
+
 test("JSON output carries the provider, id and embed address", () => {
   const out = resolveDoc({ type: "doc", content: [{ type: "video", attrs: { url: "https://vimeo.com/76979871", title: "" } }] } as Node, () => undefined);
   assert.deepEqual(out.content![0].attrs, { url: "https://vimeo.com/76979871", title: "", provider: "vimeo", id: "76979871", embed: "https://player.vimeo.com/video/76979871" });
