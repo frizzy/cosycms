@@ -310,11 +310,15 @@ app.get("/entries", async (c) => {
 });
 
 // What is scheduled for each entry, so lists and the editor can show it: when it goes live, and whether the attempt failed.
-async function attach<T extends { id: string }>(c: { env: Env["Bindings"] }, items: T[]) {
+async function attach<T extends { id: string; updatedAt?: Date }>(c: { env: Env["Bindings"] }, items: T[]) {
   const jobs = items.length ? (await db(c).select().from(schedule).where(and(inArray(schedule.kind, ["entry.publish", "entry.unpublish"]), inArray(schedule.ref, items.map((e) => e.id))))).filter((j) => j.status !== "done") : [];
   const pick = (kind: string) => new Map(jobs.filter((j) => j.kind === kind).map((j) => [j.ref, { at: j.runAt.toISOString(), failed: j.status === "failed", error: j.error ?? undefined }]));
   const up = pick("entry.publish"), down = pick("entry.unpublish"), behind = await behindOf(c, items.map((e) => e.id));
-  return items.map((e) => ({ ...e, schedule: up.get(e.id), takeDown: down.get(e.id), ...(behind.has(e.id) ? { behind: true } : {}) }));
+  // Review state: an open request, or an owner's approval of the version as saved now (a later save ends it).
+  const ids = items.map((e) => e.id), asked = new Set(ids.length ? (await db(c).select({ id: reviews.entryId }).from(reviews).where(inArray(reviews.entryId, ids))).map((r) => r.id) : []);
+  const okAt = new Map(ids.length ? (await db(c).select().from(approvals).where(inArray(approvals.entryId, ids))).map((a) => [a.entryId, a.draftAt.getTime()]) : []);
+  const review = (e: T) => asked.has(e.id) ? "asked" : e.updatedAt && okAt.get(e.id) === e.updatedAt.getTime() ? "approved" : undefined;
+  return items.map((e) => ({ ...e, schedule: up.get(e.id), takeDown: down.get(e.id), ...(behind.has(e.id) ? { behind: true } : {}), ...(review(e) ? { review: review(e) } : {}) }));
 }
 /** Translations whose default-language text changed after the one they were made from (or last marked up to date): the ones that may need another look. Translations from before this was tracked (no basedOn) clear when saved, as they did. */
 async function behindOf(c: { env: Env["Bindings"] }, ids: string[]) {
@@ -374,9 +378,10 @@ async function listWhere(c: { env: Env["Bindings"] }, col: { key: string; fields
   const path = (k: string) => sql`json_extract(${entries.data}, ${`$.${k}`})`; // field keys are validated as letters and digits only
   const fts = ftsQuery(q);
   if (q.trim()) await ensureIndex(c);
-  // filter: draft (never published) | edited (draft differs from published) | attention (either) | empty:<field> (nothing filled in)
+  // filter: review (a review is asked for) | draft (never published) | edited (draft differs from published) | attention (either) | empty:<field> (nothing filled in)
   const emptyKey = filter.startsWith("empty:") ? filter.slice(6) : "";
   const filtered = filter === "draft" ? eq(entries.status, "draft") : filter === "edited" ? eq(entries.pending, true) : filter === "attention" ? or(eq(entries.status, "draft"), eq(entries.pending, true))
+    : filter === "review" ? sql`${entries.id} in (select entryId from reviews)`
     : filter === "scheduled" ? sql`${entries.id} in (select ref from schedule where kind in ('entry.publish', 'entry.unpublish') and status != 'done')`
     : emptyKey && col.fields.some((f) => f.key === emptyKey) ? sql`coalesce(trim(cast(${path(emptyKey)} as text)), '') in ('', '[]')` : undefined;
   const where = and(eq(entries.collection, collection), locale ? eq(entries.locale, locale) : undefined, filtered, q.trim()

@@ -16,6 +16,7 @@ export type Translation = { id: string; locale: string; slug: string; status: "d
 export type Entry = {
   id: string; collection: string; slug: string;
   langs?: { id: string; locale: string; status: string; pending: boolean; behind?: boolean }[]; // grouped list only: every language this page exists in
+  review?: "asked" | "approved"; // list/read: someone asked for a review of this entry, or an owner approved the version as saved now
   behind?: boolean; // a translation whose original was saved after it
   locale: string; group: string; // language code ("" on a site without languages); what the translations of one thing share
   liveSlug?: string; published: boolean; pending: boolean; // has a published version; the draft differs from it

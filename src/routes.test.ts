@@ -990,6 +990,9 @@ test("review requests: asked person sees and answers it, the answer goes back to
   const mine = async (who: string) => (await call("GET", "/notifications", undefined, who)).body as { items: { kind: string; title: string; body: string | null }[]; unread: number };
   assert.equal((await call("POST", `/entries/${id}/review`, { to: "member@example.com" }, member)).status, 400, "not yourself");
   assert.equal((await call("POST", `/entries/${id}/review`, { note: "Is the tone right?" }, member)).status, 201, "no name: any owner");
+  const listed = async (filter = "") => (await call("GET", `/entries/search?collection=posts&filter=${filter}`)).body.items as { id: string; review?: string }[];
+  assert.equal((await listed()).find((e) => e.id === id)?.review, "asked", "the list shows it");
+  assert.deepEqual((await listed("review")).map((e) => e.id), [id], "and can filter to it");
   assert.equal((await mine(owner)).items.filter((n) => n.kind === "review").length, 1); assert.equal((await mine(owner)).unread, 1);
   assert.equal((await mine(member)).items.length, 0, "the asker doesn't get their own request");
   assert.deepEqual(((await call("GET", "/reviews")).body as { id: string }[]).map((r) => r.id), [id], "it waits for the owner");
@@ -1000,6 +1003,7 @@ test("review requests: asked person sees and answers it, the answer goes back to
   const back = await mine(member);
   assert.equal(back.items.length, 1); assert.match(back.items[0].title, /wants changes/); assert.equal(back.items[0].body, "Warmer, please.");
   assert.equal((await call("GET", `/entries/${id}/review`)).body.review, null, "answered: closed");
+  assert.deepEqual(await listed("review"), [], "no longer waiting");
   await call("POST", `/entries/${id}/review`, {}, member);
   assert.equal((await call("POST", `/entries/${id}/review/answer`, { outcome: "approved" }, member)).status, 403, "a member can't answer one meant for owners");
   await call("DELETE", `/entries/${id}/review`, undefined, member);

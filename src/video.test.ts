@@ -26,6 +26,17 @@ test("a video becomes an embed in Markdown and comes back as a video; other HTML
   assert.equal(videoFromHtml(videoHtml(parseVideo("https://vimeo.com/76979871")!))?.attrs?.title, "", "the default title isn't kept as a title");
 });
 
+test("a start time in the address is kept in the embed and survives Markdown", () => {
+  const v = parseVideo("https://youtu.be/dQw4w9WgXcQ?t=1m30s")!;
+  assert.deepEqual([v.start, v.embed], [90, "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?start=90"]);
+  assert.equal(parseVideo("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=75")?.start, 75);
+  assert.equal(parseVideo("https://vimeo.com/76979871#t=2m")?.embed, "https://player.vimeo.com/video/76979871#t=120s");
+  assert.equal(parseVideo("https://youtu.be/dQw4w9WgXcQ?t=junk")?.start, 0);
+  const html = videoHtml(v), node = videoFromHtml(html);
+  assert.equal(node?.attrs.url, "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=90s");
+  assert.equal(videoHtml(parseVideo(node!.attrs.url)!), html, "same embed after the round trip");
+});
+
 test("JSON output carries the provider, id and embed address", () => {
   const out = resolveDoc({ type: "doc", content: [{ type: "video", attrs: { url: "https://vimeo.com/76979871", title: "" } }] } as Node, () => undefined);
   assert.deepEqual(out.content![0].attrs, { url: "https://vimeo.com/76979871", title: "", provider: "vimeo", id: "76979871", embed: "https://player.vimeo.com/video/76979871" });

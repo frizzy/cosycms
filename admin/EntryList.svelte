@@ -28,7 +28,7 @@
   // Filters, remembered per collection: status ones everywhere, plus "no <field>" for optional fields that can be left empty.
   const FKEY = $derived(`cosy.filter.${collection}`);
   const filters = $derived([
-    { value: "", text: "All" }, { value: "attention", text: "Needs publishing" }, { value: "draft", text: "Drafts" }, { value: "edited", text: "Edited" }, ...(col.dates ? [{ value: "scheduled", text: "Scheduled" }] : []),
+    { value: "", text: "All" }, { value: "attention", text: "Needs publishing" }, { value: "draft", text: "Drafts" }, { value: "edited", text: "Edited" }, { value: "review", text: "Waiting for review" }, ...(col.dates ? [{ value: "scheduled", text: "Scheduled" }] : []),
     ...col.fields.filter((f) => !f.required && ["text", "textarea", "url", "reference", "file"].includes(f.type)).map((f) => ({ value: `empty:${f.key}`, text: `No ${f.label.toLowerCase()}` })),
   ]);
   const storedFilter = () => { try { return localStorage.getItem(FKEY) ?? ""; } catch { return ""; } };
@@ -360,7 +360,7 @@
               <button type="button" class="danger" aria-label="Delete {label(e)}" onclick={() => rowDo(e, "delete")}>Delete</button>
             </span>
           </div></td>
-          <td class="c-status">{#if e.published}<span class:edited={e.pending} title={e.pending ? "Published, with changes in the draft that aren't live yet" : "Has a published version"}><LiveIcon />{e.pending ? "Edited" : "Published"}</span>{:else}Draft{/if}</td><td class="c-updated">{when(e.updatedAt)}</td>
+          <td class="c-status">{#if e.published}<span class:edited={e.pending} title={e.pending ? "Published, with changes in the draft that aren't live yet" : "Has a published version"}><LiveIcon />{e.pending ? "Edited" : "Published"}</span>{:else}Draft{/if}{#if e.review}<span class="rv" title={e.review === "asked" ? "A review has been asked for" : "An owner approved this version"}>{e.review === "asked" ? "In review" : "Approved"}</span>{/if}</td><td class="c-updated">{when(e.updatedAt)}</td>
         </tr>
       {:else}
         <tr><td colspan="4" class="empty">

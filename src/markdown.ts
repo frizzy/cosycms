@@ -55,7 +55,7 @@ const pick = (a: Record<string, unknown> = {}) => Object.fromEntries(["align", "
 
 /** The same document with each library image carrying its published path and alt text, for JSON output. */
 export function resolveDoc(n: Node, resolve: ImageResolver, defs?: Map<string, BlockDef>): Node {
-  if (n.type === "video") { const v = parseVideo(String(n.attrs?.url ?? "")); return v ? { type: "video", attrs: { url: v.watch, title: n.attrs?.title ?? "", provider: v.provider, id: v.id, embed: v.embed } } : n; }
+  if (n.type === "video") { const v = parseVideo(String(n.attrs?.url ?? "")); return v ? { type: "video", attrs: { url: v.watch, title: n.attrs?.title ?? "", provider: v.provider, id: v.id, embed: v.embed, ...(v.start ? { start: v.start } : {}) } } : n; }
   if (n.type === "libraryImage") { const r = resolve(String(n.attrs?.entry), n.attrs ?? {}); return r ? { type: "libraryImage", attrs: { src: r.src, alt: r.alt, ...pick(n.attrs) } } : n; }
   const content = n.content ? n.content.map((c) => resolveDoc(c, resolve, defs)) : undefined;
   if (isBlockNode(n.type)) {

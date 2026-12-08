@@ -236,7 +236,7 @@ main.wide { max-width:72rem; }
 .search { margin-bottom:1.1rem; max-width:26rem; }
 table.list { table-layout:fixed; }
 table.list.busy { opacity:.6; transition:opacity .15s; }
-table.list th.c-status { width:7.5rem; } table.list th.c-updated { width:12.5rem; }
+table.list th.c-status { width:12rem; } table.list th.c-updated { width:12.5rem; }
 .sort { all:unset; cursor:pointer; display:inline-flex; align-items:center; gap:.35rem; font-weight:600; color:var(--muted); }
 .sort:hover, th[aria-sort=ascending] .sort, th[aria-sort=descending] .sort { color:var(--ink); }
 .sort:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:3px; }
@@ -251,7 +251,7 @@ button.loc.add { color:var(--muted); border-style:dotted; opacity:.7; }
 button.loc.add:hover { opacity:1; }
 .loc { flex:none; font:600 .7rem var(--mono); padding:.05rem .4rem; border:1px solid var(--line-strong); border-radius:999px; color:var(--muted); }
 .ell { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; } /* long titles and slugs are clipped, never wrapped; the full text is in the tooltip */
-td.c-status span { display:inline-flex; align-items:center; gap:.35rem; color:var(--ok); } td.c-status span.edited { color:var(--warn); }
+td.c-status span { display:inline-flex; align-items:center; gap:.35rem; color:var(--ok); } td.c-status span.edited { color:var(--warn); } td.c-status span.rv { margin-left:.5rem; font-size:.8em; color:var(--muted); }
 td.c-status, td.c-updated { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .pager { position:static; height:auto; display:flex; align-items:center; gap:.5rem; margin:1rem 0 2rem; padding:0; background:none; border:0; flex-direction:row; overflow:visible; }
 .count { margin:.8rem .6rem 2rem; }
