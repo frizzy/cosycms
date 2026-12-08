@@ -27,7 +27,7 @@
 </script>
 
 {#if f.type === "file"}
-  <div class="field">{name}<FileInput bind:value={value as FileValue} options={imageOptions(f)} /></div>
+  <div class="field">{name}<FileInput bind:value={value as FileValue} options={imageOptions(f)} rename={(f.nameFrom ?? (f.keepName ? "file" : "slug")) === "file"} /></div>
 {:else if f.type === "reference"}
   <div class="field">{name}<ReferenceInput field={f} bind:value={value as string | string[] | undefined} /></div>
 {:else if f.type === "richtext"}

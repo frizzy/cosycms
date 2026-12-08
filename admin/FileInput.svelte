@@ -4,10 +4,12 @@
   import { optimise } from "./optimise";
   import { store } from "./store.svelte";
 
-  let { value = $bindable(), options }: { value?: FileValue; options: ImageOptions } = $props();
+  let { value = $bindable(), options, rename = false }: { value?: FileValue; options: ImageOptions; rename?: boolean } = $props(); // rename: the field publishes under the uploaded file's name, so it can be changed here
   let busy = $state(false), error = $state(""), info = $state(""), over = $state(false);
   const size = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
   let input: HTMLInputElement;
+  const dot = (n: string) => (/\.[a-z0-9]{2,5}$/i.test(n) ? n.lastIndexOf(".") : n.length); // the extension stays as it was
+  const rebase = (v: string) => { if (value) value = { ...value, name: (v.trim().slice(0, 150) || value.name.slice(0, dot(value.name)) || "image") + value.name.slice(dot(value.name)) }; };
 
   // Natural size is read in the browser; it's only display metadata.
   const measure = (f: File) => new Promise<{ width?: number; height?: number }>((resolve) => {
@@ -42,7 +44,8 @@
   {#if value}
     <button type="button" class="zoom" title="View larger" aria-label="View larger" onclick={() => (store.zoom = { src: blobUrl(value!.key), alt: value!.name })}><img src={blobUrl(value.key)} alt={value.name} /></button>
     <div class="meta">
-      <strong>{value.name || "Image"}</strong>
+      {#if rename}<label class="fname">File name<input value={value.name.slice(0, dot(value.name))} onchange={(e) => { rebase(e.currentTarget.value); e.currentTarget.value = value!.name.slice(0, dot(value!.name)); }} /></label>
+      {:else}<strong>{value.name || "Image"}</strong>{/if}
       <span class="muted">{value.width && value.height ? `${value.width} × ${value.height}, ` : ""}{size(value.size)}</span>
       <span class="inline">
         <button type="button" class="ghost" disabled={busy} onclick={() => input.click()}>Replace</button>
