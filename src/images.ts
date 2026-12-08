@@ -4,7 +4,7 @@ export const IMAGE_TYPES = { "image/png": "png", "image/jpeg": "jpg", "image/web
 export type ImageMime = keyof typeof IMAGE_TYPES;
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
-export type FileValue = { key: string; name: string; size: number; mime: ImageMime; width?: number; height?: number };
+export type FileValue = { key: string; name: string; originalName?: string; size: number; mime: ImageMime; width?: number; height?: number };
 
 // Keys are content-addressed ("media/<sha256>.<ext>"), so identical uploads share one object and URLs never change.
 export const KEY_RE = /^media\/[0-9a-f]{64}\.(png|jpg|webp|gif|avif)$/;

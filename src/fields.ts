@@ -158,7 +158,7 @@ function fieldSchema(f: Field, keep: string[] = []): z.ZodType {
       return f.multiple ? (f.required ? z.array(id).min(1) : z.array(id)) : id;
     }
     case "file": return z.object({ // the uploaded image; the API re-checks it against the stored object on save
-      key: z.string().regex(KEY_RE), name: z.string().max(200),
+      key: z.string().regex(KEY_RE), name: z.string().max(200), originalName: z.string().max(200).optional(),
       size: z.number().int().nonnegative().max(MAX_IMAGE_BYTES),
       mime: z.enum(Object.keys(IMAGE_TYPES) as [ImageMime, ...ImageMime[]]),
       width: z.number().int().positive().optional(), height: z.number().int().positive().optional(),

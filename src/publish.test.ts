@@ -580,3 +580,10 @@ test("a preview branch is created from the live one the first time, and schedule
   const out = render({ id: "1", collection: "posts", slug: "a", data: { scheduledFor: "2030-01-01T00:00:00.000Z" } }, ctx);
   assert.match(out.content, /"scheduledFor"/);
 });
+
+test("an uploaded image remembers the name it came with, even after its name is changed", async () => {
+  const { dataSchema } = await import("./fields.ts");
+  const col = { fields: [{ key: "img", label: "Image", type: "file" }] } as never;
+  const v = { key: `media/${"a".repeat(64)}.png`, name: "fox.png", originalName: "IMG_0042.png", size: 10, mime: "image/png" };
+  assert.deepEqual(dataSchema(col).parse({ img: v }), { img: v });
+});

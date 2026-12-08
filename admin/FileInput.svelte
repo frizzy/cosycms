@@ -9,7 +9,7 @@
   const size = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
   let input: HTMLInputElement;
   const dot = (n: string) => (/\.[a-z0-9]{2,5}$/i.test(n) ? n.lastIndexOf(".") : n.length); // the extension stays as it was
-  const rebase = (v: string) => { if (value) value = { ...value, name: (v.trim().slice(0, 150) || value.name.slice(0, dot(value.name)) || "image") + value.name.slice(dot(value.name)) }; };
+  const rebase = (v: string) => { if (value) value = { ...value, originalName: value.originalName ?? value.name, name: (v.trim().slice(0, 150) || value.name.slice(0, dot(value.name)) || "image") + value.name.slice(dot(value.name)) }; };
 
   // Natural size is read in the browser; it's only display metadata.
   const measure = (f: File) => new Promise<{ width?: number; height?: number }>((resolve) => {
@@ -30,7 +30,7 @@
         error = r.file === f ? "That image is larger than 10 MB." : "Still larger than 10 MB after optimising. Lower the max size or use a smaller image.";
       } else {
         const [up, dims] = await Promise.all([api.upload(r.file), measure(r.file)]);
-        value = { ...up, ...dims };
+        value = { ...up, ...dims, originalName: f.name };
         info = r.note ?? (r.from ? `Optimised from ${r.from.width} × ${r.from.height}, ${size(f.size)}.` : "");
       }
     } catch (e) { error = (e as Error).message; }
@@ -45,6 +45,7 @@
     <button type="button" class="zoom" title="View larger" aria-label="View larger" onclick={() => (store.zoom = { src: blobUrl(value!.key), alt: value!.name })}><img src={blobUrl(value.key)} alt={value.name} /></button>
     <div class="meta">
       {#if rename}<label class="fname">File name<input value={value.name.slice(0, dot(value.name))} onchange={(e) => { rebase(e.currentTarget.value); e.currentTarget.value = value!.name.slice(0, dot(value!.name)); }} /></label>
+      {#if value.originalName && value.originalName !== value.name}<span class="muted">Uploaded as {value.originalName} <button type="button" class="ghost" onclick={() => rebase(value!.originalName!.slice(0, dot(value!.originalName!)))}>Use that</button></span>{/if}
       {:else}<strong>{value.name || "Image"}</strong>{/if}
       <span class="muted">{value.width && value.height ? `${value.width} × ${value.height}, ` : ""}{size(value.size)}</span>
       <span class="inline">
