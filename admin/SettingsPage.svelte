@@ -16,6 +16,7 @@
   import { settingsTabs } from "./settingsTabs";
   import SetupChecklist from "./SetupChecklist.svelte";
   import ImportExportSettings from "./ImportExportSettings.svelte";
+  import WebhookSettings from "./WebhookSettings.svelte";
   import HelpIcon from "./HelpIcon.svelte";
 
   let { section }: { section?: string } = $props();
@@ -38,6 +39,7 @@
 {:else if current === "models"}<ModelSettings />
 {:else if current === "history"}<HistorySettings />
 {:else if current === "content-api"}<ContentApiSettings />
+{:else if current === "webhooks"}<WebhookSettings />
 {:else if current === "backups"}<BackupSettings />
 {:else if current === "transfer"}<ImportExportSettings />
 {:else if current === "appearance"}<AppearanceSettings />

@@ -12,6 +12,7 @@ import { futureTime, runDue, setJob, type Job } from "./schedule.ts";
 import { TemplateDef } from "./templates.ts";
 import { bump, tooMany } from "./ratelimit.ts";
 import { asPerson } from "./usage.ts";
+import { EVENTS, callHook, emit, loadHooks, saveHooks } from "./webhooks.ts";
 import { changedKeys, historyLimits, logActivity, pruneHistory, type Event } from "./activity.ts";
 import { fieldChanges } from "./diff.ts";
 import { BlockDef, blockLibraries } from "./blocks.ts";
@@ -763,7 +764,9 @@ async function publishRow(c: { env: Env["Bindings"] }, row: Row, who: { email: s
   await db(c).delete(slugHistory).where(and(eq(slugHistory.collection, row.collection), eq(slugHistory.locale, row.locale), eq(slugHistory.slug, row.slug)));
   const [res] = await db(c).update(entries).set({ live: { slug: row.slug, data: ok.value.data }, status: "published", pending: false, publishedAt: row.publishedAt ?? row.publishAt ?? now, revisedAt: now }).where(eq(entries.id, row.id)).returning();
   await indexEntry(c, res); // the published version counts as a use of what it points at
-  await logActivity(c.env.DB, who, { action: "entry.publish", collection: res.collection, entryId: res.id, label: await labelOf(c, res), detail: (row.live ? "changes" : "first time") + via });
+  const label = await labelOf(c, res);
+  await logActivity(c.env.DB, who, { action: "entry.publish", collection: res.collection, entryId: res.id, label, detail: (row.live ? "changes" : "first time") + via });
+  await emit(c.env.DB, c.env, "entry.publish", { id: res.id, collection: res.collection, slug: res.slug, label }, who.email);
   if (via !== " (scheduled)") await autoDeploy(c); // a scheduled publish deploys by itself
   return { res };
 }
@@ -782,7 +785,9 @@ async function unpublishRow(c: Ctx, id: string) {
   if (!res) return null;
   // A go-live time that has passed is spent; left in place, the picker would offer that old date and a new time on it would still be in the past.
   if (res.publishAt && res.publishAt <= new Date()) { await db(c).update(entries).set({ publishAt: null }).where(eq(entries.id, id)); res.publishAt = null; }
-  await log(c, { action: "entry.unpublish", collection: res.collection, entryId: res.id, label: await labelOf(c, res) });
+  const label = await labelOf(c, res);
+  await log(c, { action: "entry.unpublish", collection: res.collection, entryId: res.id, label });
+  await emit(c.env.DB, c.env, "entry.unpublish", { id: res.id, collection: res.collection, slug: res.slug, label }, c.get("user").email);
   await syncSchedule(c, res); // a draft with a future go-live time is scheduled again
   await indexEntry(c, res);
   return res;
@@ -966,7 +971,9 @@ async function deleteRow(c: Ctx, row: Row): Promise<string | null> {
   await db(c).delete(slugHistory).where(eq(slugHistory.entryId, row.id));
   await db(c).delete(schedule).where(eq(schedule.ref, row.id));
   await unindex(c.env.DB, row.id);
-  await log(c, { action: "entry.delete", collection: row.collection, entryId: row.id, label: await labelOf(c, row), before: { slug: row.slug, data: row.data, locale: row.locale, group: row.translationGroup } });
+  const gone = await labelOf(c, row);
+  await emit(c.env.DB, c.env, "entry.delete", { id: row.id, collection: row.collection, slug: row.slug, label: gone }, c.get("user").email);
+  await log(c, { action: "entry.delete", collection: row.collection, entryId: row.id, label: gone, before: { slug: row.slug, data: row.data, locale: row.locale, group: row.translationGroup } });
   return null;
 }
 
@@ -1200,6 +1207,31 @@ app.put("/settings/models", humanOnly, ownerOnly, async (c) => {
   await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Language models" }); // not `log`: this doesn't change the site, so it shouldn't queue a deploy
   return c.json(await loadModels(c.env.DB));
 });
+// Webhooks: addresses told when an entry is published, taken off the site or deleted (src/webhooks.ts). The address is never sent back out, only its host.
+const hookView = (h: { id: string; url: string; secret?: string; events: string[] }) => ({ id: h.id, host: new URL(h.url).host, events: h.events, signed: !!h.secret });
+app.get("/settings/webhooks", humanOnly, ownerOnly, async (c) => c.json((await loadHooks(c.env.DB, c.env)).map(hookView)));
+app.post("/settings/webhooks", humanOnly, ownerOnly, async (c) => {
+  const b = z.object({ url: z.url({ protocol: /^https$/ }).max(500), secret: z.string().max(200).optional(), events: z.array(z.enum(EVENTS)).min(1) }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: "Give an https:// address and at least one event." }, 400);
+  const list = await loadHooks(c.env.DB, c.env);
+  if (list.length >= 10) return c.json({ error: "That is 10 webhooks. Remove one first." }, 400);
+  const hook = { id: crypto.randomUUID(), url: b.data.url, ...(b.data.secret ? { secret: b.data.secret } : {}), events: b.data.events };
+  try { await saveHooks(c.env.DB, c.env, [...list, hook]); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
+  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Webhooks", detail: "added" });
+  return c.json(hookView(hook), 201);
+});
+app.delete("/settings/webhooks/:id", humanOnly, ownerOnly, async (c) => {
+  const list = await loadHooks(c.env.DB, c.env);
+  if (!list.some((h) => h.id === c.req.param("id"))) return c.json({ error: "not found" }, 404);
+  await saveHooks(c.env.DB, c.env, list.filter((h) => h.id !== c.req.param("id")));
+  return c.body(null, 204);
+});
+app.post("/settings/webhooks/:id/test", humanOnly, ownerOnly, async (c) => {
+  const h = (await loadHooks(c.env.DB, c.env)).find((x) => x.id === c.req.param("id"));
+  if (!h) return c.json({ error: "not found" }, 404);
+  const why = await callHook(h, { event: "test", at: new Date().toISOString(), by: c.get("user").email });
+  return c.json({ ok: !why, error: why || undefined });
+});
 // Who used which model, the last 30 days (calls and tokens; a provider that doesn't report counts is estimated).
 app.get("/settings/models/usage", humanOnly, ownerOnly, async (c) => {
   const since = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
@@ -1363,7 +1395,9 @@ const handlers = (env: Env["Bindings"]) => ({
     if (!row || !row.unpublishAt || row.unpublishAt > job.runAt) { await setJob(env.DB, job.kind, job.ref, null); return; } // changed since: no longer applies
     if (row.live) {
       const [res] = await db({ env }).update(entries).set({ live: null, status: "draft", pending: false }).where(eq(entries.id, row.id)).returning();
-      await logActivity(env.DB, SCHEDULER, { action: "entry.unpublish", collection: res.collection, entryId: res.id, label: await labelOf({ env }, res), detail: "(scheduled)" });
+      const label = await labelOf({ env }, res);
+      await logActivity(env.DB, SCHEDULER, { action: "entry.unpublish", collection: res.collection, entryId: res.id, label, detail: "(scheduled)" });
+      await emit(env.DB, env, "entry.unpublish", { id: res.id, collection: res.collection, slug: res.slug, label }, "scheduler");
       await indexEntry({ env }, res);
       const [d] = await db({ env }).select().from(schedule).where(and(eq(schedule.kind, "deploy.run"), eq(schedule.ref, "site")));
       await setJob(env.DB, "deploy.run", "site", new Date(), [...new Set([...(d && d.status !== "done" ? d.payload ?? [] : []), row.id])]);

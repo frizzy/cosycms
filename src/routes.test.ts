@@ -954,3 +954,24 @@ test("language model use is counted per person from what the provider reports, o
     assert.equal((await call("GET", "/settings/models/usage", undefined, member)).status, 403);
   } finally { globalThis.fetch = real; }
 });
+
+test("webhooks: owners add them, publishing calls the ones that want it (signed), a broken one is a notification and never blocks", async () => {
+  const { call, member, id } = await setup(), real = globalThis.fetch, got: { url: string; sig: string | null; body: any }[] = [];
+  let status = 200;
+  globalThis.fetch = (async (u: string, o: RequestInit) => { got.push({ url: String(u), sig: new Headers(o.headers).get("x-cosy-signature"), body: JSON.parse(String(o.body)) }); return new Response("ok", { status }); }) as never;
+  try {
+    assert.equal((await call("POST", "/settings/webhooks", { url: "https://hooks.example.com/a", events: ["entry.publish"] }, member)).status, 403);
+    assert.equal((await call("POST", "/settings/webhooks", { url: "http://insecure.example.com", events: ["entry.publish"] })).status, 400, "https only");
+    const a = (await call("POST", "/settings/webhooks", { url: "https://hooks.example.com/secret-path", secret: "s3", events: ["entry.publish", "entry.unpublish"] })).body;
+    await call("POST", "/settings/webhooks", { url: "https://other.example.com/x", events: ["entry.delete"] });
+    assert.deepEqual([a.host, a.signed, JSON.stringify((await call("GET", "/settings/webhooks")).body).includes("secret-path")], ["hooks.example.com", true, false], "the address stays hidden");
+    await call("POST", `/entries/${id}/publish`);
+    assert.deepEqual([got.length, got[0].url, got[0].body.event, got[0].body.entry.slug, got[0].sig?.startsWith("sha256=")], [1, "https://hooks.example.com/secret-path", "entry.publish", "hello", true]);
+    const { sign } = await import("./webhooks.ts"); assert.equal(got[0].sig, await sign("s3", JSON.stringify(got[0].body)).catch(() => ""), "the signature matches the body");
+    status = 500;
+    assert.equal((await call("POST", `/entries/${id}/unpublish`)).status, 200, "a failing hook doesn't stop the change");
+    assert.equal((await call("GET", "/notifications")).body.items.some((n: { kind: string }) => n.kind === "webhook"), true);
+    assert.equal((await call("POST", `/settings/webhooks/${a.id}/test`)).body.ok, false);
+    assert.equal((await call("DELETE", `/settings/webhooks/${a.id}`)).status, 204);
+  } finally { globalThis.fetch = real; }
+});
