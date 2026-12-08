@@ -956,7 +956,7 @@ test("language model use is counted per person from what the provider reports, o
 });
 
 test("webhooks: owners add them, publishing calls the ones that want it (signed), a broken one is a notification and never blocks", async () => {
-  const { call, member, id } = await setup(), real = globalThis.fetch, got: { url: string; sig: string | null; body: any }[] = [];
+  const { call, member, id, db, tick } = await setup(), real = globalThis.fetch, got: { url: string; sig: string | null; body: any }[] = [];
   let status = 200;
   globalThis.fetch = (async (u: string, o: RequestInit) => { got.push({ url: String(u), sig: new Headers(o.headers).get("x-cosy-signature"), body: JSON.parse(String(o.body)) }); return new Response("ok", { status }); }) as never;
   try {
@@ -970,7 +970,16 @@ test("webhooks: owners add them, publishing calls the ones that want it (signed)
     const { sign } = await import("./webhooks.ts"); assert.equal(got[0].sig, await sign("s3", JSON.stringify(got[0].body)).catch(() => ""), "the signature matches the body");
     status = 500;
     assert.equal((await call("POST", `/entries/${id}/unpublish`)).status, 200, "a failing hook doesn't stop the change");
-    assert.equal((await call("GET", "/notifications")).body.items.some((n: { kind: string }) => n.kind === "webhook"), true);
+    const log = async () => (await call("GET", `/settings/webhooks/${a.id}/log`)).body as { status: string; attempts: number; event: string }[];
+    assert.deepEqual([(await log())[0].status, (await log())[0].attempts], ["retrying", 1], "a failure is kept to try again");
+    assert.equal((await call("GET", "/notifications")).body.items.some((n: { kind: string }) => n.kind === "webhook"), false, "no alarm yet");
+    const due = () => db.prepare("update webhook_log set nextAt = 1 where status = 'retrying'").run();
+    due(); await tick(); assert.deepEqual([(await log())[0].status, (await log())[0].attempts], ["retrying", 2]);
+    status = 200; due(); await tick(); assert.deepEqual([(await log())[0].status, (await log())[0].attempts], ["ok", 3], "it got through on a later try");
+    await call("POST", `/entries/${id}/publish`); status = 500; await call("POST", `/entries/${id}/unpublish`);
+    due(); await tick(); due(); await tick();
+    assert.equal((await log())[0].status, "failed");
+    assert.equal((await call("GET", "/notifications")).body.items.some((n: { kind: string }) => n.kind === "webhook"), true, "after the last try it is a notification");
     assert.equal((await call("POST", `/settings/webhooks/${a.id}/test`)).body.ok, false);
     assert.equal((await call("DELETE", `/settings/webhooks/${a.id}`)).status, 204);
   } finally { globalThis.fetch = real; }

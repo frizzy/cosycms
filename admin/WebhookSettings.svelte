@@ -5,9 +5,10 @@
 
   // Addresses that are told when an entry is published, taken off the site or deleted. An address can hold a secret (a Slack one does), so it is shown only by its host.
   const EVENTS = [["entry.publish", "Published"], ["entry.unpublish", "Taken off the site"], ["entry.delete", "Deleted"]] as const;
-  let list = $state<Webhook[]>(), error = $state(""), url = $state(""), secret = $state(""), events = $state<string[]>(["entry.publish"]), busy = $state(false), testing = $state("");
+  let list = $state<Webhook[]>(), error = $state(""), url = $state(""), secret = $state(""), events = $state<string[]>(["entry.publish"]), busy = $state(false), testing = $state(""), shown = $state(""), log = $state<Awaited<ReturnType<typeof api.webhookLog>>>([]);
   const load = () => api.webhooks().then((l) => (list = l), (e) => (error = e.message));
   $effect(() => { load(); });
+  const labelOf = (e: string) => EVENTS.find((x) => x[0] === e)?.[1] ?? e;
   const label = (e: string) => EVENTS.find((x) => x[0] === e)?.[1] ?? e;
   const flip = (e: string) => (events = events.includes(e) ? events.filter((x) => x !== e) : [...events, e]);
 
@@ -20,6 +21,13 @@
     if (!(await ask({ title: `Remove the webhook to ${h.host}?`, message: "It stops being told about changes.", confirm: "Remove", danger: true }))) return;
     try { await api.removeWebhook(h.id); await load(); } catch (e) { error = (e as Error).message; }
   }
+  async function toggle(h: Webhook) {
+    if (shown === h.id) { shown = ""; return; }
+    shown = h.id; log = [];
+    try { log = await api.webhookLog(h.id); } catch (e) { error = (e as Error).message; }
+  }
+  const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  const state = (d: (typeof log)[number]) => (d.status === "ok" ? "Delivered" : d.status === "retrying" ? `Failed, trying again (try ${d.attempts} of 3)` : "Failed after 3 tries");
   async function test(h: Webhook) {
     testing = h.id;
     try { const r = await api.testWebhook(h.id); toast(r.ok ? `${h.host} answered` : `${h.host}: ${r.error}`, r.ok ? "ok" : "error"); } catch (e) { error = (e as Error).message; }
@@ -35,8 +43,13 @@
     <ul class="people">
       {#each list as h (h.id)}
         <li><span class="grow"><strong>{h.host}</strong><small class="muted">{h.events.map(label).join(", ")}{h.signed ? " · signed" : ""}</small></span>
+          <button type="button" class="ghost" onclick={() => toggle(h)} aria-expanded={shown === h.id}>Deliveries</button>
           <button type="button" class="ghost" onclick={() => test(h)} disabled={testing === h.id}>{testing === h.id ? "Sending…" : "Send a test"}</button>
           <button type="button" class="ghost" onclick={() => remove(h)}>Remove</button></li>
+        {#if shown === h.id}
+          <li class="deliveries">{#if !log.length}<span class="muted">Nothing sent yet.</span>
+            {:else}<ul>{#each log as d (d.id)}<li class:bad={d.status !== "ok"}><span class="muted">{when(d.at)}</span> {labelOf(d.event)} <strong>{state(d)}</strong>{#if d.error && d.status !== "ok"} <span class="muted">({d.error})</span>{/if}</li>{/each}</ul>{/if}</li>
+        {/if}
       {/each}
     </ul>
   {:else}<p class="muted">No webhooks yet.</p>{/if}
@@ -51,3 +64,8 @@
     <div><button type="submit" disabled={busy || !events.length}>Add webhook</button></div>
   </form>
 </section>
+
+<style>
+  .deliveries { display:block; padding-left:.5rem; } .deliveries ul { list-style:none; margin:0; padding:0; display:grid; gap:.3rem; font-size:.9rem; }
+  .deliveries li.bad strong { color:var(--danger); }
+</style>

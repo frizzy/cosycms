@@ -130,6 +130,7 @@ export const api = {
   webhooks: () => call<Webhook[]>("/settings/webhooks"),
   addWebhook: (b: { url: string; secret?: string; events: string[] }) => call<Webhook>("/settings/webhooks", { method: "POST", body: JSON.stringify(b) }),
   removeWebhook: (id: string) => call<void>(`/settings/webhooks/${id}`, { method: "DELETE" }),
+  webhookLog: (id: string) => call<{ id: string; event: string; at: string; status: "ok" | "retrying" | "failed"; error: string | null; attempts: number }[]>(`/settings/webhooks/${id}/log`),
   testWebhook: (id: string) => call<{ ok: boolean; error?: string }>(`/settings/webhooks/${id}/test`, { method: "POST" }),
   entryReview: (id: string) => call<Review | null>(`/entries/${id}/review`),
   askReview: (id: string, b: { to?: string; note?: string }) => call<Review>(`/entries/${id}/review`, { method: "POST", body: JSON.stringify(b) }),

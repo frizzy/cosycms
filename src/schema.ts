@@ -176,3 +176,9 @@ export const reviews = sqliteTable("reviews", {
   note: text(),
   at: integer({ mode: "timestamp_ms" }).notNull(),
 });
+
+// Webhook deliveries (see src/webhooks.ts). status: ok, retrying (nextAt says when) or failed.
+export const webhookLog = sqliteTable("webhook_log", {
+  id: text().primaryKey(), hookId: text().notNull(), host: text().notNull(), event: text().notNull(), at: integer({ mode: "timestamp_ms" }).notNull(),
+  body: text().notNull(), status: text({ enum: ["ok", "retrying", "failed"] }).notNull(), error: text(), attempts: integer().notNull().default(1), nextAt: integer({ mode: "timestamp_ms" }),
+}, (t) => [index("webhook_log_hook").on(t.hookId, t.at), index("webhook_log_retry").on(t.status, t.nextAt)]);

@@ -12,7 +12,7 @@ import { futureTime, runDue, setJob, type Job } from "./schedule.ts";
 import { TemplateDef } from "./templates.ts";
 import { bump, tooMany } from "./ratelimit.ts";
 import { asPerson } from "./usage.ts";
-import { EVENTS, callHook, emit, loadHooks, saveHooks } from "./webhooks.ts";
+import { EVENTS, callHook, deliveries, emit, loadHooks, retryHooks, saveHooks } from "./webhooks.ts";
 import { changedKeys, historyLimits, logActivity, pruneHistory, type Event } from "./activity.ts";
 import { fieldChanges } from "./diff.ts";
 import { BlockDef, blockLibraries } from "./blocks.ts";
@@ -1227,6 +1227,7 @@ app.delete("/settings/webhooks/:id", humanOnly, ownerOnly, async (c) => {
   await saveHooks(c.env.DB, c.env, list.filter((h) => h.id !== c.req.param("id")));
   return c.body(null, 204);
 });
+app.get("/settings/webhooks/:id/log", humanOnly, ownerOnly, async (c) => c.json((await deliveries(c.env.DB, c.req.param("id"))).map((d) => ({ ...d, at: d.at.toISOString() }))));
 app.post("/settings/webhooks/:id/test", humanOnly, ownerOnly, async (c) => {
   const h = (await loadHooks(c.env.DB, c.env)).find((x) => x.id === c.req.param("id"));
   if (!h) return c.json({ error: "not found" }, 404);
@@ -1527,6 +1528,7 @@ export async function tick(env: Env["Bindings"]) {
     await notify(env.DB, { kind: "job", ref: job.id, level: "error", title: e ? `Scheduled ${job.kind === "entry.unpublish" ? "unpublish" : "publish"} failed: ${await labelOf({ env }, e)}` : job.kind === "deploy.run" ? "Scheduled deploy failed" : job.kind === "deploy.auto" ? `Automatic ${job.ref === "preview" ? "preview " : ""}deploy failed` : `${job.kind} failed`, body: error, link: e ? `#/${e.collection}/${e.id}` : job.kind.startsWith("deploy.") ? "#/settings/publishing" : undefined });
   };
   const a = await runDue(env.DB, h, Date.now(), failed), b = await runDue(env.DB, h, Date.now(), failed);
+  await retryHooks(env.DB, env).catch(() => {});
   if (new Date().getMinutes() === 0) await pruneHistory(env.DB).catch(() => {}); // hourly: copies past the history limits
   return { ran: a.ran + b.ran, ok: a.ok + b.ok };
 }
