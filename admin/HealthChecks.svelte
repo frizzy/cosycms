@@ -23,7 +23,7 @@
     saving = false;
   }
   const flip = (id: string) => { if (cfg) cfg.off = cfg.off.includes(id) ? cfg.off.filter((x) => x !== id) : [...cfg.off, id]; };
-  const NAMES: Record<string, string> = { invalid: "Doesn't match the fields", failed: "Scheduled change failed", behind: "Translation may be out of date", edits: "Changes never published", draft: "Old drafts", old: "Content not touched for a long time" };
+  const NAMES: Record<string, string> = { invalid: "Doesn't match the fields", files: "Image file missing", failed: "Scheduled change failed", behind: "Translation may be out of date", edits: "Changes never published", draft: "Old drafts", old: "Content not touched for a long time" };
   const total = $derived(checks?.reduce((n, c) => n + c.total, 0) ?? 0);
   const col = (k: string) => store.collections.find((c) => c.key === k)?.label ?? k;
 </script>

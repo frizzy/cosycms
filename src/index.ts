@@ -25,7 +25,7 @@ import { weakAlt } from "./alt.ts";
 import { Destination, getPassword, getPubkey, getTest, jobScript, loadDest, publicView, saveDest, setPubkey, setTest } from "./backup.ts";
 import { replaceIn } from "./replace.ts";
 import { translatableHash } from "./translatable.ts";
-import { CHECKS, contentHealth, loadDismissed, loadHealthCfg, saveDismissed, saveHealthCfg } from "./health.ts";
+import { CHECKS, contentHealth, loadDismissed, missingFiles, loadHealthCfg, saveDismissed, saveHealthCfg } from "./health.ts";
 import { docBlockNames, docImageIds, docLinkIds, fillPictures } from "./markdown.ts";
 import { sha256 } from "./plan.ts";
 import { contentResponse, createToken, listTokens, revokeToken } from "./content.ts";
@@ -629,7 +629,7 @@ app.post("/replace/apply", ownerOnly, humanOnly, async (c) => {
 // Things in the content worth a look (see health.ts).
 app.get("/health", async (c) => {
   const [rows, cols, jobs] = await Promise.all([db(c).select().from(entries), db(c).select().from(collections), db(c).select().from(schedule).where(and(inArray(schedule.kind, ["entry.publish", "entry.unpublish"]), eq(schedule.status, "failed")))]);
-  return c.json(contentHealth({ rows, cols, behind: await behindOf(c, rows.map((e) => e.id)), failed: new Map(jobs.map((j) => [j.ref, j.error ?? ""])), cfg: await loadHealthCfg(c.env.DB), dismissed: await loadDismissed(c.env.DB), showHidden: c.req.query("hidden") === "1" }));
+  return c.json(contentHealth({ rows, cols, behind: await behindOf(c, rows.map((e) => e.id)), failed: new Map(jobs.map((j) => [j.ref, j.error ?? ""])), missing: await missingFiles(rows, cols, async (k) => !!(await r2Store(c.env.BLOBS).head(k))), cfg: await loadHealthCfg(c.env.DB), dismissed: await loadDismissed(c.env.DB), showHidden: c.req.query("hidden") === "1" }));
 });
 app.get("/health/settings", async (c) => c.json(await loadHealthCfg(c.env.DB)));
 app.put("/health/settings", ownerOnly, async (c) => {

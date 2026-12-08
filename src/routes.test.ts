@@ -880,7 +880,7 @@ test("find and replace: preview, apply to chosen entries as drafts, undo from Ac
   assert.equal((await call("POST", `/activity/${after.body.undo[0]}/undo`)).status, 200);
   assert.equal((await call("GET", `/entries/${id}`)).body.data.title, "Hello");
   const h = await call("GET", "/health");
-  assert.deepEqual(h.body.map((c: { id: string }) => c.id), ["invalid", "failed", "behind", "edits", "draft", "old"]);
+  assert.deepEqual(h.body.map((c: { id: string }) => c.id), ["invalid", "files", "failed", "behind", "edits", "draft", "old"]);
   assert.equal((await call("PUT", "/health/settings", { editsDays: 30, draftDays: 0, oldDays: 365, off: [] })).status, 400);
   assert.equal((await call("PUT", "/health/settings", { editsDays: 30, draftDays: 1, oldDays: 365, off: ["old"] }, member)).status, 403, "owners only");
   assert.equal((await call("PUT", "/health/settings", { editsDays: 30, draftDays: 1, oldDays: 365, off: ["old"] })).status, 200);
@@ -1081,4 +1081,17 @@ test("template actions: only owners save them, a bad template is refused, everyo
   assert.deepEqual((await call("GET", "/ai/actions", undefined, member)).body.recipes, [a]);
   assert.equal((await call("PUT", "/settings/template-actions", [])).status, 204);
   assert.deepEqual((await call("GET", "/ai/actions")).body.recipes, []);
+});
+
+test("health: an entry whose image file has gone from storage is listed, and a present one isn't", async () => {
+  const t = testEnv();
+  await t.call("POST", "/collections", { key: "media", label: "Media", titleField: "alt", fields: [{ key: "image", label: "Image", type: "file" }, { key: "alt", label: "Alt text", type: "text" }] });
+  const key = (ch: string) => `media/${ch.repeat(64)}.png`, file = (ch: string) => ({ key: key(ch), name: "x.png", size: 10, mime: "image/png" });
+  for (const ch of ["a", "b"]) await t.env.BLOBS.put(key(ch), new Uint8Array(10), { httpMetadata: { contentType: "image/png" } });
+  const a = (await t.call("POST", "/entries", { collection: "media", slug: "present", data: { image: file("a"), alt: "here" } })).body;
+  const b = (await t.call("POST", "/entries", { collection: "media", slug: "gone", data: { image: file("b"), alt: "lost" } })).body;
+  t.db.prepare("update entries set data = ? where id = ?").run(JSON.stringify({ image: file("c"), alt: "lost" }), b.id); // its file is not in storage
+  const files = ((await t.call("GET", "/health")).body as { id: string; items: { id: string; detail: string }[] }[]).find((c) => c.id === "files")!;
+  assert.deepEqual(files.items.map((i) => i.id), [b.id]); assert.match(files.items[0].detail, /Image: the file is missing/);
+  assert.ok(!files.items.some((i) => i.id === a.id));
 });
