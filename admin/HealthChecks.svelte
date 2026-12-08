@@ -48,8 +48,9 @@
   {/each}
   {#if hidden || showHidden}<p class="muted">{hidden} marked as fine. <button type="button" class="ghost" onclick={() => { showHidden = !showHidden; load(); }}>{showHidden ? "Hide them" : "Show them"}</button></p>{/if}
   {#if owner && cfg}
-    <details class="stack">
+    <details>
       <summary>Check settings</summary>
+      <div class="stack" style="margin-top:1rem">
       <p class="muted">Choose which checks run and how many days count as a long time. Only owners see this.</p>
       {#each Object.keys(NAMES) as id (id)}
         <label class="check"><input type="checkbox" checked={!cfg.off.includes(id)} onchange={() => flip(id)} /> {NAMES[id]}</label>
@@ -58,6 +59,7 @@
       <label>Untouched drafts (days)<input type="number" min="1" max="3650" bind:value={cfg.draftDays} /></label>
       <label>Published content not touched (days)<input type="number" min="1" max="3650" bind:value={cfg.oldDays} /></label>
       <div><button type="button" onclick={saveCfg} disabled={saving}>Save</button></div>
+      </div>
     </details>
   {/if}
 {/if}
