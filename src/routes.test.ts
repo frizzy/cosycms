@@ -1165,3 +1165,27 @@ test("a file of more than 300 entries imports in batches, one after another", as
   const again = mergeCounts(await Promise.all(parts.map((p) => call("POST", "/import", p).then((r) => r.body))));
   assert.equal(again.entries, 0, "running it again adds nothing");
 });
+
+test("a webhook can send its own message: a JSON template, values made safe, checked when saved, signed as sent", async () => {
+  const { call, id, tick } = await setup(), real = globalThis.fetch, got: { body: string; sig: string | null }[] = [];
+  globalThis.fetch = (async (_u: string, o: RequestInit) => { got.push({ body: String(o.body), sig: new Headers(o.headers).get("x-cosy-signature") }); return new Response("ok"); }) as never;
+  try {
+    const url = "https://hooks.example.com/slack";
+    for (const bad of ['{"text": "${nope}"}', '{"text": "${label}"', "not json ${label}", '{"text": "${label|shout}"}'])
+      assert.equal((await call("POST", "/settings/webhooks", { url, events: ["entry.publish"], body: bad })).status, 400, bad);
+    const a = (await call("POST", "/settings/webhooks", { url, secret: "s3", events: ["entry.publish"], body: '{"text": "${label|upper} was ${event} by ${by}"}' })).body;
+    assert.equal(a.body, '{"text": "${label|upper} was ${event} by ${by}"}');
+    await call("POST", `/entries/${id}/publish`); await tick();
+    assert.equal(got.length, 1);
+    assert.deepEqual(JSON.parse(got[0].body), { text: "HELLO was entry.publish by owner@example.com" });
+    const { sign } = await import("./webhooks.ts"); assert.equal(got[0].sig, await sign("s3", got[0].body), "the signature is of the message as sent");
+    // A quote or newline in a title can't break the JSON.
+    const { callHook } = await import("./webhooks.ts");
+    await callHook({ id: "x", url, events: ["entry.publish"], body: '{"t": "${label}"}' }, { event: "e", at: "a", by: "b", entry: { id: "1", collection: "c", slug: "s", label: 'He said "hi"\nbye' } });
+    assert.equal(JSON.parse(got[1].body).t, 'He said "hi"\nbye', "quotes and newlines are escaped, so the JSON stays valid");
+    assert.equal((await call("PUT", `/settings/webhooks/${a.id}`, { body: "{broken" })).status, 400);
+    assert.equal((await call("PUT", `/settings/webhooks/${a.id}`, { body: "" })).body.body, "", "empty goes back to the standard message");
+    await call("POST", `/entries/${id}/unpublish`); await call("POST", `/entries/${id}/publish`); await tick();
+    assert.equal(JSON.parse(got[got.length - 1].body).event, "entry.publish", "the standard message again");
+  } finally { globalThis.fetch = real; }
+});

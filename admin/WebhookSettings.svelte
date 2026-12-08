@@ -5,7 +5,9 @@
 
   // Addresses that are told when an entry is published, taken off the site or deleted. An address can hold a secret (a Slack one does), so it is shown only by its host.
   const EVENTS = [["entry.publish", "Published"], ["entry.unpublish", "Taken off the site"], ["entry.delete", "Deleted"]] as const;
-  let list = $state<Webhook[]>(), error = $state(""), url = $state(""), secret = $state(""), events = $state<string[]>(["entry.publish"]), busy = $state(false), testing = $state(""), shown = $state(""), log = $state<Awaited<ReturnType<typeof api.webhookLog>>>([]);
+  let list = $state<Webhook[]>(), error = $state(""), url = $state(""), secret = $state(""), message = $state(""), editing = $state(""), draft = $state(""), events = $state<string[]>(["entry.publish"]), busy = $state(false), testing = $state(""), shown = $state(""), log = $state<Awaited<ReturnType<typeof api.webhookLog>>>([]);
+  const MSG_HINT = '{"text": "${label} was published"}';
+  const MSG_HELP = "JSON, with ${event} ${at} ${by} and the entry's ${id} ${collection} ${slug} ${label}; filters work too, like ${label|upper}. Values are made safe for you, so put the quotes in the template.";
   const load = () => api.webhooks().then((l) => (list = l), (e) => (error = e.message));
   $effect(() => { load(); });
   const labelOf = (e: string) => EVENTS.find((x) => x[0] === e)?.[1] ?? e;
@@ -14,8 +16,11 @@
 
   async function add(ev: SubmitEvent) {
     ev.preventDefault(); busy = true; error = "";
-    try { await api.addWebhook({ url, ...(secret ? { secret } : {}), events }); url = ""; secret = ""; await load(); toast("Added"); } catch (e) { error = (e as Error).message; }
+    try { await api.addWebhook({ url, ...(secret ? { secret } : {}), ...(message.trim() ? { body: message } : {}), events }); url = ""; secret = ""; message = ""; await load(); toast("Added"); } catch (e) { error = (e as Error).message; }
     busy = false;
+  }
+  async function saveMessage(h: Webhook) {
+    try { await api.setWebhookBody(h.id, draft); editing = ""; await load(); toast(draft.trim() ? "Message saved" : "Back to the standard message"); } catch (e) { error = (e as Error).message; }
   }
   async function remove(h: Webhook) {
     if (!(await ask({ title: `Remove the webhook to ${h.host}?`, message: "It stops being told about changes.", confirm: "Remove", danger: true }))) return;
@@ -47,8 +52,14 @@
       {#each list as h (h.id)}
         <li><span class="who"><strong>{h.host}</strong><small class="muted">{h.events.map(label).join(", ")}{h.signed ? " · signed" : ""}</small></span>
           <button type="button" class="ghost" onclick={() => toggle(h)} aria-expanded={shown === h.id}>Deliveries</button>
+          <button type="button" class="ghost" onclick={() => { editing = editing === h.id ? "" : h.id; draft = h.body; }}>Message</button>
           <button type="button" class="ghost" onclick={() => test(h)} disabled={testing === h.id}>{testing === h.id ? "Sending…" : "Send a test"}</button>
           <button type="button" class="ghost" onclick={() => remove(h)}>Remove</button></li>
+        {#if editing === h.id}
+          <li class="deliveries"><label>Message sent <small class="muted">{h.body ? "your own" : "the standard one"}</small><textarea rows="3" bind:value={draft} placeholder={MSG_HINT}></textarea></label>
+            <small class="muted">{MSG_HELP}</small>
+            <div class="inline"><button type="button" onclick={() => saveMessage(h)}>Save message</button><button type="button" class="ghost" onclick={() => (editing = "")}>Cancel</button></div></li>
+        {/if}
         {#if shown === h.id}
           <li class="deliveries">{#if log.some((d) => d.status === "retrying")}<button type="button" class="ghost" onclick={() => sendNow(h)}>Send waiting now</button>{/if}
             {#if !log.length}<span class="muted">Nothing sent yet.</span>
@@ -62,6 +73,8 @@
     <h2>Add a webhook</h2>
     <label>Address<input type="url" bind:value={url} required placeholder="https://hooks.example.com/…" /></label>
     <label>Secret <small class="muted">optional, for checking where a message came from</small><input bind:value={secret} maxlength="200" autocomplete="off" /></label>
+    <label>Message <small class="muted">optional, to match what the service expects; empty sends the standard message</small><textarea rows="2" bind:value={message} placeholder={MSG_HINT}></textarea></label>
+    <small class="muted">{MSG_HELP}</small>
     <fieldset class="fr-scope"><legend>Tell it when an entry is</legend>
       {#each EVENTS as [id, name]}<label class="check"><input type="checkbox" checked={events.includes(id)} onchange={() => flip(id)} /> {name}</label>{/each}
     </fieldset>

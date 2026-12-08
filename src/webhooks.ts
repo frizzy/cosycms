@@ -3,13 +3,14 @@ import { and, desc, eq, inArray, lt, lte } from "drizzle-orm";
 import { settings, webhookLog } from "./schema.ts";
 import { seal, unseal } from "./seal.ts";
 import { notify } from "./notifications.ts";
+import { fillTemplate, templateError } from "./template.ts";
 
 // Webhooks: a web address that is told when something is published, taken off the site or deleted. The list (addresses can carry secrets, like a Slack one) is stored encrypted.
 // A change only queues its deliveries (so a slow or dead address never holds up publishing, even in a bulk publish); the every-minute job sends them, in parallel, waiting up to 4 seconds each.
 // A failure is tried again after 1 and 5 minutes, then it is a notification.
 export const EVENTS = ["entry.publish", "entry.unpublish", "entry.delete"] as const;
 export type HookEvent = (typeof EVENTS)[number];
-export type Hook = { id: string; url: string; secret?: string; events: HookEvent[] };
+export type Hook = { id: string; url: string; secret?: string; events: HookEvent[]; body?: string }; // body: a template for the message (JSON with {name} values); none sends the standard message
 type Env = { SETTINGS_KEY?: string };
 const KEY = "webhooks";
 
@@ -35,9 +36,21 @@ export async function sign(secret: string, body: string) {
   return `sha256=${hex(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(body)))}`;
 }
 
+/** What a hook's own message template can use: ${event} ${at} ${by} and the entry's ${id} ${collection} ${slug} ${label}. Each value goes in as a safe JSON string piece, so put the quotes in the template: {"text": "${label} was published"}. */
+export const BODY_VARS = ["event", "at", "by", "id", "collection", "slug", "label"];
+const SAMPLE = { event: "entry.publish", at: "2026-01-01T00:00:00.000Z", by: "someone@example.com", entry: { id: "1", collection: "posts", slug: "hello", label: "Hello" } };
+const filled = (t: string, p: any) => fillTemplate(t, { event: p.event, at: p.at, by: p.by, ...p.entry }, (s) => JSON.stringify(s).slice(1, -1), true);
+/** Why a message template can't be used, or undefined: it must only use the names above and come out as JSON. */
+export function bodyError(t: string): string | undefined {
+  const bad = templateError(t, true) ?? [...t.matchAll(/\$\{\s*([A-Za-z]\w*)/g)].map((m) => m[1]).filter((n) => !BODY_VARS.includes(n)).map((n) => `There is no “{${n}}” here. These exist: ${BODY_VARS.join(", ")}.`)[0];
+  if (bad) return bad;
+  try { JSON.parse(filled(t, SAMPLE)); } catch { return "That doesn't come out as JSON. Keep the quotes and commas, like {\"text\": \"${label} was published\"}."; }
+}
+
 /** Calls one hook. Resolves to an error message, or "" when it answered with success. */
 export async function callHook(h: Hook, payload: unknown, ms = 4000): Promise<string> {
-  const body = JSON.stringify(payload);
+  let body: string;
+  try { body = h.body ? filled(h.body, payload) : JSON.stringify(payload); if (h.body) JSON.parse(body); } catch { return "its message template doesn't make JSON"; }
   try {
     const res = await fetch(h.url, { method: "POST", headers: { "content-type": "application/json", "user-agent": "cosycms-webhook", ...(h.secret ? { "x-cosy-signature": await sign(h.secret, body) } : {}) }, body, redirect: "manual", signal: AbortSignal.timeout(ms) });
     return res.status >= 200 && res.status < 300 ? "" : `answered ${res.status}`;

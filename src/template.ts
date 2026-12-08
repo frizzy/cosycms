@@ -23,12 +23,13 @@ const FILTERS: Record<string, { arg?: "number"; run: (s: string, n?: number) => 
 export const FILTER_NAMES = Object.keys(FILTERS);
 
 type Part = string | { name: string; filters: { name: string; arg?: number }[] };
-function parts(t: string): Part[] {
+// dollar: placeholders are ${name}, and braces on their own are plain text (for JSON).
+function parts(t: string, dollar = false): Part[] {
   const out: Part[] = [];
-  for (const piece of t.split(/(\{[^{}]*\})/)) {
+  for (const piece of t.split(dollar ? /(\$\{[^{}]*\})/ : /(\{[^{}]*\})/)) {
     if (!piece) continue;
-    if (!/^\{[^{}]*\}$/.test(piece)) { if (piece.includes("{") || piece.includes("}")) throw new Error(`A brace without its pair near “${piece.slice(0, 20)}”.`); out.push(piece); continue; }
-    const [name, ...fs] = piece.slice(1, -1).split("|").map((x) => x.trim());
+    if (!(dollar ? /^\$\{[^{}]*\}$/ : /^\{[^{}]*\}$/).test(piece)) { if (!dollar && (piece.includes("{") || piece.includes("}"))) throw new Error(`A brace without its pair near “${piece.slice(0, 20)}”.`); out.push(piece); continue; }
+    const [name, ...fs] = piece.slice(dollar ? 2 : 1, -1).split("|").map((x) => x.trim());
     if (!/^[A-Za-z][A-Za-z0-9]*$/.test(name)) throw new Error(`“{${name}}” isn't a field name. Use a field's key, like {title}.`);
     out.push({ name, filters: fs.map((f) => {
       const [fname, a] = f.split(":"), def = FILTERS[fname];
@@ -41,9 +42,9 @@ function parts(t: string): Part[] {
 }
 
 /** The problem with a template, or undefined when it is fine. */
-export function templateError(t: string): string | undefined {
+export function templateError(t: string, dollar = false): string | undefined {
   if (!t.trim()) return "Write a template.";
-  try { parts(t); } catch (e) { return (e as Error).message; }
+  try { parts(t, dollar); } catch (e) { return (e as Error).message; }
 }
 
 /** What a value reads as in a template: text and numbers as written, a list joined, a rich text or file as its words or name. */
@@ -59,6 +60,6 @@ export function plain(v: unknown): string {
 }
 
 /** Fills a template from the entry's values (its fields by key, plus slug, collection, locale and today). Throws a readable error for a bad template. */
-export function fillTemplate(t: string, vars: Record<string, unknown>): string {
-  return parts(t).map((p) => typeof p === "string" ? p : p.filters.reduce((s, f) => FILTERS[f.name].run(s, f.arg), plain(vars[p.name]))).join("").replace(/\s+/g, " ").trim();
+export function fillTemplate(t: string, vars: Record<string, unknown>, esc: (s: string) => string = (s) => s, dollar = false): string {
+  return parts(t, dollar).map((p) => typeof p === "string" ? p : esc(p.filters.reduce((s, f) => FILTERS[f.name].run(s, f.arg), plain(vars[p.name])))).join("").replace(/\s+/g, " ").trim();
 }

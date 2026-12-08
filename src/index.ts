@@ -12,7 +12,7 @@ import { futureTime, runDue, setJob, type Job } from "./schedule.ts";
 import { TemplateDef } from "./templates.ts";
 import { bump, tooMany } from "./ratelimit.ts";
 import { asPerson, usedToday } from "./usage.ts";
-import { EVENTS, callHook, deliveries, emit, loadHooks, retryHooks, saveHooks } from "./webhooks.ts";
+import { EVENTS, bodyError, callHook, deliveries, emit, loadHooks, retryHooks, saveHooks } from "./webhooks.ts";
 import { changedKeys, historyLimits, logActivity, pruneHistory, type Event } from "./activity.ts";
 import { fieldChanges } from "./diff.ts";
 import { BlockDef, blockLibraries } from "./blocks.ts";
@@ -1270,17 +1270,30 @@ app.put("/settings/models", humanOnly, ownerOnly, async (c) => {
   return c.json(await loadModels(c.env.DB));
 });
 // Webhooks: addresses told when an entry is published, taken off the site or deleted (src/webhooks.ts). The address is never sent back out, only its host.
-const hookView = (h: { id: string; url: string; secret?: string; events: string[] }) => ({ id: h.id, host: new URL(h.url).host, events: h.events, signed: !!h.secret });
+const hookView = (h: { id: string; url: string; secret?: string; events: string[]; body?: string }) => ({ id: h.id, host: new URL(h.url).host, events: h.events, signed: !!h.secret, body: h.body ?? "" });
 app.get("/settings/webhooks", humanOnly, ownerOnly, async (c) => c.json((await loadHooks(c.env.DB, c.env)).map(hookView)));
 app.post("/settings/webhooks", humanOnly, ownerOnly, async (c) => {
-  const b = z.object({ url: z.url({ protocol: /^https$/ }).max(500), secret: z.string().max(200).optional(), events: z.array(z.enum(EVENTS)).min(1) }).safeParse(await c.req.json().catch(() => null));
+  const b = z.object({ url: z.url({ protocol: /^https$/ }).max(500), secret: z.string().max(200).optional(), events: z.array(z.enum(EVENTS)).min(1), body: z.string().trim().max(2000).optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: "Give an https:// address and at least one event." }, 400);
+  if (b.data.body && bodyError(b.data.body)) return c.json({ error: bodyError(b.data.body) }, 400);
   const list = await loadHooks(c.env.DB, c.env);
   if (list.length >= 10) return c.json({ error: "That is 10 webhooks. Remove one first." }, 400);
-  const hook = { id: crypto.randomUUID(), url: b.data.url, ...(b.data.secret ? { secret: b.data.secret } : {}), events: b.data.events };
+  const hook = { id: crypto.randomUUID(), url: b.data.url, ...(b.data.secret ? { secret: b.data.secret } : {}), events: b.data.events, ...(b.data.body ? { body: b.data.body } : {}) };
   try { await saveHooks(c.env.DB, c.env, [...list, hook]); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
   await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Webhooks", detail: "added" });
   return c.json(hookView(hook), 201);
+});
+// Change a hook's own message; empty goes back to the standard one.
+app.put("/settings/webhooks/:id", humanOnly, ownerOnly, async (c) => {
+  const b = z.object({ body: z.string().trim().max(2000) }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: "The message is too long." }, 400);
+  if (b.data.body && bodyError(b.data.body)) return c.json({ error: bodyError(b.data.body) }, 400);
+  const list = await loadHooks(c.env.DB, c.env), h = list.find((x) => x.id === c.req.param("id"));
+  if (!h) return c.json({ error: "not found" }, 404);
+  const { body: _old, ...rest } = h;
+  await saveHooks(c.env.DB, c.env, list.map((x) => (x === h ? { ...rest, ...(b.data.body ? { body: b.data.body } : {}) } : x)));
+  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Webhooks", detail: "message changed" });
+  return c.json(hookView({ ...rest, ...(b.data.body ? { body: b.data.body } : {}) }));
 });
 app.delete("/settings/webhooks/:id", humanOnly, ownerOnly, async (c) => {
   const list = await loadHooks(c.env.DB, c.env);
@@ -1292,7 +1305,7 @@ app.get("/settings/webhooks/:id/log", humanOnly, ownerOnly, async (c) => c.json(
 app.post("/settings/webhooks/:id/test", humanOnly, ownerOnly, async (c) => {
   const h = (await loadHooks(c.env.DB, c.env)).find((x) => x.id === c.req.param("id"));
   if (!h) return c.json({ error: "not found" }, 404);
-  const why = await callHook(h, { event: "test", at: new Date().toISOString(), by: c.get("user").email }, 10_000); // longer than a real delivery: the first call to a host can be slow
+  const why = await callHook(h, { event: "test", at: new Date().toISOString(), by: c.get("user").email, entry: { id: "test", collection: "posts", slug: "test", label: "Test entry" } }, 10_000); // longer than a real delivery: the first call to a host can be slow
   return c.json({ ok: !why, error: why || undefined });
 });
 app.post("/settings/webhooks/:id/send-now", humanOnly, ownerOnly, async (c) => c.json({ sent: await retryHooks(c.env.DB, c.env, Date.now(), c.req.param("id")) }));
