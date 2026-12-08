@@ -74,6 +74,15 @@ export const videoNode = (hooks: { edit(pos: number, attrs: { url: string; title
   renderHTML: ({ node }) => ["div", { "data-video": node.attrs.url, "data-title": node.attrs.title, class: "videocard" }, node.attrs.title || node.attrs.url],
   addNodeView: () => ({ node: initial, getPos, editor }) => {
     let node = initial;
+    // Read-only (the preview): show the real player.
+    const v0 = parseVideo(initial.attrs.url);
+    if (!editor.isEditable && v0) {
+      const dom = h("div", "videoplay"), frame = document.createElement("iframe");
+      frame.src = v0.embed; frame.title = initial.attrs.title || `${providerName(v0)} video`; frame.loading = "lazy"; frame.allowFullscreen = true;
+      frame.allow = "accelerometer; encrypted-media; gyroscope; picture-in-picture"; frame.referrerPolicy = "strict-origin-when-cross-origin";
+      add(dom, frame);
+      return { dom, update: (n) => n.type === initial.type && n.attrs.url === initial.attrs.url, ignoreMutation: () => true };
+    }
     const dom = h("div", "block videoblock"), head = h("div", "block-head"), title = h("strong"), note = h("small", "muted");
     const edit = h("button", "ghost", "Edit") as HTMLButtonElement, remove = h("button", "ghost remove", "×") as HTMLButtonElement;
     edit.type = remove.type = "button"; head.contentEditable = "false"; head.draggable = true;
