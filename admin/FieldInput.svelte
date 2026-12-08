@@ -43,7 +43,7 @@
     </div>
   </div>
 {:else}
-  <label>{#if f.type === "textarea"}<span class="lblrow">{name}{#if !locked}<AiAction get={() => (value as string | undefined) ?? ""} use={(t) => { value = t; }} field={f.label} {collection} {image} />{/if}</span>{:else}{name}{/if}
+  <label>{#if f.type === "textarea"}<span class="lblrow">{name}{#if !locked}<AiAction get={() => (value as string | undefined) ?? ""} use={(t) => { value = t; }} field={f.label} fieldKey={f.key} {collection} {image} />{/if}</span>{:else}{name}{/if}
     {#if f.type === "textarea"}
       <textarea rows="8" bind:value={value as string} required={f.required}></textarea>
     {:else if f.type === "select" && f.allowCustom}
@@ -64,7 +64,7 @@
     {:else if f.type === "number"}
       <input type="number" step="any" bind:value={value as number} required={f.required} />
     {:else if f.type === "text"}
-      <span class="inbox"><input type="text" bind:value={value as string} required={f.required} />{#if !locked}<AiAction get={() => (value as string | undefined) ?? ""} use={(t) => { value = t; }} field={f.label} {collection} {image} />{/if}</span>
+      <span class="inbox"><input type="text" bind:value={value as string} required={f.required} />{#if !locked}<AiAction get={() => (value as string | undefined) ?? ""} use={(t) => { value = t; }} field={f.label} fieldKey={f.key} {collection} {image} />{/if}</span>
     {:else}
       <input type={f.type} bind:value={value as string} required={f.required} />
     {/if}

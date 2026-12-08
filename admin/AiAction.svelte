@@ -4,19 +4,27 @@
   import SparkleIcon from "./SparkleIcon.svelte";
   import AiChat from "./AiChat.svelte";
   import { pictureForModel } from "./aiPicture";
+  import { fillTemplate } from "../src/template";
+  import type { TemplateAction } from "./api";
 
   // The little icon beside a text field: pick an action, see the model's suggestion next to the current text, and keep it or not.
   // Nothing is changed until "Use this".
   // `get` reads the text to work on when an action is picked (for rich text, the selection or all of it); `use` puts the suggestion in place.
   // With `image` (an uploaded picture's key) actions that send the picture use that one, for alt text.
-  let { get, use, field, collection = "", image }: { get: () => string; use: (text: string) => void | Promise<void>; field: string; collection?: string; image?: string } = $props();
+  let { get, use, field, collection = "", image, only, fieldKey = "" }: { get: () => string; use: (text: string) => void | Promise<void>; field: string; collection?: string; image?: string; only?: string; fieldKey?: string } = $props(); // only: offer just this action (the slug box); fieldKey: which field template actions are looked up by
   let root = $state<HTMLElement>(), open = $state(false), job = $state<{ label: string; before: string; after: string; by: string; error: string; working: boolean } | null>(null), dlg = $state<HTMLDialogElement>();
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
   $effect(() => { if (job && dlg && !dlg.open) dlg.showModal(); });
   const CHAT = { id: "chat", label: "Chat about this…" };
   let talk = $state<string | null>(null), context = $state(""); // the text a conversation is about, while one is open
-  async function run(a: { id: string; label: string; page?: boolean; picture?: boolean }) {
+  async function run(a: { id: string; label: string; page?: boolean; picture?: boolean; template?: string }) {
     open = false;
+    if (a.template !== undefined) { // a template action: no model, worked out here
+      const before = get();
+      try { const after = fillTemplate(a.template, store.pageVars?.() ?? {}); job = { label: a.label, before, after, by: "the template", error: after ? "" : "The template gave nothing. Fill in the fields it uses first.", working: false }; }
+      catch (e) { job = { label: a.label, before, after: "", by: "", error: (e as Error).message, working: false }; }
+      return;
+    }
     const before = get();
     if (a.id === CHAT.id) { if (before.trim()) { context = store.pageContext?.() ?? ""; talk = before; } else { job = { label: a.label, before, after: "", by: "", error: "There is no text to talk about yet.", working: false }; } return; }
     job = { label: a.label, before, after: "", by: "", error: "", working: true };
@@ -27,14 +35,15 @@
     catch (e) { job = { ...job, error: (e as Error).message, working: false }; }
   }
   const accept = async () => { const t = job?.after ?? ""; job = null; await use(t); };
-  const items = $derived([...store.aiActions.filter((a) => !a.collections.length || a.collections.includes(collection)), ...(store.aiChat ? [CHAT] : [])]);
+  const mine = $derived(store.recipes.filter((r: TemplateAction) => r.target === fieldKey && (!r.collections.length || r.collections.includes(collection))).map((r: TemplateAction) => ({ id: r.id, label: r.label, template: r.template })));
+  const items = $derived<{ id: string; label: string; template?: string; page?: boolean; picture?: boolean }[]>(only ? [...store.aiActions.filter((a) => a.id === only), ...mine] : [...store.aiActions.filter((a) => a.id !== "slug" && (!a.collections.length || a.collections.includes(collection))), ...mine, ...(store.aiChat ? [CHAT] : [])]);
 </script>
 
 <svelte:window onpointerdown={(e) => open && root && !root.contains(e.target as Node) && (open = false)} />
 
 {#if items.length}
   <span class="ai" bind:this={root}>
-    <button type="button" class="icon-btn quiet" aria-label="Edit {field} with a language model" aria-expanded={open} onclick={() => (open = !open)} onkeydown={(e) => e.key === "Escape" && (open = false)}><SparkleIcon /></button>
+    <button type="button" class="icon-btn quiet" aria-label="Actions for {field}" aria-expanded={open} onclick={() => (open = !open)} onkeydown={(e) => e.key === "Escape" && (open = false)}><SparkleIcon /></button>
     {#if open}
       <ul role="menu" class="menu-pop ai-pop">
         {#each items as a (a.id)}<li role="none"><button type="button" role="menuitem" onclick={() => run(a)}>{a.label}</button></li>{/each}

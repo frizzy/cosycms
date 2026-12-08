@@ -10,6 +10,8 @@ export type SavedView = { name: string; q: string; filter: string; locale: strin
 export type Locales = { default: string; list: string[] } | null; // the site's languages; null = none set up
 export type ModelConnection = { id: string; name: string; provider: string; baseUrl: string; hasKey?: boolean };
 export type ModelRef = { connection: string; model: string };
+import type { TemplateAction } from "../src/template";
+export type { TemplateAction };
 export type AiAction = ModelRef & { id: string; label: string; prompt: string; collections: string[]; page: boolean; picture: boolean };
 export type ModelSettings = { connections: ModelConnection[]; tasks: Record<string, ModelRef>; actions: AiAction[]; persona: string; imageSize: number; builtinActions: { id: string; label: string; prompt: string }[]; providers: Record<string, { label: string; base: string; needsKey: boolean }>; taskList: { key: string; label: string; hint: string }[] };
 export type Translation = { id: string; locale: string; slug: string; status: "draft" | "published"; pending: boolean; behind: boolean }; // behind: the default language's version was saved after this one
@@ -181,13 +183,14 @@ export const api = {
   translations: (id: string) => call<Translation[]>(`/entries/${id}/translations`),
   models: () => call<ModelSettings>("/settings/models"),
   saveModels: (b: { connections: (ModelConnection & { apiKey?: string })[]; tasks: Record<string, ModelRef>; actions: AiAction[]; persona: string; imageSize: number }) => call<Pick<ModelSettings, "connections" | "tasks" | "actions" | "persona" | "imageSize">>("/settings/models", { method: "PUT", body: JSON.stringify({ ...b, connections: b.connections.map(({ hasKey: _, ...c }) => c) }) }),
-  aiActions: () => call<{ actions: { id: string; label: string; collections: string[]; page: boolean; picture: boolean }[]; translate: string | null; chat: boolean; imageSize: number }>("/ai/actions"),
+  aiActions: () => call<{ recipes: TemplateAction[]; actions: { id: string; label: string; collections: string[]; page: boolean; picture: boolean }[]; translate: string | null; chat: boolean; imageSize: number }>("/ai/actions"),
   // The answer arrives line by line; onText gets everything written so far. Resolves with the finished answer.
   aiChat: (b: { text: string; field: string; collection?: string; context?: string; image?: Picture; messages: Turn[] }, onText: (raw: string) => void) => lines<{ raw: string; reply: string; replacement?: string; by: string }>("/api/ai/chat", b, onText),
   aiDraft: (b: { collection: string; context?: string; current?: Record<string, unknown>; start?: { field: string; template: string }; messages: Turn[] }, onText: (raw: string) => void) => lines<{ raw: string; reply: string; draft?: { data: Record<string, unknown>; shown: { label: string; text: string }[] }; unreadable?: boolean; by: string }>("/api/ai/draft", b, onText),
   presence: (id: string) => call<{ others: { email: string; at: number }[] }>(`/entries/${id}/presence`, { method: "POST" }),
   leavePresence: (id: string) => call<void>(`/entries/${id}/presence`, { method: "DELETE" }),
   aiTranslate: (id: string, mode: "all" | "changes") => call<Entry & { updated: string[] }>(`/entries/${id}/ai-translate`, { method: "POST", body: JSON.stringify({ mode }) }),
+  saveTemplateActions: (list: TemplateAction[]) => call<void>("/settings/template-actions", { method: "PUT", body: JSON.stringify(list) }),
   runAi: (b: { action: string; text: string; field: string; collection?: string; context?: string; image?: Picture }) => call<{ text: string; by: string }>("/ai/run", { method: "POST", body: JSON.stringify(b) }),
   testModel: (c: { id?: string; provider: string; baseUrl: string; apiKey?: string }) => call<{ models: string[] }>("/settings/models/test", { method: "POST", body: JSON.stringify(c) }),
   sourceChanges: (id: string) => call<{ changes: Change[]; original: string }>(`/entries/${id}/source-changes`),

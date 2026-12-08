@@ -14,6 +14,7 @@ const RULES = "You edit text for a website. Apply the instruction to the text an
 export const BUILTIN_ACTIONS = [
   { id: "proofread", label: "Fix spelling and grammar", prompt: "Correct spelling, grammar and punctuation. Change nothing else: keep the wording, tone and meaning." },
   { id: "shorten", label: "Shorten", prompt: "Make it shorter without losing the meaning or the tone. Remove padding and repetition." },
+  { id: "slug", label: "Suggest a slug", prompt: "Write a short URL slug for it: the 3 to 6 words that name it best, lowercase letters and digits only, separated by hyphens (a language with accents is written without them). Reply with only the slug." }, // offered beside the slug, not in text fields
   { id: "clearer", label: "Make it clearer", prompt: "Rewrite it to be clear and easy to read. Keep the meaning, the facts and the tone." },
 ];
 export const MAX_TEXT = 20_000;

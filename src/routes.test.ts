@@ -581,11 +581,11 @@ test("language model actions: built in and admin-written, run through the assign
     return String(u).includes("/api/chat") ? Response.json({ message: { content: "  Fixed text.  " } }) : String(u).includes("/messages") ? Response.json({ content: [{ type: "text", text: "From Claude" }] }) : new Response("{}", { status: 500 });
   }) as never;
   try {
-    assert.deepEqual((await call("GET", "/ai/actions")).body, { actions: [], translate: null, chat: false, imageSize: 1024 }, "nothing to run until a model is assigned");
+    assert.deepEqual((await call("GET", "/ai/actions")).body, { recipes: [], actions: [], translate: null, chat: false, imageSize: 1024 }, "nothing to run until a model is assigned");
     const o = { id: "o1", name: "Local", provider: "ollama", baseUrl: "http://10.0.0.5:11434" }, a = { id: "a1", name: "Claude", provider: "anthropic", baseUrl: "", apiKey: "sk-secret" };
     assert.equal((await call("PUT", "/settings/models", { connections: [o, a], tasks: { rewrite: { connection: "o1", model: "llama3.2" } }, actions: [{ id: "tone", label: "Make it playful", prompt: "Rewrite in a playful voice.", connection: "a1", model: "claude-x", collections: [], page: false, picture: false }, { id: "gone", label: "Lost", prompt: "x", connection: "zzz", model: "x", collections: [], page: false, picture: false }] })).status, 200);
     const list = (await call("GET", "/ai/actions")).body.actions as { id: string }[];
-    assert.deepEqual(list.map((x) => x.id), ["proofread", "shorten", "clearer", "tone", "gone"], "an action whose connection is gone falls back to the rewriting job's");
+    assert.deepEqual(list.map((x) => x.id), ["proofread", "shorten", "slug", "clearer", "tone", "gone"], "an action whose connection is gone falls back to the rewriting job's");
     assert.equal((await call("GET", "/ai/actions", undefined, member)).status, 200, "any editor can run them");
     const r = await call("POST", "/ai/run", { action: "proofread", text: "Teh kiln is hot", field: "title", collection: "posts" }, member);
     assert.equal(r.status, 200, JSON.stringify(r.body)); assert.deepEqual(r.body, { text: "Fixed text.", by: "Local · llama3.2" });
@@ -1069,4 +1069,16 @@ test("an owner who sets a go-live time in a review-required collection approves 
   assert.equal((await gate()).approved, false, "saved without a go-live time: no approval");
   assert.equal((await call("PUT", `/entries/${id}`, { collection: "posts", slug: "hello", data: { title: "Later" }, publishAt: at })).status, 200);
   assert.equal((await gate()).approved, true);
+});
+
+test("template actions: only owners save them, a bad template is refused, everyone gets the list", async () => {
+  const { call, member } = await setup();
+  const a = { id: "t1", label: "Slug from title", collections: ["posts"], target: "slug", template: "{title|slugify}" };
+  assert.equal((await call("PUT", "/settings/template-actions", [a], member)).status, 403);
+  assert.equal((await call("PUT", "/settings/template-actions", [{ ...a, template: "{title|shout}" }])).status, 400, "an unknown filter");
+  assert.equal((await call("PUT", "/settings/template-actions", [{ ...a, target: "not a key" }])).status, 400);
+  assert.equal((await call("PUT", "/settings/template-actions", [a])).status, 204);
+  assert.deepEqual((await call("GET", "/ai/actions", undefined, member)).body.recipes, [a]);
+  assert.equal((await call("PUT", "/settings/template-actions", [])).status, 204);
+  assert.deepEqual((await call("GET", "/ai/actions")).body.recipes, []);
 });

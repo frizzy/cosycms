@@ -2,6 +2,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { eq, inArray, like } from "drizzle-orm";
 import { publishState, settings } from "./schema.ts";
 import { isSealed, seal, unseal } from "./seal.ts";
+import type { TemplateAction } from "./template.ts";
 import { credsFromEnv, isProvider, providerList, type Creds, type ProviderEnv } from "./providers.ts";
 
 const KEYS = ["github.token", "github.repo", "github.branch", "github.dir"] as const;
@@ -162,4 +163,16 @@ export async function saveDeploy(d1: D1Database, channel: Channel, v: { method?:
   const db = drizzle(d1), put = (key: string, value: string) => db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
   if (v.method) await put(`deploy.${channel}.method`, v.method);
   if (v.auto !== undefined) await (v.auto ? put(`deploy.${channel}.auto`, "1") : db.delete(settings).where(eq(settings.key, `deploy.${channel}.auto`)));
+}
+
+const KEY = "template.actions";
+export async function loadTemplateActions(d1: D1Database): Promise<TemplateAction[]> {
+  const [r] = await drizzle(d1).select().from(settings).where(eq(settings.key, KEY));
+  try { return r ? JSON.parse(r.value) : []; } catch { return []; }
+}
+export async function saveTemplateActions(d1: D1Database, list: TemplateAction[]) {
+  const db = drizzle(d1);
+  if (!list.length) return void (await db.delete(settings).where(eq(settings.key, KEY)));
+  const value = JSON.stringify(list);
+  await db.insert(settings).values({ key: KEY, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
 }

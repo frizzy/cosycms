@@ -46,6 +46,7 @@
     <div class="meta">
       <label class="fname">File name<input value={value.name.slice(0, dot(value.name))} onchange={(e) => { rebase(e.currentTarget.value); e.currentTarget.value = value!.name.slice(0, dot(value!.name)); }} /></label>
       {#if value.originalName && value.originalName !== value.name}<span class="muted">Uploaded as {value.originalName} <button type="button" class="ghost" onclick={() => rebase(value!.originalName!.slice(0, dot(value!.originalName!)))}>Use that</button></span>{/if}
+      {#if store.pageSlug?.() && store.pageSlug() !== value.name.slice(0, dot(value.name))}<span class="muted"><button type="button" class="ghost" onclick={() => rebase(store.pageSlug!())}>Use the slug</button></span>{/if}
       {#if nameFrom !== "file"}<span class="muted">Shown in lists and the API. The published file is named after the {nameFrom === "alt" ? "alt text" : "slug"}.</span>{/if}
       <span class="muted">{value.width && value.height ? `${value.width} × ${value.height}, ` : ""}{size(value.size)}</span>
       <span class="inline">

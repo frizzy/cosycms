@@ -31,7 +31,8 @@ import { sha256 } from "./plan.ts";
 import { contentResponse, createToken, listTokens, revokeToken } from "./content.ts";
 import { deliver as serveContent } from "./delivery.ts";
 import { build, publish } from "./publish.ts";
-import { hasHook, loadDeploy, loadGithub, loadHook, loadPreview, saveDeploy, saveGithub, saveHook, savePreview } from "./settings.ts";
+import { templateError } from "./template.ts";
+import { hasHook, loadDeploy, loadGithub, loadHook, loadPreview, loadTemplateActions, saveDeploy, saveGithub, saveHook, savePreview, saveTemplateActions } from "./settings.ts";
 import { hookTarget } from "./hook.ts";
 import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts";
 import type { Target } from "./targets.ts";
@@ -1274,7 +1275,17 @@ app.get("/settings/models/usage", humanOnly, ownerOnly, async (c) => {
 // A picture sent to a model: the key of one in the media store, or the picture itself, scaled down by the browser.
 const PictureIn = z.union([z.string().regex(KEY_RE), z.object({ mime: z.enum(Object.keys(IMAGE_TYPES) as [ImageMime, ...ImageMime[]]), base64: z.string().max(7_000_000) })]);
 // Actions on text: what can be run (those with a model behind them), and running one. The answer is a suggestion; nothing is saved.
-app.get("/ai/actions", humanOnly, async (c) => c.json({ actions: (await availableActions(c.env.DB)).map(({ id, label, collections, page, picture }) => ({ id, label, collections, page, picture })), translate: (await connectionFor(c.env.DB, c.env, ["translate"]))?.conn.name ?? null, chat: !!(await connectionFor(c.env.DB, c.env, ["chat", "rewrite"])), imageSize: (await loadModels(c.env.DB)).imageSize }));
+app.get("/ai/actions", humanOnly, async (c) => c.json({ recipes: await loadTemplateActions(c.env.DB), actions: (await availableActions(c.env.DB)).map(({ id, label, collections, page, picture }) => ({ id, label, collections, page, picture })), translate: (await connectionFor(c.env.DB, c.env, ["translate"]))?.conn.name ?? null, chat: !!(await connectionFor(c.env.DB, c.env, ["chat", "rewrite"])), imageSize: (await loadModels(c.env.DB)).imageSize }));
+// Template actions (src/template.ts): written by an owner, run in the editor. The whole list is saved at once.
+const TemplateActions = z.array(z.object({ id: z.string().min(1).max(60), label: z.string().trim().min(1).max(60), collections: z.array(z.string().max(100)).max(100), target: z.string().regex(/^(slug|[A-Za-z][A-Za-z0-9]*)$/), template: z.string().trim().max(500) })).max(50);
+app.put("/settings/template-actions", humanOnly, ownerOnly, async (c) => {
+  const b = TemplateActions.safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: "Each template action needs a name, a field to fill and a template." }, 400);
+  for (const a of b.data) { const why = templateError(a.template); if (why) return c.json({ error: `${a.label}: ${why}` }, 400); }
+  await saveTemplateActions(c.env.DB, b.data);
+  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Template actions" });
+  return c.body(null, 204);
+});
 app.post("/ai/run", humanOnly, async (c) => {
   const b = z.object({ action: z.string(), text: z.string().trim().max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), locale: z.string().max(20).optional(), context: z.string().max(6000).optional(), image: PictureIn.optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: `Give some text to work on (up to ${MAX_TEXT.toLocaleString("en")} characters).` }, 400);
