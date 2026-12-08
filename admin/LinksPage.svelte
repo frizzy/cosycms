@@ -1,19 +1,19 @@
 <script lang="ts">
-  import { api, type LinkProblem } from "./api";
+  import { api, atLeast, type LinkProblem } from "./api";
   import { store } from "./store.svelte";
   import { langName } from "./locales";
 
   // Links between entries that don't work: the target is gone, or (on the live site) it isn't published.
   let rows = $state<LinkProblem[]>(), loading = $state(true), error = $state("");
-  async function load() {
+  async function load(slow = false) {
     loading = true; error = "";
-    try { rows = await api.linkCheck(); } catch (e) { error = (e as Error).message; }
+    try { rows = await (slow ? atLeast(api.linkCheck()) : api.linkCheck()); } catch (e) { error = (e as Error).message; }
     loading = false;
   }
   $effect(() => { load(); });
 </script>
 
-<header class="sub"><button type="button" class="ghost" onclick={load} disabled={loading}>{loading ? "Checking…" : "Check again"}</button></header>
+<header class="sub"><button type="button" class="ghost" onclick={() => load(true)} disabled={loading}>{loading ? "Checking…" : "Check again"}</button></header>
 {#if error}<p class="error">{error}</p>{/if}
 {#if loading && !rows}<div class="stack" aria-busy="true" aria-label="Loading"><div class="skel" style="height:44px"></div><div class="skel" style="height:44px"></div></div>
 {:else if rows}

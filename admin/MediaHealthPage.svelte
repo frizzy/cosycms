@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type MediaHealth } from "./api";
+  import { api, atLeast, type MediaHealth } from "./api";
   import { blobUrl } from "../src/images";
   import { toast } from "./toast.svelte";
   import { refreshCounts, store } from "./store.svelte";
@@ -8,9 +8,9 @@
   // Checks every image library for images nothing uses, files that are bigger than a web page needs, and alt text that says nothing.
   let health = $state<MediaHealth>(), loading = $state(true), error = $state("");
   let draft = $state<Record<string, string>>({}), saving = $state<string>(""), fixed = $state<string[]>([]); // fixed: saved alt text not yet published
-  async function load() {
+  async function load(slow = false) {
     loading = true; error = "";
-    try { health = await api.mediaHealth(); draft = Object.fromEntries(health.weakAlt.map((r) => [r.id, r.alt ?? ""])); } catch (e) { error = (e as Error).message; }
+    try { health = await (slow ? atLeast(api.mediaHealth()) : api.mediaHealth()); draft = Object.fromEntries(health.weakAlt.map((r) => [r.id, r.alt ?? ""])); } catch (e) { error = (e as Error).message; }
     loading = false;
   }
   $effect(() => { load(); });
@@ -36,7 +36,7 @@
   }
 </script>
 
-<header class="sub"><button type="button" class="ghost" onclick={load} disabled={loading}>{loading ? "Checking…" : "Check again"}</button></header>
+<header class="sub"><button type="button" class="ghost" onclick={() => load(true)} disabled={loading}>{loading ? "Checking…" : "Check again"}</button></header>
 {#if error}<p class="error">{error}</p>{/if}
 {#if loading && !health}<div class="stack" aria-busy="true" aria-label="Loading"><div class="skel" style="height:44px"></div><div class="skel" style="height:44px"></div></div>
 {:else if health}

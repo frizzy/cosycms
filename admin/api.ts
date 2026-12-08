@@ -218,3 +218,6 @@ export const api = {
   revertEntry: (id: string) => call<Entry>(`/entries/${id}/revert`, { method: "POST" }),
   remove: (id: string) => call<void>(`/entries/${id}`, { method: "DELETE" }),
 };
+
+// "Check again" answers in under a second; wait so it is clear something happened.
+export const atLeast = async <T>(work: Promise<T>, ms = 1000) => (await Promise.all([work, new Promise((r) => setTimeout(r, ms))]))[0];

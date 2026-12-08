@@ -1,14 +1,14 @@
 <script lang="ts">
-  import { api, type HealthCfg, type HealthCheck } from "./api";
+  import { api, atLeast, type HealthCfg, type HealthCheck } from "./api";
   import { store } from "./store.svelte";
   import { toast } from "./toast.svelte";
 
   // Things in the content worth a look. Broken links and images have their own pages.
   let checks = $state<HealthCheck[]>(), loading = $state(true), error = $state(""), showHidden = $state(false), cfg = $state<HealthCfg>(), saving = $state(false), editing = $state(false);
   const owner = $derived(store.me?.role === "owner");
-  async function load() {
+  async function load(slow = false) {
     loading = true; error = "";
-    try { checks = await api.health(showHidden); } catch (e) { error = (e as Error).message; }
+    try { checks = await (slow ? atLeast(api.health(showHidden)) : api.health(showHidden)); } catch (e) { error = (e as Error).message; }
     loading = false;
   }
   $effect(() => { load(); });
@@ -28,7 +28,7 @@
   const col = (k: string) => store.collections.find((c) => c.key === k)?.label ?? k;
 </script>
 
-<header class="sub"><button type="button" class="ghost" onclick={load} disabled={loading}>{loading ? "Checking…" : "Check again"}</button>
+<header class="sub"><button type="button" class="ghost" onclick={() => (editing = false) || load(true)} disabled={loading}>{loading ? "Checking…" : "Check again"}</button>
   {#if owner && cfg}<button type="button" class="icon-btn quiet" aria-label="Check settings" title="Check settings" aria-expanded={editing} onclick={() => (editing = !editing)}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg></button>{/if}</header>
 {#if error}<p class="error">{error}</p>{/if}
 {#if editing && cfg}
