@@ -5,7 +5,7 @@ import Link from "@tiptap/extension-link";
 import type { BlockDef } from "../src/blocks";
 import { OPEN_SVG } from "./openIcon";
 import { IMAGE_ALIGN, IMAGE_SIZE } from "../src/blocks";
-import { parseVideo, providerName } from "../src/video";
+import { parseVideo, videoLabel } from "../src/video";
 
 // Markdown or HTML the editor can't represent is kept as written in these nodes (see src/markdown-import.ts).
 export const RawBlock = Node.create({
@@ -77,10 +77,14 @@ export const videoNode = (hooks: { edit(pos: number, attrs: { url: string; title
     // Read-only (the preview): show the real player.
     const v0 = parseVideo(initial.attrs.url);
     if (!editor.isEditable && v0) {
-      const dom = h("div", "videoplay"), frame = document.createElement("iframe");
-      frame.src = v0.embed; frame.title = initial.attrs.title || `${providerName(v0)} video`; frame.loading = "lazy"; frame.allowFullscreen = true;
-      frame.allow = "accelerometer; encrypted-media; gyroscope; picture-in-picture"; frame.referrerPolicy = "strict-origin-when-cross-origin";
-      add(dom, frame);
+      const dom = h("div", "videoplay");
+      if (v0.provider === "file") { const vid = document.createElement("video"); vid.src = v0.embed; vid.title = initial.attrs.title || videoLabel(v0); vid.controls = true; vid.preload = "metadata"; add(dom, vid); }
+      else {
+        const frame = document.createElement("iframe");
+        frame.src = v0.embed; frame.title = initial.attrs.title || videoLabel(v0); frame.loading = "lazy"; frame.allowFullscreen = true;
+        frame.allow = "accelerometer; encrypted-media; gyroscope; picture-in-picture"; frame.referrerPolicy = "strict-origin-when-cross-origin";
+        add(dom, frame);
+      }
       return { dom, update: (n) => n.type === initial.type && n.attrs.url === initial.attrs.url, ignoreMutation: () => true };
     }
     const dom = h("div", "block videoblock"), head = h("div", "block-head"), title = h("strong"), note = h("small", "muted");
@@ -88,7 +92,7 @@ export const videoNode = (hooks: { edit(pos: number, attrs: { url: string; title
     edit.type = remove.type = "button"; head.contentEditable = "false"; head.draggable = true;
     remove.setAttribute("aria-label", "Remove video"); remove.title = "Remove video";
     add(head, title, h("span", "spacer"), edit, remove); add(dom, head, note);
-    const paint = () => { const v = parseVideo(node.attrs.url); title.textContent = v ? `${providerName(v)} video${node.attrs.title ? `: ${node.attrs.title}` : ""}` : "Video"; note.textContent = v ? node.attrs.url : `Not a YouTube or Vimeo address: ${node.attrs.url}`; dom.classList.toggle("bad", !v); };
+    const paint = () => { const v = parseVideo(node.attrs.url); title.textContent = v ? `${videoLabel(v)}${node.attrs.title ? `: ${node.attrs.title}` : ""}` : "Video"; note.textContent = v ? node.attrs.url : `Not a YouTube, Vimeo or mp4/webm address: ${node.attrs.url}`; dom.classList.toggle("bad", !v); };
     paint();
     edit.addEventListener("click", () => { const pos = getPos(); if (typeof pos === "number") hooks.edit(pos, { url: node.attrs.url, title: node.attrs.title }); });
     remove.addEventListener("click", () => { const pos = getPos(); if (typeof pos === "number") editor.chain().focus().deleteRange({ from: pos, to: pos + node.nodeSize }).run(); });

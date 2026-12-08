@@ -51,3 +51,14 @@ test("JSON output carries the provider, id and embed address", () => {
   const out = resolveDoc({ type: "doc", content: [{ type: "video", attrs: { url: "https://vimeo.com/76979871", title: "" } }] } as Node, () => undefined);
   assert.deepEqual(out.content![0].attrs, { url: "https://vimeo.com/76979871", title: "", provider: "vimeo", id: "76979871", embed: "https://player.vimeo.com/video/76979871" });
 });
+
+test("a link to an mp4/webm file becomes a video tag and round-trips", () => {
+  const v = parseVideo("https://cdn.example.com/a/clip.mp4?sig=1&x=2")!;
+  assert.equal(v.provider, "file");
+  const html = videoHtml(v, 'A "clip"');
+  assert.match(html, /^<video src="https:\/\/cdn\.example\.com\/a\/clip\.mp4\?sig=1&amp;x=2" title="A &quot;clip&quot;" controls preload="metadata"><\/video>$/);
+  assert.deepEqual(videoFromHtml(html)?.attrs, { url: v.watch, title: 'A "clip"' });
+  assert.equal(fromMarkdown(html)[0].type, "video");
+  for (const bad of ["http://cdn.example.com/clip.mp4", "https://u:p@cdn.example.com/clip.mp4", "https://cdn.example.com/clip.exe"]) assert.equal(parseVideo(bad), null, bad);
+  assert.equal(fromMarkdown('<video src="https://cdn.example.com/x.mp4" autoplay controls></video>')[0].type !== "video", true);
+});

@@ -193,6 +193,8 @@ function blocks(tokens: Token[] = []): Node[] {
       case "paragraph": {
         if (mdx) { const b = parseComponent(t.raw); if (b) return [b]; if (isJsx(t.raw)) return raw(t.raw); }
         const kids = (t as Tokens.Paragraph).tokens ?? [];
+        // A <video> on its own line is inline HTML to Markdown (an <iframe> is a block), so look for it here.
+        const vid = videoFromHtml(t.raw); if (vid) return [vid];
         // The editor's Markdown view writes a library image as ![alt](cosy:entry/<id>); on its own line it goes back to being one.
         if (kids.length === 1 && kids[0].type === "image" && (kids[0] as Tokens.Image).href.startsWith(LIBRARY_PREFIX)) {
           const img = kids[0] as Tokens.Image;

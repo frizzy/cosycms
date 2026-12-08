@@ -220,6 +220,25 @@
     return () => { stale = true; clearTimeout(t); };
   });
 
+  // The admin checks now and then whether a review was asked, answered or approved (store.pulse changes). Refresh the badges on the rows already here without touching
+  // the selection or the scroll; only the "waiting for review" filter reloads (when nothing is selected), because rows leave it as they are answered.
+  let seenPulse = untrack(() => store.pulse);
+  $effect(() => {
+    const p = store.pulse;
+    if (p === untrack(() => seenPulse)) return;
+    seenPulse = p;
+    untrack(() => {
+      if (!rows || busy) return;
+      if (filter === "review") { if (!sel.length) reload++; return; }
+      const g = gen;
+      api.search(collection, { ...query(), offset: 0 }).then((r) => {
+        if (g !== gen || !rows) return;
+        const now = new Map(r.items.map((e) => [e.id, e.review]));
+        rows = rows.map((e) => (now.has(e.id) && now.get(e.id) !== e.review ? { ...e, review: now.get(e.id) } : e));
+      }, () => {});
+    });
+  });
+
   // Load the next batch when the end of the list comes near. Observing again after every batch covers a batch that doesn't fill the screen.
   let sentinel = $state<HTMLElement>();
   $effect(() => {

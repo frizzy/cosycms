@@ -60,7 +60,7 @@ Picture addresses look like `{{origin}}/api/v1/files/<name>`. Any picture a publ
 
 ## Videos
 
-Rich text can hold a YouTube or Vimeo video. In Markdown (and MDX, and the files published to GitHub) it is an `<iframe>` with the privacy-friendly address (`youtube-nocookie.com`), a title for screen readers, `loading="lazy"` and `allowFullScreen`. With `format=json` the editor node arrives as `{ "type": "video", "attrs": { "url", "title", "provider", "id", "embed", "start" } }`, so a site can render its own player. A link with a start time (`?t=1m30s`, `#t=90s`) keeps it: the embed starts there, and `start` (seconds) is in the JSON when set. Only YouTube and Vimeo addresses are accepted, and the embed address is always rebuilt from the video's id.
+Rich text can hold a YouTube or Vimeo video. In Markdown (and MDX, and the files published to GitHub) it is an `<iframe>` with the privacy-friendly address (`youtube-nocookie.com`), a title for screen readers, `loading="lazy"` and `allowFullScreen`. With `format=json` the editor node arrives as `{ "type": "video", "attrs": { "url", "title", "provider", "id", "embed", "start" } }`, so a site can render its own player. A link with a start time (`?t=1m30s`, `#t=90s`) keeps it: the embed starts there, and `start` (seconds) is in the JSON when set. A link to a video file hosted elsewhere (`https://…/clip.mp4` or `.webm`) is also accepted: it becomes `<video src="…" title="…" controls preload="metadata"></video>`, and in JSON `provider` is `file` and `embed` is the file address. The file is not uploaded or stored by the CMS. Other addresses are refused, and a YouTube or Vimeo embed address is always rebuilt from the video's id.
 
 ## Caching
 
