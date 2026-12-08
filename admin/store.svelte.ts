@@ -26,7 +26,16 @@ export const refreshPeople = () => api.directory().then((l) => (store.people = O
 /** The bell's count: notifications nobody has opened yet. */
 export const refreshUnread = () => api.notices().then((r) => (store.unread = r.unread), () => {});
 /** The light check the open admin repeats: updates the bell, and `store.pulse` changes when a review is asked, answered or approved. */
-export const poll = () => api.pulse().then((r) => { store.unread = r.unread; store.pulse = r.reviews; }, () => {});
+export const poll = () => api.pulse().then(async (r) => {
+  const more = r.unread > (store.unread ?? r.unread);
+  store.unread = r.unread; store.pulse = r.reviews;
+  if (more && alertsOn() && document.hidden) { // desktop alert for the newest unread one, only when the tab isn't in front
+    const n = (await api.notices().catch(() => null))?.items.find((x) => !x.readAt);
+    if (n) { const a = new Notification(n.title, { body: n.body ?? undefined, tag: n.id }); a.onclick = () => { focus(); location.hash = "#/notifications"; a.close(); }; }
+  }
+}, () => {});
+/** Desktop alerts are a per-browser choice: allowed by the browser and switched on here. */
+export const alertsOn = () => typeof Notification !== "undefined" && Notification.permission === "granted" && localStorage.getItem("cosy.alerts") === "1";
 
 // The setup checklist (owners): looked at again whenever the person moves around, until everything needed is done.
 export async function refreshSetup(force = false) {

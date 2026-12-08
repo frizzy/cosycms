@@ -1,10 +1,16 @@
 <script lang="ts">
   import { api, type Notice } from "./api";
-  import { store, refreshUnread } from "./store.svelte";
+  import { store, refreshUnread, alertsOn } from "./store.svelte";
   let items = $state<Notice[]>([]), loading = $state(true), error = $state("");
   async function load() {
     try { items = (await api.notices()).items; } catch (e) { error = (e as Error).message; }
     loading = false; refreshUnread();
+  }
+  let alerts = $state(alertsOn());
+  async function toggleAlerts() {
+    if (alerts) { localStorage.removeItem("cosy.alerts"); alerts = false; return; }
+    if (Notification.permission !== "granted" && (await Notification.requestPermission()) !== "granted") { error = "Your browser blocked alerts for this site. Allow them in the browser's site settings, then try again."; return; }
+    localStorage.setItem("cosy.alerts", "1"); alerts = true; error = "";
   }
   $effect(() => { store.unread; load(); }); // reloads when the poll finds a new one
   const when = (at: string) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -12,7 +18,7 @@
   const act = async (f: () => Promise<unknown>) => { try { await f(); await load(); } catch (e) { error = (e as Error).message; } };
 </script>
 
-<header><h1>Notifications</h1>{#if items.some((n) => !n.readAt)}<button type="button" class="ghost" onclick={() => act(() => api.readNotices())}>Mark all as read</button>{/if}</header>
+<header><h1>Notifications</h1>{#if typeof Notification !== "undefined"}<button type="button" class="ghost" onclick={toggleAlerts} title="A pop-up from your browser when something new arrives while this tab is in the background">{alerts ? "Turn off desktop alerts" : "Turn on desktop alerts"}</button>{/if}{#if items.some((n) => !n.readAt)}<button type="button" class="ghost" onclick={() => act(() => api.readNotices())}>Mark all as read</button>{/if}</header>
 {#if error}<p class="error">{error}</p>
 {:else if loading}<p class="muted" aria-busy="true">Loading…</p>
 {:else if !items.length}<p class="muted">Nothing to report. Failed site builds and scheduled jobs that gave up show up here.</p>

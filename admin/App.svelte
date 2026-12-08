@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api } from "./api";
-  import { store, refreshCollections, refreshCounts, refreshUnread, poll, refreshPeople, refreshSetup } from "./store.svelte";
+  import { store, refreshCollections, refreshCounts, refreshUnread, poll, alertsOn, refreshPeople, refreshSetup } from "./store.svelte";
   import EntryList from "./EntryList.svelte";
   import EntryEditor from "./EntryEditor.svelte";
   import CollectionBuilder from "./CollectionBuilder.svelte";
@@ -80,7 +80,7 @@
   // Builds finish and jobs fail while nobody is looking: check for new notifications now and then.
   $effect(() => {
     if (!store.me) return;
-    const tick = () => { if (!document.hidden) poll(); };
+    const tick = () => { if (!document.hidden || alertsOn()) poll(); }; // hidden tabs are only checked when alerts are on
     const t = setInterval(tick, 20_000); document.addEventListener("visibilitychange", tick);
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
   });
