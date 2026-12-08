@@ -91,6 +91,7 @@ test("collection definition rules", () => {
   const f = (o: object) => ({ label: "L", key: "k", fields: [{ key: "a", label: "A", type: "text", ...o }] });
   assert.ok(CollectionCreate.safeParse(f({})).success);
   assert.ok(!CollectionCreate.safeParse({ ...f({}), key: "settings" }).success, "reserved key");
+  for (const key of ["schema", "search", "files", "health", "replace", "help"]) assert.ok(!CollectionCreate.safeParse({ ...f({}), key }).success, `${key} is reserved`);
   assert.ok(!CollectionCreate.safeParse({ ...f({}), fields: [f({}).fields[0], f({}).fields[0]] }).success, "duplicate field keys");
   assert.ok(!CollectionCreate.safeParse(f({ type: "select", options: [] })).success, "closed select needs options");
   assert.ok(CollectionCreate.safeParse(f({ type: "select", options: [], allowCustom: true })).success);

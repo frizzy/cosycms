@@ -103,11 +103,11 @@ const checkSlugSource = (v: { dates?: boolean; slugSource?: string | null; title
     ctx.addIssue({ code: "custom", message: `title field "${v.titleField}" must be a single-line text field`, path: ["titleField"] });
 };
 
-const RESERVED = ["settings", "collections", "new", "schedule", "activity", "trash", "blocks", "templates", "notifications", "media-health", "link-check"]; // admin routes
+const RESERVED = ["settings", "collections", "new", "schedule", "activity", "trash", "blocks", "templates", "notifications", "media-health", "link-check", "health", "replace", "help", "schema", "search", "files"]; // admin routes, and the delivery API's own addresses (/api/v1/schema, /search, /files)
 export const CollectionDef = baseDef.superRefine(checkSlugSource);
 export const CollectionCreate = baseDef.extend({
   key: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase letters, numbers and dashes")
-    .refine((k) => !RESERVED.includes(k), "reserved name"),
+    .refine((k) => !RESERVED.includes(k), "reserved name: the admin or the delivery API uses it"),
 }).superRefine(checkSlugSource);
 export type Collection = { stats?: boolean; key: string; label: string; urlTemplate?: string | null; slugSource?: string | null; titleField?: string | null; thumbField?: string | null; dates?: boolean; format?: "json" | "markdown" | "mdx" | null; folder?: string | null; bodyField?: string | null; single?: boolean; fields: Field[] };
 

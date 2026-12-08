@@ -24,6 +24,7 @@ fetch("{{origin}}/api/v1/posts?limit=5&key=cosy_p_…").then((r) => r.json())
 - `q`: only entries that contain these words, best match first unless you give `sort`.
 - `locale`: with languages on, the default language is returned unless you give a code, or `*` for all.
 - `fields`: the fields to include, such as `fields=title,cover`. Lists leave out rich text unless you ask for it here.
+- `include`: link fields to give as whole entries instead of a short summary, such as `include=author,related`. Each comes back with its own title, fields and address (rich text left out, and its own links not expanded), so one request is enough for a page that shows its author or related posts. A link to something not published is still `null`; a link to an image stays the image. Asking for a field that isn't a link field is an error.
 - `format=json`: rich text as the editor's document instead of Markdown.
 
 ## One entry

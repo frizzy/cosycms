@@ -1,10 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { testEnv } from "./testenv.ts";
+import { clearDeliveryCache } from "./delivery.ts";
 
 const doc = (...t: string[]) => ({ type: "doc", content: t.map((x) => ({ type: "paragraph", content: [{ type: "text", text: x }] })) });
 
 async function site() {
+  clearDeliveryCache(); // each test has a fresh database whose version numbers start over
   const t = await testEnv(), { call } = t;
   const must = async (r: Promise<{ status: number; body: any }>) => { const x = await r; assert.ok(x.status < 300, JSON.stringify(x.body)); return x.body; };
   await must(call("POST", "/collections", { key: "media", label: "Media", fields: [{ key: "image", label: "Image", type: "file" }, { key: "alt", label: "Alt", type: "text" }], titleField: "alt", slugSource: "alt" }));
@@ -147,4 +149,23 @@ test("delivery API: schema, and languages (default language unless asked, transl
   assert.equal((await (await get("/api/v1/posts?locale=*", s)).json()).total, 2);
   const hi = await (await get("/api/v1/posts/hi", s)).json();
   assert.equal(hi.locale, "en"); assert.deepEqual(hi.translations.map((t: { locale: string; slug: string }) => [t.locale, t.slug]), [["fr", "salut"]]);
+});
+
+test("delivery API: include= gives linked entries whole, one level deep; unpublished links stay null; only link fields can be included", async () => {
+  const { token, get, must, call } = await site();
+  await must(call("POST", "/collections", { key: "authors", label: "Authors", titleField: "name", urlTemplate: "/by/{slug}", fields: [{ key: "name", label: "Name", type: "text" }, { key: "bio", label: "Bio", type: "richtext" }, { key: "photo", label: "Photo", type: "reference", collection: "media" }] }));
+  await must(call("POST", "/collections", { key: "stories", label: "Stories", titleField: "title", urlTemplate: "/s/{slug}", fields: [{ key: "title", label: "Title", type: "text" }, { key: "author", label: "Author", type: "reference", collection: "authors" }, { key: "more", label: "More", type: "reference", collection: "authors", multiple: true }] }));
+  const make = async (collection: string, slug: string, data: Record<string, unknown>, publish = true) => { const e = await must(call("POST", "/entries", { collection, slug, data })); if (publish) await must(call("POST", `/entries/${e.id}/publish`)); return e.id as string; };
+  const ann = await make("authors", "ann", { name: "Ann", bio: doc("Potter.") }), bob = await make("authors", "bob", { name: "Bob" }, false);
+  await make("stories", "s1", { title: "S1", author: ann, more: [ann, bob] });
+  const s = authz((await token({ label: "S", channel: "live" })).secret);
+  const plain = await (await get("/api/v1/stories/s1", s)).json();
+  assert.deepEqual(plain.data.author, { collection: "authors", slug: "ann", title: "Ann", url: "/by/ann" }, "a summary by default");
+  const inc = await (await get("/api/v1/stories/s1?include=author,more", s)).json();
+  assert.equal(inc.data.author.data.name, "Ann"); assert.equal(inc.data.author.url, "/by/ann"); assert.ok(!("bio" in inc.data.author.data), "rich text is left out of embedded entries");
+  assert.equal(inc.data.more.length, 1, "the unpublished one is dropped from a list, as without include"); assert.equal(inc.data.more[0].slug, "ann");
+  assert.equal((await get("/api/v1/stories/s1?include=title", s)).status, 400, "not a link field");
+  const list = await (await get("/api/v1/stories?include=author", s)).json();
+  assert.equal(list.items[0].data.author.data.name, "Ann");
+  assert.equal((await get("/api/v1/authors?include=photo", s)).status, 200, "a link to an image stays the image");
 });

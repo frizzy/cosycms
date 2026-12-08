@@ -12,7 +12,7 @@ import { tokenOf, type Channel } from "./content.ts";
 // The delivery API: a site reads its content straight from here instead of receiving files (GET /api/v1/…). It serves what a deploy would send
 // (the published version of each entry, scheduled ones too on the preview channel), as entries rather than files. Read only.
 //   /api/v1/schema                        the collections and their fields
-//   /api/v1/<collection>                  a list: ?limit=&page=&sort=-publishedAt,title&filter[field]=a,b&q=&locale=&fields=a,b&format=markdown|json
+//   /api/v1/<collection>                  a list: ?limit=&page=&sort=-publishedAt,title&filter[field]=a,b&q=&locale=&fields=a,b&include=author&format=markdown|json
 //   /api/v1/<collection>/<slug>           one entry (?locale=, ?format=)
 //   /api/v1/search?q=&collection=&locale= ranked matches with an excerpt
 //   /api/v1/files/<name>                  an image that a published entry uses
@@ -22,8 +22,9 @@ import { tokenOf, type Channel } from "./content.ts";
 const DEFAULT_LIMIT = 20, MAX_LIMIT = 100;
 type Visible = Awaited<ReturnType<typeof visible>>;
 type Row = { id: string; collection: string; slug: string; locale: string; group: string; data: Record<string, unknown>; publishedAt: Date | null; revisedAt: Date | null };
-type Loaded = Omit<Visible, "rows"> & { rows: Row[]; byCollection: Map<string, Row[]>; files: Set<string>; ids: Set<string> };
+type Loaded = Omit<Visible, "rows"> & { rows: Row[]; byCollection: Map<string, Row[]>; files: Set<string>; ids: Set<string>; byId: Map<string, Row> };
 const memo = new Map<string, { version: string; loaded: Loaded }>();
+export const clearDeliveryCache = () => memo.clear(); // for tests: a new database restarts the version counter
 
 /** Changes whenever the served content could have: the counter the database keeps, and how many published entries have reached their go-live time. */
 async function versionOf(d1: D1Database) {
@@ -39,7 +40,7 @@ async function load(d1: D1Database, channel: Channel, version: string): Promise<
     byCollection.set(r.collection, [...(byCollection.get(r.collection) ?? []), r]);
     for (const f of v.ctx.collections.get(r.collection)?.fields ?? []) if (f.type === "file") { const k = (r.data[f.key] as FileValue | undefined)?.key; if (k) files.add(k.slice("media/".length)); }
   }
-  const loaded: Loaded = { ...v, byCollection, files, ids: new Set(rows.map((r) => r.id)) };
+  const loaded: Loaded = { ...v, byCollection, files, ids: new Set(rows.map((r) => r.id)), byId: new Map(rows.map((r) => [r.id, r])) };
   memo.set(channel, { version, loaded });
   return loaded;
 }
@@ -48,7 +49,7 @@ class Problem extends Error { status: number; constructor(status: number, messag
 const fileUrl = (origin: string, key: string) => `${origin}/api/v1/files/${key.slice("media/".length)}`;
 const num = (s: string | null, d: number, min: number, max: number) => Math.min(Math.max(Number.isFinite(parseInt(s ?? "")) ? parseInt(s!) : d, min), max);
 
-type Opts = { origin: string; json: boolean; keys?: Set<string>; full: boolean };
+type Opts = { origin: string; json: boolean; keys?: Set<string>; full: boolean; include?: Set<string> };
 /** An entry as the API gives it. Rich text is Markdown (or the editor's document with format=json) with images and links already resolved. */
 function shape(r: Row, v: Loaded, o: Opts) {
   const { ctx } = v, col = ctx.collections.get(r.collection)!, rid = (id: string) => resolveId(id, r.locale, ctx);
@@ -62,9 +63,10 @@ function shape(r: Row, v: Loaded, o: Opts) {
     url: fileUrl(o.origin, file.key), ...(file.width ? { width: file.width, height: file.height } : {}),
     ...Object.fromEntries(tc.fields.filter((f) => !["file", "richtext", "reference"].includes(f.type) && t.data[f.key] != null).map((f) => [f.key, t.data[f.key]])),
   });
-  const ref = (id: string) => {
+  const ref = (id: string, embed = false) => {
     const t = got(id), tc = t && ctx.collections.get(t.collection), ff = tc && fileFieldOf(tc), file = ff && (t!.data[ff.key] as FileValue | undefined);
     if (!t || !tc) return null; // not published
+    if (embed && !file) return shape(v.byId.get(rid(id))!, v, { ...o, keys: undefined, full: false, include: undefined }); // the whole entry, one level deep
     return file ? media(t, tc, file) : { collection: t.collection, slug: t.slug, title: entryLabel(tc.fields, t.data, t.slug, v.cols.find((c) => c.key === t.collection)?.titleField), ...(urlOf(t) ? { url: urlOf(t) } : {}) };
   };
   // the dates the published file would carry are merged into data on the way in; they belong beside it, not in it
@@ -78,7 +80,7 @@ function shape(r: Row, v: Loaded, o: Opts) {
       const linked = resolveLinks(val as never, (id) => urlOf(got(id)));
       out[f.key] = o.json ? resolveDoc(linked, image, ctx.blocks) : toMarkdown(linked, image, { mdx: col.format === "mdx", blocks: ctx.blocks, imageComponent: f.imageComponent }).trimEnd();
     } else if (f.type === "file") { const file = val as FileValue; out[f.key] = { url: fileUrl(o.origin, file.key), name: file.name, ...(file.width ? { width: file.width, height: file.height } : {}) }; }
-    else if (f.type === "reference") out[f.key] = Array.isArray(val) ? val.map((x) => ref(x as string)).filter(Boolean) : ref(val as string);
+    else if (f.type === "reference") { const embed = !!o.include?.has(f.key); out[f.key] = Array.isArray(val) ? val.map((x) => ref(x as string, embed)).filter(Boolean) : ref(val as string, embed); }
     else out[f.key] = val;
   }
   if (col.stats) for (const k of ["wordCount", "readingTime"]) if (data[k] != null) out[k] = data[k];
@@ -101,9 +103,17 @@ function inLocale(rows: Row[], v: Loaded, locale: string | null) {
   return rows.filter((r) => r.locale === (locale || langs.default));
 }
 
-function list(v: Loaded, key: string, q: URLSearchParams, o: Opts) {
+/** ?include=author,related: reference fields to give as whole entries instead of a short summary. */
+function withInclude(col: Visible["cols"][number], q: URLSearchParams, o: Opts): Opts {
+  const asked = (q.get("include") ?? "").split(",").map((s) => s.trim()).filter(Boolean), refs = col.fields.filter((f) => f.type === "reference").map((f) => f.key);
+  for (const k of asked) if (!refs.includes(k)) throw new Problem(400, `Can't include "${k}"${refs.length ? `. Use a link field: ${refs.join(", ")}.` : `: ${col.key} has no link fields.`}`);
+  return asked.length ? { ...o, include: new Set(asked) } : o;
+}
+
+function list(v: Loaded, key: string, q: URLSearchParams, o0: Opts) {
   const col = v.cols.find((c) => c.key === key);
   if (!col) throw new Problem(404, `No collection "${key}".`);
+  const o = withInclude(col, q, o0);
   let rows = inLocale(v.byCollection.get(key) ?? [], v, q.get("locale"));
   const value = (r: Row, k: string): unknown => {
     if (k === "title") return entryLabel(col.fields, r.data, r.slug, col.titleField).toLowerCase();
@@ -161,8 +171,10 @@ function search(v: Loaded, q: URLSearchParams, o: Opts) {
   return { total: hits.length, items: hits.slice(0, limit).map(({ row, snippet }) => { const e = shape(row, v, { ...o, keys: new Set() }); return { collection: e.collection, slug: e.slug, ...(e.locale ? { locale: e.locale } : {}), title: e.title, ...(e.url ? { url: e.url } : {}), snippet }; }) };
 }
 
-function one(v: Loaded, key: string, slug: string, q: URLSearchParams, o: Opts) {
-  if (!v.cols.some((c) => c.key === key)) throw new Problem(404, `No collection "${key}".`);
+function one(v: Loaded, key: string, slug: string, q: URLSearchParams, o0: Opts) {
+  const col = v.cols.find((c) => c.key === key);
+  if (!col) throw new Problem(404, `No collection "${key}".`);
+  const o = withInclude(col, q, o0);
   const r = inLocale(v.byCollection.get(key) ?? [], v, q.get("locale")).find((x) => x.slug === slug);
   if (!r) throw new Problem(404, "No such entry.");
   const others = v.ctx.locales ? v.rows.filter((x) => x.group === r.group && x.id !== r.id) : [];
