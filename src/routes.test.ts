@@ -968,6 +968,7 @@ test("language model use is counted per person from what the provider reports, o
 
 test("webhooks: owners add them, publishing calls the ones that want it (signed), a broken one is a notification and never blocks", async () => {
   const { call, member, id, db, tick } = await setup(), real = globalThis.fetch, got: { url: string; sig: string | null; body: any }[] = [];
+  const flush = () => new Promise((r) => setTimeout(r, 30)); // a change sends its webhooks right after the response, in the background
   let status = 200;
   globalThis.fetch = (async (u: string, o: RequestInit) => { got.push({ url: String(u), sig: new Headers(o.headers).get("x-cosy-signature"), body: JSON.parse(String(o.body)) }); return new Response("ok", { status }); }) as never;
   try {
@@ -978,25 +979,24 @@ test("webhooks: owners add them, publishing calls the ones that want it (signed)
     assert.deepEqual([a.host, a.signed, JSON.stringify((await call("GET", "/settings/webhooks")).body).includes("secret-path")], ["hooks.example.com", true, false], "the address stays hidden");
     const due = () => db.prepare("update webhook_log set nextAt = 1 where status = 'retrying'").run();
     await call("POST", `/entries/${id}/publish`);
-    assert.equal(got.length, 0, "the change only queues the delivery");
-    await tick();
+    await flush(); await tick();
     assert.deepEqual([got.length, got[0].url, got[0].body.event, got[0].body.entry.slug, got[0].sig?.startsWith("sha256=")], [1, "https://hooks.example.com/secret-path", "entry.publish", "hello", true]);
     const { sign } = await import("./webhooks.ts"); assert.equal(got[0].sig, await sign("s3", JSON.stringify(got[0].body)).catch(() => ""), "the signature matches the body");
     status = 500;
     assert.equal((await call("POST", `/entries/${id}/unpublish`)).status, 200, "a failing hook doesn't stop the change");
-    due(); await tick();
+    await flush();
     const log = async () => (await call("GET", `/settings/webhooks/${a.id}/log`)).body as { status: string; attempts: number; event: string }[];
     assert.deepEqual([(await log())[0].status, (await log())[0].attempts], ["retrying", 1], "a failure is kept to try again");
     assert.equal((await call("GET", "/notifications")).body.items.some((n: { kind: string }) => n.kind === "webhook"), false, "no alarm yet");
-    due(); await tick(); assert.deepEqual([(await log())[0].status, (await log())[0].attempts], ["retrying", 2]);
+    due(); await tick(); assert.deepEqual([(await log())[0].status, (await log())[0].attempts], ["retrying", 2], "the minute job tries again");
     status = 200; due(); await tick(); assert.deepEqual([(await log())[0].status, (await log())[0].attempts], ["ok", 3], "it got through on a later try");
-    await call("POST", `/entries/${id}/publish`); status = 500; await call("POST", `/entries/${id}/unpublish`);
-    for (let i = 0; i < 3; i++) { due(); await tick(); }
+    await call("POST", `/entries/${id}/publish`); await flush(); status = 500; await call("POST", `/entries/${id}/unpublish`); await flush();
+    for (let i = 0; i < 2; i++) { due(); await tick(); }
     assert.equal((await log())[0].status, "failed");
     assert.equal((await call("GET", "/notifications")).body.items.some((n: { kind: string }) => n.kind === "webhook"), true, "after the last try it is a notification");
     assert.equal((await call("POST", `/settings/webhooks/${a.id}/test`)).body.ok, false);
     // Send now: a waiting delivery goes out at once, without waiting for its time; only the owner may.
-    await call("POST", `/entries/${id}/publish`); status = 500; await call("POST", `/entries/${id}/unpublish`); await tick(); // queued, then one failed try that waits a minute
+    await call("POST", `/entries/${id}/publish`); status = 500; await call("POST", `/entries/${id}/unpublish`); await flush(); // each had one failed try, and waits a minute for the next
     status = 200; const before = got.length;
     assert.equal((await call("POST", `/settings/webhooks/${a.id}/send-now`, {}, member)).status, 403);
     assert.equal((await call("POST", `/settings/webhooks/${a.id}/send-now`)).body.sent, 2); // the publish and the unpublish
@@ -1168,6 +1168,7 @@ test("a file of more than 300 entries imports in batches, one after another", as
 
 test("a webhook can send its own message: a JSON template, values made safe, checked when saved, signed as sent", async () => {
   const { call, id, tick } = await setup(), real = globalThis.fetch, got: { body: string; sig: string | null }[] = [];
+  const flush = () => new Promise((r) => setTimeout(r, 30));
   globalThis.fetch = (async (_u: string, o: RequestInit) => { got.push({ body: String(o.body), sig: new Headers(o.headers).get("x-cosy-signature") }); return new Response("ok"); }) as never;
   try {
     const url = "https://hooks.example.com/slack";
@@ -1175,8 +1176,8 @@ test("a webhook can send its own message: a JSON template, values made safe, che
       assert.equal((await call("POST", "/settings/webhooks", { url, events: ["entry.publish"], body: bad })).status, 400, bad);
     const a = (await call("POST", "/settings/webhooks", { url, secret: "s3", events: ["entry.publish"], body: '{"text": "${label|upper} was ${event} by ${by}"}' })).body;
     assert.equal(a.body, '{"text": "${label|upper} was ${event} by ${by}"}');
-    await call("POST", `/entries/${id}/publish`); await tick();
-    assert.equal(got.length, 1);
+    await call("POST", `/entries/${id}/publish`); await flush();
+    assert.equal(got.length, 1, "sent right after the publish");
     assert.deepEqual(JSON.parse(got[0].body), { text: "HELLO was entry.publish by owner@example.com" });
     const { sign } = await import("./webhooks.ts"); assert.equal(got[0].sig, await sign("s3", got[0].body), "the signature is of the message as sent");
     // A quote or newline in a title can't break the JSON.
@@ -1185,7 +1186,7 @@ test("a webhook can send its own message: a JSON template, values made safe, che
     assert.equal(JSON.parse(got[1].body).t, 'He said "hi"\nbye', "quotes and newlines are escaped, so the JSON stays valid");
     assert.equal((await call("PUT", `/settings/webhooks/${a.id}`, { body: "{broken" })).status, 400);
     assert.equal((await call("PUT", `/settings/webhooks/${a.id}`, { body: "" })).body.body, "", "empty goes back to the standard message");
-    await call("POST", `/entries/${id}/unpublish`); await call("POST", `/entries/${id}/publish`); await tick();
+    await call("POST", `/entries/${id}/unpublish`); await call("POST", `/entries/${id}/publish`); await flush();
     assert.equal(JSON.parse(got[got.length - 1].body).event, "entry.publish", "the standard message again");
   } finally { globalThis.fetch = real; }
 });

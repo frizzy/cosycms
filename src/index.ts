@@ -73,6 +73,8 @@ const log = async (c: { env: Env["Bindings"]; get(k: "user"): Env["Variables"]["
   if (AFFECTS_SITE.has(e.action)) await autoDeploy(c);
   return id;
 };
+// Sends the queued webhooks right after the response instead of at the next minute. Without a request context (tests) nothing runs; the minute job does it.
+const soon = (c: object) => (run: () => Promise<unknown>) => { try { (c as unknown as { executionCtx: ExecutionContext }).executionCtx.waitUntil(run().catch(() => {})); } catch { /* no request context */ } };
 async function autoDeploy(c: { env: Env["Bindings"] }) {
   await queueAutoDeploy(c.env).catch(() => {});
   // Don't wait for the next minute's tick: look again just after the wait ends (a later change moves the time, and its own look finds it due).
@@ -814,7 +816,7 @@ async function publishRow(c: { env: Env["Bindings"] }, row: Row, who: { email: s
   await indexEntry(c, res); // the published version counts as a use of what it points at
   const label = await labelOf(c, res);
   await logActivity(c.env.DB, who, { action: "entry.publish", collection: res.collection, entryId: res.id, label, detail: (row.live ? "changes" : "first time") + via });
-  await emit(c.env.DB, c.env, "entry.publish", { id: res.id, collection: res.collection, slug: res.slug, label }, who.email);
+  await emit(c.env.DB, c.env, "entry.publish", { id: res.id, collection: res.collection, slug: res.slug, label }, who.email, soon(c));
   if (via !== " (scheduled)") await autoDeploy(c); // a scheduled publish deploys by itself
   return { res };
 }
@@ -847,7 +849,7 @@ async function unpublishRow(c: Ctx, id: string) {
   if (res.publishAt && res.publishAt <= new Date()) { await db(c).update(entries).set({ publishAt: null }).where(eq(entries.id, id)); res.publishAt = null; }
   const label = await labelOf(c, res);
   await log(c, { action: "entry.unpublish", collection: res.collection, entryId: res.id, label });
-  await emit(c.env.DB, c.env, "entry.unpublish", { id: res.id, collection: res.collection, slug: res.slug, label }, c.get("user").email);
+  await emit(c.env.DB, c.env, "entry.unpublish", { id: res.id, collection: res.collection, slug: res.slug, label }, c.get("user").email, soon(c));
   await syncSchedule(c, res); // a draft with a future go-live time is scheduled again
   await indexEntry(c, res);
   return res;
@@ -1034,7 +1036,7 @@ async function deleteRow(c: Ctx, row: Row): Promise<string | null> {
   await db(c).delete(schedule).where(eq(schedule.ref, row.id));
   await unindex(c.env.DB, row.id);
   const gone = await labelOf(c, row);
-  await emit(c.env.DB, c.env, "entry.delete", { id: row.id, collection: row.collection, slug: row.slug, label: gone }, c.get("user").email);
+  await emit(c.env.DB, c.env, "entry.delete", { id: row.id, collection: row.collection, slug: row.slug, label: gone }, c.get("user").email, soon(c));
   await log(c, { action: "entry.delete", collection: row.collection, entryId: row.id, label: gone, before: { slug: row.slug, data: row.data, locale: row.locale, group: row.translationGroup } });
   return null;
 }

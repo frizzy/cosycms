@@ -6,7 +6,8 @@ import { notify } from "./notifications.ts";
 import { fillTemplate, templateError } from "./template.ts";
 
 // Webhooks: a web address that is told when something is published, taken off the site or deleted. The list (addresses can carry secrets, like a Slack one) is stored encrypted.
-// A change only queues its deliveries (so a slow or dead address never holds up publishing, even in a bulk publish); the every-minute job sends them, in parallel, waiting up to 4 seconds each.
+// A change only queues its deliveries (so a slow or dead address never holds up publishing, even in a bulk publish) and has them sent right after the response, in parallel, waiting up to 4 seconds each;
+// the every-minute job sends any that are left (a send cut short, a scheduled change) and tries the failed ones again. shortcut: a send and the minute job can overlap and, rarely, send the same delivery twice; receivers should cope with a repeat (the log id isn't in the message yet).
 // A failure is tried again after 1 and 5 minutes, then it is a notification.
 export const EVENTS = ["entry.publish", "entry.unpublish", "entry.delete"] as const;
 export type HookEvent = (typeof EVENTS)[number];
@@ -63,11 +64,12 @@ const KEEP = 30, DAYS = 14; // deliveries kept per hook, and how long
 const failNote = (d1: D1Database, h: { id: string; url: string }, event: string, why: string, tries: number) =>
   notify(d1, { kind: "webhook", ref: h.id, level: "error", title: `Webhook to ${new URL(h.url).host} failed`, body: `Sending “${event}” ${why}, even after ${tries} tries. Check the address in Settings > Webhooks.`, link: "#/settings/webhooks" });
 
-/** Queues a delivery for every hook that wants this event; retryHooks (the every-minute job) sends them and tries again on failure. Never throws: a broken hook must not break publishing. */
-export async function emit(d1: D1Database, env: Env, event: HookEvent, entry: { id: string; collection: string; slug: string; label: string }, by: string) {
+/** Queues a delivery for every hook that wants this event, then (when `after` is given) has it sent at once, after the response; retryHooks (the every-minute job) is the safety net that tries again on failure. Never throws: a broken hook must not break publishing. */
+export async function emit(d1: D1Database, env: Env, event: HookEvent, entry: { id: string; collection: string; slug: string; label: string }, by: string, after?: (run: () => Promise<unknown>) => void) {
   try {
     const hooks = (await loadHooks(d1, env)).filter((h) => h.events.includes(event)), db = drizzle(d1), at = new Date();
     for (const h of hooks) await db.insert(webhookLog).values({ id: crypto.randomUUID(), hookId: h.id, host: new URL(h.url).host, event, at, body: JSON.stringify({ event, at: at.toISOString(), by, entry }), status: "retrying", error: null, attempts: 0, nextAt: at });
+    if (hooks.length) after?.(() => retryHooks(d1, env));
   } catch { /* webhooks are a nicety */ }
 }
 
