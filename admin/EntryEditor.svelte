@@ -9,6 +9,7 @@
   import ClockIcon from "./ClockIcon.svelte";
   import ChangeDialog, { type ChangeView } from "./ChangeDialog.svelte";
   import { fieldChanges, type Change } from "../src/diff";
+  import ReviewPanel from "./ReviewPanel.svelte";
   import { entryLabel, fileFieldOf, slugify, type Field } from "../src/fields";
   import { remember } from "./recent";
   import { store, refreshCounts } from "./store.svelte";
@@ -414,6 +415,7 @@
       {/if}
     </div>
   {/if}
+  {#if id}<ReviewPanel {id} />{/if}
   <form onsubmit={save} use:saveShortcut>
     <div class="field">Slug
       <div class="inline">

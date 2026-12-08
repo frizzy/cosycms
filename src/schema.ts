@@ -147,6 +147,7 @@ export const notifications = sqliteTable("notifications", {
   body: text(),
   link: text(),            // an https address, or an admin route like #/posts/<id>
   readAt: integer({ mode: "timestamp_ms" }),
+  forEmail: text(),        // set: only that person sees it (a review request); null: everyone does
 }, (t) => [uniqueIndex("notifications_ref").on(t.kind, t.ref), index("notifications_at").on(t.at)]);
 
 // Addresses a published entry used to have; the delivery API redirects them to where the entry is now.
@@ -166,3 +167,12 @@ export const aiUsage = sqliteTable("ai_usage", {
   day: text().notNull(), email: text().notNull(), connection: text().notNull(), model: text().notNull(),
   calls: integer().notNull().default(0), tokensIn: integer().notNull().default(0), tokensOut: integer().notNull().default(0),
 }, (t) => [primaryKey({ columns: [t.day, t.email, t.connection, t.model] })]);
+
+// A request for someone to look at an entry before it goes live. One open request per entry; it is removed when answered or withdrawn.
+export const reviews = sqliteTable("reviews", {
+  entryId: text().primaryKey(),
+  requestedBy: text().notNull(), // email
+  reviewer: text(),              // email; null = any owner
+  note: text(),
+  at: integer({ mode: "timestamp_ms" }).notNull(),
+});

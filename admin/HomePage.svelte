@@ -8,6 +8,8 @@
   import ClockIcon from "./ClockIcon.svelte";
 
   let q = $state(""), hits = $state<Hit[]>([]), total = $state(0), recent = $state<Entry[]>([]), loading = $state(true), error = $state(""), input = $state<HTMLInputElement>();
+  let toReview = $state<Awaited<ReturnType<typeof api.reviews>>>([]);
+  $effect(() => { api.reviews().then((r) => (toReview = r), () => {}); });
   let queued = $state<Awaited<ReturnType<typeof api.schedule>>>([]);
   const owner = $derived(store.me?.role === "owner");
   const col = (e: Entry) => store.collections.find((c) => c.key === e.collection) as Collection | undefined;
@@ -58,6 +60,12 @@
 {:else if loading}<div class="stack" aria-busy="true" aria-label="Loading"><div class="skel" style="height:44px"></div><div class="skel" style="height:44px"></div></div>
 {:else}
   {#if owner && store.setup && !store.setup.complete && !store.setup.hidden}<SetupChecklist card />{/if}
+  {#if toReview.length}
+    <section class="hits-group">
+      <h2>Waiting for your review</h2>
+      <ul class="hits">{#each toReview as r (r.id)}<li><a href="#/{r.collection}/{r.id}"><span class="grow"><span class="title">{r.label}</span>{#if r.note}<span class="snip">“{r.note}”</span>{/if}</span><span class="meta">Asked by {r.requestedByName} · {when(r.at)}</span></a></li>{/each}</ul>
+    </section>
+  {/if}
   {#if queued.length}
     <section class="hits-group">
       <h2>Scheduled</h2>

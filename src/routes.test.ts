@@ -975,3 +975,24 @@ test("webhooks: owners add them, publishing calls the ones that want it (signed)
     assert.equal((await call("DELETE", `/settings/webhooks/${a.id}`)).status, 204);
   } finally { globalThis.fetch = real; }
 });
+
+test("review requests: asked person sees and answers it, the answer goes back to the asker, others see neither", async () => {
+  const { call, member, owner, id } = await setup();
+  const mine = async (who: string) => (await call("GET", "/notifications", undefined, who)).body as { items: { kind: string; title: string; body: string | null }[]; unread: number };
+  assert.equal((await call("POST", `/entries/${id}/review`, { to: "member@example.com" }, member)).status, 400, "not yourself");
+  assert.equal((await call("POST", `/entries/${id}/review`, { note: "Is the tone right?" }, member)).status, 201, "no name: any owner");
+  assert.equal((await mine(owner)).items.filter((n) => n.kind === "review").length, 1); assert.equal((await mine(owner)).unread, 1);
+  assert.equal((await mine(member)).items.length, 0, "the asker doesn't get their own request");
+  assert.deepEqual(((await call("GET", "/reviews")).body as { id: string }[]).map((r) => r.id), [id], "it waits for the owner");
+  assert.deepEqual((await call("GET", "/reviews", undefined, member)).body, []);
+  assert.equal((await call("GET", `/entries/${id}/review`, undefined, member)).body.note, "Is the tone right?");
+  assert.equal((await call("POST", `/entries/${id}/review/answer`, { outcome: "changes" })).status, 400, "changes need a note");
+  assert.equal((await call("POST", `/entries/${id}/review/answer`, { outcome: "changes", note: "Warmer, please." })).status, 204);
+  const back = await mine(member);
+  assert.equal(back.items.length, 1); assert.match(back.items[0].title, /wants changes/); assert.equal(back.items[0].body, "Warmer, please.");
+  assert.equal((await call("GET", `/entries/${id}/review`)).body, null, "answered: closed");
+  await call("POST", `/entries/${id}/review`, {}, member);
+  assert.equal((await call("POST", `/entries/${id}/review/answer`, { outcome: "approved" }, member)).status, 403, "a member can't answer one meant for owners");
+  await call("DELETE", `/entries/${id}/review`, undefined, member);
+  assert.equal((await call("GET", `/entries/${id}/review`)).body, null, "withdrawn");
+});

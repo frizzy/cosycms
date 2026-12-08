@@ -3,7 +3,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { getTableColumns } from "drizzle-orm";
 import { and, asc, count, desc, eq, gt, gte, inArray, lt, isNull, like, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { activity, blocks, collections, entries, notifications, schedule, settings, slugHistory, templates, users } from "./schema.ts";
+import { activity, blocks, collections, entries, notifications, reviews, schedule, settings, slugHistory, templates, users } from "./schema.ts";
 import { AVATAR_IDS } from "./avatars.ts";
 import { notify, successWanted } from "./notifications.ts";
 import { unitsOf } from "./casing.ts";
@@ -969,6 +969,7 @@ async function deleteRow(c: Ctx, row: Row): Promise<string | null> {
   if (users.length) return `Still used by ${users.join(", ")}. Remove it there first.`;
   await db(c).delete(entries).where(eq(entries.id, row.id));
   await db(c).delete(slugHistory).where(eq(slugHistory.entryId, row.id));
+  await db(c).delete(reviews).where(eq(reviews.entryId, row.id));
   await db(c).delete(schedule).where(eq(schedule.ref, row.id));
   await unindex(c.env.DB, row.id);
   const gone = await labelOf(c, row);
@@ -1361,14 +1362,71 @@ app.get("/ci", humanOnly, async (c) => {
 });
 
 // Notifications: newest first, with how many are unread. Dismissing deletes; reading keeps them in the list.
+// Notifications are shared, except those with a forEmail (a review request, an answer to one): only that person sees them.
+const mine = (c: Ctx) => or(isNull(notifications.forEmail), eq(notifications.forEmail, c.get("user").email));
 app.get("/notifications", humanOnly, async (c) => {
-  const items = await db(c).select().from(notifications).orderBy(desc(notifications.at)).limit(100);
-  const [{ n }] = await db(c).select({ n: count() }).from(notifications).where(isNull(notifications.readAt));
+  const items = await db(c).select().from(notifications).where(mine(c)).orderBy(desc(notifications.at)).limit(100);
+  const [{ n }] = await db(c).select({ n: count() }).from(notifications).where(and(isNull(notifications.readAt), mine(c)));
   return c.json({ items, unread: n });
 });
-app.post("/notifications/read", humanOnly, async (c) => { await db(c).update(notifications).set({ readAt: new Date() }).where(isNull(notifications.readAt)); return c.body(null, 204); });
-app.post("/notifications/:id/read", humanOnly, async (c) => { await db(c).update(notifications).set({ readAt: new Date() }).where(eq(notifications.id, c.req.param("id"))); return c.body(null, 204); });
-app.delete("/notifications/:id", humanOnly, async (c) => { await db(c).delete(notifications).where(eq(notifications.id, c.req.param("id"))); return c.body(null, 204); });
+app.post("/notifications/read", humanOnly, async (c) => { await db(c).update(notifications).set({ readAt: new Date() }).where(and(isNull(notifications.readAt), mine(c))); return c.body(null, 204); });
+app.post("/notifications/:id/read", humanOnly, async (c) => { await db(c).update(notifications).set({ readAt: new Date() }).where(and(eq(notifications.id, c.req.param("id")), mine(c))); return c.body(null, 204); });
+app.delete("/notifications/:id", humanOnly, async (c) => { await db(c).delete(notifications).where(and(eq(notifications.id, c.req.param("id")), mine(c))); return c.body(null, 204); });
+
+// Review requests: someone asks a person (or any owner) to look at an entry; the answer, approved or changes wanted, comes back to them as a notification. Nothing is blocked either way.
+const nameOf = async (c: Ctx, email: string) => { const [u] = await db(c).select({ name: users.name }).from(users).where(eq(users.email, email)); return u?.name || email; };
+const reviewView = async (c: Ctx, r: typeof reviews.$inferSelect) => ({ requestedBy: r.requestedBy, requestedByName: await nameOf(c, r.requestedBy), reviewer: r.reviewer, reviewerName: r.reviewer ? await nameOf(c, r.reviewer) : null, note: r.note, at: r.at.toISOString() });
+const owners = async (c: Ctx) => (await db(c).select({ email: users.email }).from(users).where(eq(users.role, "owner"))).map((u) => u.email);
+app.get("/entries/:id/review", humanOnly, async (c) => {
+  const [r] = await db(c).select().from(reviews).where(eq(reviews.entryId, c.req.param("id")));
+  return c.json(r ? await reviewView(c, r) : null);
+});
+app.post("/entries/:id/review", humanOnly, async (c) => {
+  const b = z.object({ to: z.email().transform((e) => e.toLowerCase()).optional(), note: z.string().trim().max(1000).optional() }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: "Pick a person, and keep the note under 1000 characters." }, 400);
+  const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id"))), me = c.get("user").email;
+  if (!row) return c.json({ error: "not found" }, 404);
+  if (b.data.to && (b.data.to === me || !(await db(c).select().from(users).where(eq(users.email, b.data.to)))[0])) return c.json({ error: "Pick someone else who has an account here." }, 400);
+  const to = b.data.to ? [b.data.to] : (await owners(c)).filter((e) => e !== me);
+  if (!to.length) return c.json({ error: "There is nobody else to ask." }, 400);
+  const at = new Date(), label = await labelOf(c, row), who = await nameOf(c, me);
+  await db(c).insert(reviews).values({ entryId: row.id, requestedBy: me, reviewer: b.data.to ?? null, note: b.data.note || null, at }).onConflictDoUpdate({ target: reviews.entryId, set: { requestedBy: me, reviewer: b.data.to ?? null, note: b.data.note || null, at } });
+  for (const email of to) await notify(c.env.DB, { kind: "review", ref: `${row.id}:${email}`, level: "info", title: `${who} asked for a review: ${label}`, body: b.data.note, link: `#/${row.collection}/${row.id}`, forEmail: email });
+  await logActivity(c.env.DB, { email: me, via: c.get("user").via }, { action: "review.request", collection: row.collection, entryId: row.id, label, detail: b.data.to ? `to ${b.data.to}` : "to any owner" });
+  return c.json(await reviewView(c, { entryId: row.id, requestedBy: me, reviewer: b.data.to ?? null, note: b.data.note || null, at }), 201);
+});
+// The person asked (any owner when nobody in particular was) answers; an owner can always answer. The requester gets a notification either way.
+app.post("/entries/:id/review/answer", humanOnly, async (c) => {
+  const b = z.object({ outcome: z.enum(["approved", "changes"]), note: z.string().trim().max(1000).optional() }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: "bad request" }, 400);
+  const id = c.req.param("id"), me = c.get("user").email, [r] = await db(c).select().from(reviews).where(eq(reviews.entryId, id));
+  if (!r) return c.json({ error: "There is no open review request on this entry." }, 404);
+  const isOwner = c.get("user").role === "owner";
+  if (!(r.reviewer === me || isOwner)) return c.json({ error: "This request is for someone else." }, 403);
+  if (b.data.outcome === "changes" && !b.data.note) return c.json({ error: "Say what needs changing." }, 400);
+  const [row] = await db(c).select().from(entries).where(eq(entries.id, id));
+  await db(c).delete(reviews).where(eq(reviews.entryId, id));
+  if (row) {
+    const label = await labelOf(c, row), who = await nameOf(c, me);
+    await notify(c.env.DB, { kind: "review-answer", ref: `${id}:${Date.now()}`, level: b.data.outcome === "approved" ? "success" : "info", title: b.data.outcome === "approved" ? `${who} approved: ${label}` : `${who} wants changes: ${label}`, body: b.data.note, link: `#/${row.collection}/${id}`, forEmail: r.requestedBy });
+    await logActivity(c.env.DB, { email: me, via: c.get("user").via }, { action: b.data.outcome === "approved" ? "review.approve" : "review.changes", collection: row.collection, entryId: id, label });
+  }
+  return c.body(null, 204);
+});
+app.delete("/entries/:id/review", humanOnly, async (c) => {
+  const [r] = await db(c).select().from(reviews).where(eq(reviews.entryId, c.req.param("id")));
+  if (!r) return c.body(null, 204);
+  if (r.requestedBy !== c.get("user").email && c.get("user").role !== "owner") return c.json({ error: "Only who asked, or an owner, can withdraw it." }, 403);
+  await db(c).delete(reviews).where(eq(reviews.entryId, r.entryId));
+  return c.body(null, 204);
+});
+// Requests waiting for this person (named, or any owner when it is an owner).
+app.get("/reviews", humanOnly, async (c) => {
+  const me = c.get("user").email, owner = c.get("user").role === "owner";
+  const list = (await db(c).select().from(reviews).orderBy(desc(reviews.at))).filter((r) => r.requestedBy !== me && (r.reviewer === me || (!r.reviewer && owner)));
+  const rows = await Promise.all(list.map(async (r) => { const [e] = await db(c).select().from(entries).where(eq(entries.id, r.entryId)); return e ? { id: e.id, collection: e.collection, label: await labelOf(c, e), ...(await reviewView(c, r)) } : null; }));
+  return c.json(rows.filter(Boolean));
+});
 app.get("/settings/notifications", humanOnly, async (c) => c.json({ success: await successWanted(c.env.DB) }));
 app.put("/settings/notifications", ownerOnly, async (c) => {
   const { success } = z.object({ success: z.boolean() }).parse(await c.req.json());
