@@ -27,7 +27,7 @@
     try { log = await api.webhookLog(h.id); } catch (e) { error = (e as Error).message; }
   }
   const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-  const state = (d: (typeof log)[number]) => (d.status === "ok" ? "Delivered" : d.status === "retrying" ? `Failed, trying again (try ${d.attempts} of 3)` : "Failed after 3 tries");
+  const outcome = (d: (typeof log)[number]) => (d.status === "ok" ? "Delivered" : d.status === "retrying" ? `Failed, trying again (try ${d.attempts} of 3)` : "Failed after 3 tries");
   async function test(h: Webhook) {
     testing = h.id;
     try { const r = await api.testWebhook(h.id); toast(r.ok ? `${h.host} answered` : `${h.host}: ${r.error}`, r.ok ? "ok" : "error"); } catch (e) { error = (e as Error).message; }
@@ -48,7 +48,7 @@
           <button type="button" class="ghost" onclick={() => remove(h)}>Remove</button></li>
         {#if shown === h.id}
           <li class="deliveries">{#if !log.length}<span class="muted">Nothing sent yet.</span>
-            {:else}<ul>{#each log as d (d.id)}<li class:bad={d.status !== "ok"}><span class="muted">{when(d.at)}</span> {labelOf(d.event)} <strong>{state(d)}</strong>{#if d.error && d.status !== "ok"} <span class="muted">({d.error})</span>{/if}</li>{/each}</ul>{/if}</li>
+            {:else}<ul>{#each log as d (d.id)}<li class:bad={d.status !== "ok"}><span class="muted">{when(d.at)}</span> {labelOf(d.event)} <strong>{outcome(d)}</strong>{#if d.error && d.status !== "ok"} <span class="muted">({d.error})</span>{/if}</li>{/each}</ul>{/if}</li>
         {/if}
       {/each}
     </ul>
