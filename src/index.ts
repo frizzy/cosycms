@@ -22,7 +22,7 @@ import { weakAlt } from "./alt.ts";
 import { Destination, getPassword, getPubkey, getTest, jobScript, loadDest, publicView, saveDest, setPubkey, setTest } from "./backup.ts";
 import { replaceIn } from "./replace.ts";
 import { translatableHash } from "./translatable.ts";
-import { contentHealth } from "./health.ts";
+import { CHECKS, contentHealth, loadDismissed, loadHealthCfg, saveDismissed, saveHealthCfg } from "./health.ts";
 import { docBlockNames, docImageIds, docLinkIds, fillPictures } from "./markdown.ts";
 import { sha256 } from "./plan.ts";
 import { contentResponse, createToken, listTokens, revokeToken } from "./content.ts";
@@ -578,7 +578,7 @@ app.put("/entries/:id", async (c) => {
 });
 
 // Find and replace over drafts. Preview lists what would change; apply redoes the search for the chosen entries, saves each as a normal draft edit (in Activity, so it can be undone) and returns the activity ids.
-const ReplaceIn = z.object({ find: z.string().min(1).max(200), replace: z.string().max(1000), matchCase: z.boolean().default(false), wholeWord: z.boolean().default(false), collections: z.array(z.string().max(100)).max(200).optional(), ids: z.array(z.string().max(100)).max(5000).optional() });
+const ReplaceIn = z.object({ find: z.string().min(1).max(200), replace: z.string().max(1000), matchCase: z.boolean().default(false), wholeWord: z.boolean().default(false), keepCase: z.boolean().default(false), collections: z.array(z.string().max(100)).max(200).optional(), ids: z.array(z.string().max(100)).max(5000).optional() });
 const PREVIEW_ENTRIES = 200;
 app.post("/replace/preview", ownerOnly, async (c) => {
   const b = ReplaceIn.safeParse(await c.req.json().catch(() => null));
@@ -618,7 +618,26 @@ app.post("/replace/apply", ownerOnly, humanOnly, async (c) => {
 // Things in the content worth a look (see health.ts).
 app.get("/health", async (c) => {
   const [rows, cols, jobs] = await Promise.all([db(c).select().from(entries), db(c).select().from(collections), db(c).select().from(schedule).where(and(inArray(schedule.kind, ["entry.publish", "entry.unpublish"]), eq(schedule.status, "failed")))]);
-  return c.json(contentHealth({ rows, cols, behind: await behindOf(c, rows.map((e) => e.id)), failed: new Map(jobs.map((j) => [j.ref, j.error ?? ""])) }));
+  return c.json(contentHealth({ rows, cols, behind: await behindOf(c, rows.map((e) => e.id)), failed: new Map(jobs.map((j) => [j.ref, j.error ?? ""])), cfg: await loadHealthCfg(c.env.DB), dismissed: await loadDismissed(c.env.DB), showHidden: c.req.query("hidden") === "1" }));
+});
+app.get("/health/settings", async (c) => c.json(await loadHealthCfg(c.env.DB)));
+app.put("/health/settings", ownerOnly, async (c) => {
+  const day = z.number().int().min(1).max(3650);
+  const b = z.object({ editsDays: day, draftDays: day, oldDays: day, off: z.array(z.enum(CHECKS)) }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: "Days must be whole numbers from 1 to 3650." }, 400);
+  await saveHealthCfg(c.env.DB, b.data);
+  return c.json(b.data);
+});
+// "Fine as it is": hide an item until the entry is edited again.
+app.post("/health/dismiss", async (c) => {
+  const b = z.object({ check: z.enum(CHECKS), id: z.string(), undo: z.boolean().optional() }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: "bad request" }, 400);
+  const [row] = await db(c).select({ updatedAt: entries.updatedAt }).from(entries).where(eq(entries.id, b.data.id));
+  if (!row) return c.json({ error: "not found" }, 404);
+  const map = await loadDismissed(c.env.DB), key = `${b.data.check}:${b.data.id}`;
+  if (b.data.undo) delete map[key]; else map[key] = row.updatedAt.getTime();
+  await saveDismissed(c.env.DB, map);
+  return c.body(null, 204);
 });
 
 // Languages. The entries of one thing in each language share a translationGroup (its own id until it has a translation).

@@ -877,4 +877,10 @@ test("find and replace: preview, apply to chosen entries as drafts, undo from Ac
   assert.equal((await call("GET", `/entries/${id}`)).body.data.title, "Hello");
   const h = await call("GET", "/health");
   assert.deepEqual(h.body.map((c: { id: string }) => c.id), ["invalid", "failed", "behind", "edits", "draft", "old"]);
+  assert.equal((await call("PUT", "/health/settings", { editsDays: 30, draftDays: 0, oldDays: 365, off: [] })).status, 400);
+  assert.equal((await call("PUT", "/health/settings", { editsDays: 30, draftDays: 1, oldDays: 365, off: ["old"] }, member)).status, 403, "owners only");
+  assert.equal((await call("PUT", "/health/settings", { editsDays: 30, draftDays: 1, oldDays: 365, off: ["old"] })).status, 200);
+  assert.ok(!(await call("GET", "/health")).body.some((c: { id: string }) => c.id === "old"));
+  assert.equal((await call("POST", "/health/dismiss", { check: "draft", id: two })).status, 204);
+  assert.equal((await call("GET", "/health?hidden=1")).body.find((c: { id: string }) => c.id === "draft").hidden, 0, "not old enough to be listed");
 });

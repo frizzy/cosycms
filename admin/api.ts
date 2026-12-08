@@ -60,8 +60,9 @@ export type BackupDest = { type: "r2"; accountId: string; bucket: string; access
 export type BackupState = { dest: BackupDest | null; pubkey: string | null; hasPassword: boolean; test: { state: "pending" | "running" | "ok" | "failed"; at: string; detail?: string } | null };
 export type ContentToken = { id: string; label: string; channel: "live" | "preview"; at: string; key?: string; origins?: string[] };
 export type Channel = "live" | "preview"; // where a deploy goes: the live branch, or the preview branch
-export type ReplacePreview = { entries: { id: string; collection: string; collectionLabel: string; label: string; locale: string; published: boolean; count: number; hits: { field: string; label: string; pre: string; match: string; post: string }[] }[]; entryTotal: number; matches: number };
-export type HealthCheck = { id: string; title: string; hint: string; total: number; items: { id: string; collection: string; label: string; detail: string }[] };
+export type ReplacePreview = { entries: { id: string; collection: string; collectionLabel: string; label: string; locale: string; published: boolean; count: number; hits: { field: string; label: string; pre: string; match: string; repl: string; post: string }[] }[]; entryTotal: number; matches: number };
+export type HealthCheck = { id: string; title: string; hint: string; total: number; hidden: number; items: { id: string; collection: string; label: string; detail: string; dismissed?: true }[] };
+export type HealthCfg = { editsDays: number; draftDays: number; oldDays: number; off: string[] };
 export type LinkProblem = { id: string; collection: string; label: string; locale: string; where: "live" | "draft"; kind: "missing" | "draft" | "untranslated"; target: string; targetLabel: string | null; targetLocale?: string };
 export type Used = { id: string; collection: string; slug: string; title: string };
 export type Trashed = { id: string; at: string; actor: string; collection: string; label: string; entryId: string };
@@ -115,9 +116,12 @@ export const api = {
   connections: () => call<Connection[]>("/connections"),
   disconnect: (id: string) => call<void>(`/connections/${id}`, { method: "DELETE" }),
   logout: () => call<void>("/logout", { method: "POST" }),
-  replacePreview: (b: { find: string; replace: string; matchCase: boolean; wholeWord: boolean; collections: string[] }) => call<ReplacePreview>("/replace/preview", { method: "POST", body: JSON.stringify(b) }),
-  replaceApply: (b: { find: string; replace: string; matchCase: boolean; wholeWord: boolean; collections: string[]; ids: string[] }) => call<{ changed: number; matches: number; undo: string[]; skipped: { id: string; collection: string; label: string; error: string }[] }>("/replace/apply", { method: "POST", body: JSON.stringify(b) }),
-  health: () => call<HealthCheck[]>("/health"),
+  replacePreview: (b: { find: string; replace: string; matchCase: boolean; wholeWord: boolean; keepCase: boolean; collections: string[] }) => call<ReplacePreview>("/replace/preview", { method: "POST", body: JSON.stringify(b) }),
+  replaceApply: (b: { find: string; replace: string; matchCase: boolean; wholeWord: boolean; keepCase: boolean; collections: string[]; ids: string[] }) => call<{ changed: number; matches: number; undo: string[]; skipped: { id: string; collection: string; label: string; error: string }[] }>("/replace/apply", { method: "POST", body: JSON.stringify(b) }),
+  health: (hidden = false) => call<HealthCheck[]>(hidden ? "/health?hidden=1" : "/health"),
+  healthSettings: () => call<HealthCfg>("/health/settings"),
+  saveHealthSettings: (s: HealthCfg) => call<HealthCfg>("/health/settings", { method: "PUT", body: JSON.stringify(s) }),
+  healthDismiss: (check: string, id: string, undo = false) => call<void>("/health/dismiss", { method: "POST", body: JSON.stringify({ check, id, undo }) }),
   mediaHealth: () => call<MediaHealth>("/media-health"),
   directory: () => call<{ email: string; name: string | null; avatar: string | null }[]>("/directory"),
   saveProfile: (p: { name: string | null; avatar: string | null }) => call<Me>("/profile", { method: "PUT", body: JSON.stringify(p) }),

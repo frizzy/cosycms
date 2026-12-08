@@ -1,15 +1,29 @@
 <script lang="ts">
-  import { api, type HealthCheck } from "./api";
+  import { api, type HealthCfg, type HealthCheck } from "./api";
   import { store } from "./store.svelte";
+  import { toast } from "./toast.svelte";
 
   // Things in the content worth a look. Broken links and images have their own pages.
-  let checks = $state<HealthCheck[]>(), loading = $state(true), error = $state("");
+  let checks = $state<HealthCheck[]>(), loading = $state(true), error = $state(""), showHidden = $state(false), cfg = $state<HealthCfg>(), saving = $state(false);
+  const owner = $derived(store.me?.role === "owner");
   async function load() {
     loading = true; error = "";
-    try { checks = await api.health(); } catch (e) { error = (e as Error).message; }
+    try { checks = await api.health(showHidden); } catch (e) { error = (e as Error).message; }
     loading = false;
   }
   $effect(() => { load(); });
+  $effect(() => { if (owner) api.healthSettings().then((c) => (cfg = c), (e) => (error = e.message)); });
+  const hidden = $derived(checks?.reduce((n, c) => n + c.hidden, 0) ?? 0);
+  async function dismiss(check: string, id: string, undo = false) {
+    try { await api.healthDismiss(check, id, undo); await load(); if (!undo) toast("Marked as fine", "ok", { label: "Undo", run: () => dismiss(check, id, true) }); } catch (e) { error = (e as Error).message; }
+  }
+  async function saveCfg() {
+    if (!cfg) return; saving = true; error = "";
+    try { cfg = await api.saveHealthSettings($state.snapshot(cfg)); toast("Saved"); await load(); } catch (e) { error = (e as Error).message; }
+    saving = false;
+  }
+  const flip = (id: string) => { if (cfg) cfg.off = cfg.off.includes(id) ? cfg.off.filter((x) => x !== id) : [...cfg.off, id]; };
+  const NAMES: Record<string, string> = { invalid: "Doesn't match the fields", failed: "Scheduled change failed", behind: "Translation may be out of date", edits: "Changes never published", draft: "Old drafts", old: "Content not touched for a long time" };
   const total = $derived(checks?.reduce((n, c) => n + c.total, 0) ?? 0);
   const col = (k: string) => store.collections.find((c) => c.key === k)?.label ?? k;
 </script>
@@ -25,10 +39,25 @@
       {#if c.total}
         <p class="muted">{c.hint}</p>
         <ul class="lc">
-          {#each c.items as i (i.id)}<li><a href="#/{i.collection}/{i.id}">{i.label}</a> <span class="muted">{col(i.collection)} · {i.detail}</span></li>{/each}
+          {#each c.items as i (i.id)}<li class:muted={i.dismissed}><a href="#/{i.collection}/{i.id}">{i.label}</a> <span class="muted">{col(i.collection)} · {i.detail}</span>
+            {#if i.dismissed}<button type="button" class="ghost" onclick={() => dismiss(c.id, i.id, true)}>Show again</button>{:else}<button type="button" class="ghost" title="Stop listing this until it is edited again" onclick={() => dismiss(c.id, i.id)}>Fine as it is</button>{/if}</li>{/each}
         </ul>
         {#if c.total > c.items.length}<p class="muted">…and {c.total - c.items.length} more.</p>{/if}
       {/if}
     </section>
   {/each}
+  {#if hidden || showHidden}<p class="muted">{hidden} marked as fine. <button type="button" class="ghost" onclick={() => { showHidden = !showHidden; load(); }}>{showHidden ? "Hide them" : "Show them"}</button></p>{/if}
+  {#if owner && cfg}
+    <details class="stack">
+      <summary>Check settings</summary>
+      <p class="muted">Choose which checks run and how many days count as a long time. Only owners see this.</p>
+      {#each Object.keys(NAMES) as id (id)}
+        <label class="check"><input type="checkbox" checked={!cfg.off.includes(id)} onchange={() => flip(id)} /> {NAMES[id]}</label>
+      {/each}
+      <label>Edits waiting to be published (days)<input type="number" min="1" max="3650" bind:value={cfg.editsDays} /></label>
+      <label>Untouched drafts (days)<input type="number" min="1" max="3650" bind:value={cfg.draftDays} /></label>
+      <label>Published content not touched (days)<input type="number" min="1" max="3650" bind:value={cfg.oldDays} /></label>
+      <div><button type="button" onclick={saveCfg} disabled={saving}>Save</button></div>
+    </details>
+  {/if}
 {/if}

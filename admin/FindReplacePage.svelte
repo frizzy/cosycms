@@ -6,9 +6,9 @@
   import { langName } from "./locales";
 
   // Change a word or phrase across many drafts at once: see every place it appears, untick what to leave, then replace. Published pages keep their old text until published.
-  let find = $state(""), replace = $state(""), matchCase = $state(false), wholeWord = $state(false), scope = $state<string[]>([]);
+  let find = $state(""), replace = $state(""), matchCase = $state(false), wholeWord = $state(false), keepCase = $state(false), scope = $state<string[]>([]);
   let res = $state<ReplacePreview>(), picked = $state<string[]>([]), searched = $state(""), busy = $state(false), error = $state(""), skipped = $state<{ id: string; collection: string; label: string; error: string }[]>([]);
-  const body = () => ({ find, replace, matchCase, wholeWord, collections: scope });
+  const body = () => ({ find, replace, matchCase, wholeWord, keepCase, collections: scope });
   async function search(e?: Event) {
     e?.preventDefault();
     if (!find) return;
@@ -39,6 +39,7 @@
   <div class="fr-opts">
     <label class="check"><input type="checkbox" bind:checked={matchCase} /> Match case</label>
     <label class="check"><input type="checkbox" bind:checked={wholeWord} /> Whole words only</label>
+    <label class="check" title="HOME becomes HOUSE, Home becomes House"><input type="checkbox" bind:checked={keepCase} disabled={matchCase} /> Keep capitals</label>
   </div>
   {#if store.collections.length > 1}
     <fieldset class="fr-scope"><legend>Where <span class="muted">{scope.length ? "" : "(everywhere)"}</span></legend>
@@ -69,7 +70,7 @@
           <div class="fr-entry">
             <div><a href="#/{e.collection}/{e.id}">{e.label}</a> <span class="muted">{e.collectionLabel}{e.locale ? ` · ${langName(e.locale)}` : ""} · {e.published ? "published" : "draft"} · {e.count} {e.count === 1 ? "match" : "matches"}</span></div>
             {#each e.hits as h, i (i)}
-              <p class="fr-hit"><small class="muted">{h.label}</small> …{h.pre}<del>{h.match}</del><ins>{searched === find ? replace : "…"}</ins>{h.post}…</p>
+              <p class="fr-hit"><small class="muted">{h.label}</small> …{h.pre}<del>{h.match}</del><ins>{searched === find ? h.repl : "…"}</ins>{h.post}…</p>
             {/each}
           </div>
         </li>

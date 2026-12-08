@@ -15,7 +15,7 @@ test("replace: text and rich text change, case rules, whole words, the original 
   assert.deepEqual(texts, ["Our oven $& is hot. The oven $&.", " More oven $&s", "Link"]);
   assert.equal(JSON.stringify(data.body).includes("oven"), false, "input not changed");
   assert.equal(((r.data.body as typeof doc).content[1].content[0] as any).marks[0].attrs.href, "https://kiln.example", "link addresses are left alone");
-  assert.deepEqual(r.hits[0], { field: "title", label: "Title", pre: "The ", match: "kiln", post: "" });
+  assert.deepEqual(r.hits[0], { field: "title", label: "Title", pre: "The ", match: "kiln", repl: "oven $&", post: "" });
   assert.equal(replaceIn(fields, data, { ...o, matchCase: true, find: "Kiln" }).count, 1);
   assert.equal(replaceIn(fields, data, { ...o, wholeWord: true }).count, 3, "kilns is not the word kiln");
   assert.equal(replaceIn(fields, { title: "a.b (c)", n: 1 }, { ...o, find: "a.b (c)", replace: "x" }).data.title, "x", "the search text is literal, not a pattern");
@@ -31,6 +31,20 @@ test("content health: finds each kind of problem and ignores what is fine", () =
   assert.deepEqual(r.old.map((x) => x.split(":")[0]), ["old"]); assert.deepEqual(r.behind.map((x) => x.split(":")[0]), ["late"]); assert.deepEqual(r.failed, ["fail:no token"]);
 });
 
+test("health: dismissed items hide until the entry changes; thresholds and off checks apply", () => {
+  const now = Date.UTC(2026, 0, 1), at = (d: number) => new Date(now - d * 86400000);
+  const col = { key: "posts", label: "Posts", fields: [{ key: "title", label: "Title", type: "text" }] as Field[] };
+  const row = { id: "d", collection: "posts", slug: "d", locale: "", data: { title: "d" }, live: null, pending: false, updatedAt: at(40) };
+  const run = (x: object) => contentHealth({ rows: [row], cols: [col], behind: new Set(), failed: new Map(), now, ...x }).find((c) => c.id === "draft");
+  assert.equal(run({})!.total, 0, "40 days is under the 90 default");
+  assert.equal(run({ cfg: { editsDays: 30, draftDays: 20, oldDays: 365, off: [] } })!.total, 1);
+  const gone = { "draft:d": row.updatedAt.getTime() }, cfg = { editsDays: 30, draftDays: 20, oldDays: 365, off: [] };
+  const hid = run({ cfg, dismissed: gone })!; assert.deepEqual([hid.total, hid.hidden], [0, 1]);
+  assert.equal(run({ cfg, dismissed: gone, showHidden: true })!.items[0].dismissed, true);
+  assert.equal(run({ cfg, dismissed: { "draft:d": 1 } })!.total, 1, "edited since: back again");
+  assert.equal(run({ cfg: { ...cfg, off: ["draft"] } }), undefined);
+});
+
 test("translation fingerprint: only text changes it", async () => {
   const { translatableHash } = await import("./translatable.ts");
   const f: Field[] = [{ key: "title", label: "T", type: "text" }, { key: "n", label: "N", type: "number" }, { key: "body", label: "B", type: "richtext" }];
@@ -38,4 +52,12 @@ test("translation fingerprint: only text changes it", async () => {
   assert.equal(translatableHash(f, { title: "A", n: 2, body: JSON.parse(JSON.stringify(doc)) }), base, "a number or a re-save doesn't change it");
   assert.notEqual(translatableHash(f, { title: "B", n: 1, body: doc }), base);
   assert.notEqual(translatableHash(f, { title: "A", n: 1, body: { ...doc, content: [] } }), base);
+});
+
+test("replace: keep capitals follows the matched word", () => {
+  const f = [{ key: "t", label: "T", type: "text" }] as Field[];
+  const r = replaceIn(f, { t: "Home, HOME and home" }, { find: "home", replace: "house", matchCase: false, wholeWord: false, keepCase: true });
+  assert.equal(r.data.t, "House, HOUSE and house");
+  assert.equal(r.hits[0].repl, "House");
+  assert.equal(replaceIn(f, { t: "Home" }, { find: "home", replace: "house", matchCase: false, wholeWord: false }).data.t, "house");
 });
