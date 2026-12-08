@@ -1190,3 +1190,16 @@ test("a webhook can send its own message: a JSON template, values made safe, che
     assert.equal(JSON.parse(got[got.length - 1].body).event, "entry.publish", "the standard message again");
   } finally { globalThis.fetch = real; }
 });
+
+test("live push: /live is 404 without a hub; with one, publishing and review changes ping it", async () => {
+  const { call, env, id } = await setup() as any;
+  assert.equal((await call("GET", "/live")).status, 404, "no hub: the admin keeps polling");
+  const seen: string[] = [];
+  env.HUB = { idFromName: () => "x", get: () => ({ fetch: async (url: string, o?: RequestInit) => { seen.push(`${o?.method ?? "GET"} ${new URL(url).pathname}`); return new Response('{"stream":true}', { headers: { "content-type": "text/event-stream" } }); } }) }; // the call helper reads JSON; the real stream is covered in hub.test.ts
+  const live = await call("GET", "/live");
+  assert.equal(live.status, 200); assert.deepEqual(seen, ["GET /stream"]);
+  await call("POST", `/entries/${id}/publish`);
+  await call("GET", "/pulse"); await call("PUT", `/entries/${id}`, { data: { title: "x" } }); // reads and plain saves don't ping
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(seen.filter((s) => s.startsWith("POST")), ["POST /ping"]);
+});

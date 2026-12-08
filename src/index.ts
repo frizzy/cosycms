@@ -12,6 +12,8 @@ import { futureTime, runDue, setJob, type Job } from "./schedule.ts";
 import { TemplateDef } from "./templates.ts";
 import { bump, tooMany } from "./ratelimit.ts";
 import { asPerson, usedToday } from "./usage.ts";
+import { Hub, ping, stream } from "./hub.ts";
+export { Hub };
 import { EVENTS, bodyError, callHook, deliveries, emit, loadHooks, retryHooks, saveHooks } from "./webhooks.ts";
 import { changedKeys, historyLimits, logActivity, pruneHistory, type Event } from "./activity.ts";
 import { fieldChanges } from "./diff.ts";
@@ -42,8 +44,11 @@ import { BUILTIN_ACTIONS, MAX_CHAT, MAX_TEXT, chatStream, draftStream, parseDraf
 import { splitDraft } from "./aichat.ts";
 import { PROVIDERS, TASKS, connectionKey, listModels, loadModels, saveModels } from "./models.ts";
 
-type Env = { Bindings: { DB: D1Database; BLOBS: R2Bucket; SETTINGS_KEY?: string; GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPO?: string; GITHUB_BRANCH?: string; GITHUB_DIR?: string; TICK_TOKEN?: string }; Variables: { user: { id: string; email: string; role: "owner" | "member"; app?: boolean; via?: string } } };
+type Env = { Bindings: { DB: D1Database; BLOBS: R2Bucket; SETTINGS_KEY?: string; GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPO?: string; GITHUB_BRANCH?: string; GITHUB_DIR?: string; TICK_TOKEN?: string; HUB?: DurableObjectNamespace }; Variables: { user: { id: string; email: string; role: "owner" | "member"; app?: boolean; via?: string } } };
 const app = new Hono<Env>().basePath("/api");
+// Every change that moves the bell or a review badge tells the open admins to look again (src/hub.ts); registered first so it wraps every route below.
+const LIVE = /\/(entries\/[^/]+\/(review|approve|publish|unpublish)|notifications)/; // changes that move the bell or a review badge
+app.use("*", async (c, next) => { await next(); if (c.req.method !== "GET" && c.res.status < 400 && LIVE.test(c.req.path)) soon(c)(() => ping(c.env) ?? Promise.resolve()); });
 
 const Input = z.object({
   collection: z.string(),
@@ -1464,6 +1469,8 @@ app.get("/notifications", humanOnly, async (c) => {
   const [{ n }] = await db(c).select({ n: count() }).from(notifications).where(and(isNull(notifications.readAt), mine(c)));
   return c.json({ items, unread: n });
 });
+// Live push (src/hub.ts): the admin keeps one event stream open and looks again when told. 404 without a hub, so the admin just polls.
+app.get("/live", humanOnly, (c) => stream(c.env, c.req.raw.signal) ?? c.json({ error: "not available" }, 404));
 // What the open admin polls for: the unread count, and a marker that changes whenever a review is asked, answered or approved (so panels reload only then).
 app.get("/pulse", humanOnly, async (c) => {
   const [{ n }] = await db(c).select({ n: count() }).from(notifications).where(and(isNull(notifications.readAt), mine(c)));
@@ -1654,6 +1661,7 @@ export async function tick(env: Env["Bindings"]) {
   };
   const a = await runDue(env.DB, h, Date.now(), failed), b = await runDue(env.DB, h, Date.now(), failed);
   await retryHooks(env.DB, env).catch(() => {});
+  await ping(env); // jobs that failed or finished may have added a notification
   if (new Date().getMinutes() === 0) await pruneHistory(env.DB).catch(() => {}); // hourly: copies past the history limits
   return { ran: a.ran + b.ran, ok: a.ok + b.ok };
 }

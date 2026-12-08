@@ -77,12 +77,22 @@
     return () => removeEventListener("hashchange", on);
   });
   $effect(() => { if (store.me) { refreshCollections(); refreshCounts(); refreshUnread(); refreshPeople(); refreshSetup(); } });
-  // Builds finish and jobs fail while nobody is looking: check for new notifications now and then.
+  // Builds finish and jobs fail while nobody is looking. The server says when something changed (an event stream, src/hub.ts) and we look again;
+  // polling stays as the fallback, and a slow safety net while the stream is up. Hidden tabs only listen when desktop alerts are on.
   $effect(() => {
     if (!store.me) return;
-    const tick = () => { if (!document.hidden || alertsOn()) poll(); }; // hidden tabs are only checked when alerts are on
-    const t = setInterval(tick, 20_000); document.addEventListener("visibilitychange", tick);
-    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
+    let es: EventSource | undefined, up = false, n = 0;
+    const want = () => !document.hidden || alertsOn();
+    const open = () => {
+      if (es || typeof EventSource === "undefined") return;
+      es = new EventSource("/api/live");
+      es.onopen = () => (up = true); es.onerror = () => (up = false); // a 404 (no hub) closes it for good; the polling carries on
+      es.addEventListener("changed", () => { if (want()) poll(); });
+    };
+    const sync = () => { if (want()) { open(); poll(); } else { es?.close(); es = undefined; up = false; } };
+    const tick = () => { if (want() && (!up || ++n % 3 === 0)) poll(); };
+    const t = setInterval(tick, 20_000); document.addEventListener("visibilitychange", sync); sync();
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", sync); es?.close(); };
   });
   // Whether social sign-in is set up: until it is, the Sign-in section of Settings carries a red dot.
   $effect(() => {
