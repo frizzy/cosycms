@@ -176,3 +176,15 @@ export async function saveTemplateActions(d1: D1Database, list: TemplateAction[]
   const value = JSON.stringify(list);
   await db.insert(settings).values({ key: KEY, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
 }
+
+// Most tokens (in + out) a person who isn't an owner may send to a language model per day (UTC). Unset: no limit.
+const LIMIT = "ai.dayLimit";
+export async function loadAiLimit(d1: D1Database): Promise<number> {
+  const [r] = await drizzle(d1).select().from(settings).where(eq(settings.key, LIMIT));
+  return r ? Number(r.value) || 0 : 0;
+}
+export async function saveAiLimit(d1: D1Database, tokens: number) {
+  const db = drizzle(d1), value = String(tokens);
+  if (!tokens) return void (await db.delete(settings).where(eq(settings.key, LIMIT)));
+  await db.insert(settings).values({ key: LIMIT, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
+}

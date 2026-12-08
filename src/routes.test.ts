@@ -952,6 +952,17 @@ test("language model use is counted per person from what the provider reports, o
     assert.deepEqual([m.calls, m.tokensIn, m.tokensOut], [2, 240, 60]);
     assert.equal(o.calls, 1); assert.ok(o.tokensIn > 0 && o.tokensOut === 3, "estimated from the text");
     assert.equal((await call("GET", "/settings/models/usage", undefined, member)).status, 403);
+    // The daily limit: members are stopped once they have used it (they used 300), owners never are; 0 removes it.
+    const ask = (who?: any) => call("POST", "/ai/run", { action: "proofread", text: "Teh kiln", field: "t" }, who);
+    assert.equal((await call("PUT", "/settings/models/limit", { tokens: 300 }, member)).status, 403);
+    assert.equal((await call("PUT", "/settings/models/limit", { tokens: -1 })).status, 400);
+    assert.equal((await call("PUT", "/settings/models/limit", { tokens: 300 })).status, 204);
+    assert.equal((await call("GET", "/settings/models/usage")).body.limit, 300);
+    const stopped = await ask(member);
+    assert.equal(stopped.status, 429); assert.match(stopped.body.error, /today's limit/);
+    assert.equal((await ask()).status, 200, "an owner is not stopped");
+    await call("PUT", "/settings/models/limit", { tokens: 301 }); assert.equal((await ask(member)).status, 200, "just under the limit still works");
+    await call("PUT", "/settings/models/limit", { tokens: 0 }); assert.equal((await ask(member)).status, 200, "no limit");
   } finally { globalThis.fetch = real; }
 });
 

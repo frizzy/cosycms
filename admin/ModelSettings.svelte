@@ -10,7 +10,11 @@
   type Row = ModelConnection & { apiKey: string; models: string[]; tested: string; testing: boolean };
   let info = $state<Pick<ModelSettings, "providers" | "taskList" | "builtinActions"> | null>(null), rows = $state<Row[]>([]), tasks = $state<Record<string, ModelRef>>({}), actions = $state<AiAction[]>([]), persona = $state(""), imageSize = $state(1024), error = $state(""), saving = $state(false);
   let usage = $state<Awaited<ReturnType<typeof api.modelUsage>>>();
-  $effect(() => { api.modelUsage().then((u) => (usage = u), () => {}); });
+  let limit = $state(0);
+  $effect(() => { api.modelUsage().then((u) => { usage = u; limit = u.limit; }, () => {}); });
+  async function saveLimit() {
+    try { await api.saveModelLimit(Math.max(0, Math.floor(Number(limit) || 0))); toast(limit ? "Limit saved" : "No limit", "ok"); } catch (e) { error = (e as Error).message; }
+  }
   const n = (x: number) => x.toLocaleString();
   const row = (c: ModelConnection): Row => ({ ...c, apiKey: "", models: [], tested: "", testing: false });
   const none = (): ModelRef => ({ connection: "", model: "" });
@@ -138,6 +142,10 @@
 
 <section class="stack" style="margin-top:2rem">
   <h2>Use in the last {usage?.days ?? 30} days</h2>
+  {#if usage}
+    <div class="inline"><label>Most tokens a person can use per day <small class="muted">members only, 0 for no limit; owners are never stopped; counted per UTC day</small><input type="number" min="0" step="1000" bind:value={limit} /></label>
+      <button type="button" class="ghost" onclick={saveLimit}>Save limit</button></div>
+  {/if}
   {#if !usage}<p class="muted" aria-busy="true">Loading…</p>
   {:else if !usage.rows.length}<p class="muted">Nothing has been sent to a model yet.</p>
   {:else}

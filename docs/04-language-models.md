@@ -43,6 +43,10 @@ When you add a language to a page, you can have the model write the first draft.
 
 Pictures are scaled down in your browser before they go to a model. The size is set in Settings, Language models, Pictures (1024 pixels by default, 0 to send as is).
 
+## Use and limits
+
+Settings > Models lists who used which model in the last 30 days (calls and tokens; where a provider doesn't report counts they are estimated). Below it, an owner can set the most tokens (in plus out) a person may use per day, counted per UTC day. Members who have reached it get a message and the model isn't called until midnight UTC or the limit is raised. Owners are never stopped. A call that starts under the limit may end over it. 0 means no limit.
+
 ## What leaves your server
 
 The text you are working on, and any page text or picture you chose to send, go to the provider of the connection used. With a model on your own server, they stay with you. The activity list records that an action was run, and by which model, but not the text.

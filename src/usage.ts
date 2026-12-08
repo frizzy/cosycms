@@ -26,3 +26,9 @@ export function reported(provider: string, j: any): Partial<Tokens> {
   if (provider === "ollama") return { in: j.prompt_eval_count, out: j.eval_count };
   return { in: j.usage?.prompt_tokens, out: j.usage?.completion_tokens };
 }
+
+/** Tokens (in + out) this person has sent to any model today (UTC). */
+export async function usedToday(d1: D1Database, email: string, now = new Date()): Promise<number> {
+  const r = await d1.prepare("select coalesce(sum(tokensIn + tokensOut), 0) as n from ai_usage where day = ?1 and email = ?2").bind(now.toISOString().slice(0, 10), email).first<{ n: number }>();
+  return r?.n ?? 0;
+}
