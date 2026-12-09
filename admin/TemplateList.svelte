@@ -1,10 +1,10 @@
 <script lang="ts">
-  import PlusIcon from "./PlusIcon.svelte";
   import TemplatesIcon from "./TemplatesIcon.svelte";
+  import PlusIcon from "./PlusIcon.svelte";
   import { store } from "./store.svelte";
 </script>
 
-<header><span class="titlebar"><TemplatesIcon size={26} /><h1>Templates</h1></span><a class="icon-btn" href="#/templates/new" aria-label="New template" title="New template"><PlusIcon /></a></header>
+<header><h1>Templates</h1><a class="icon-btn" href="#/templates/new" aria-label="New template" title="New template"><PlusIcon /></a></header>
 <p class="muted">A starting point for rich text: its content fills a field that is still empty, and its prompt gives connected apps (MCP) context. Allow them per field in a collection's settings.</p>
 <table class="list">
   <thead><tr><th>Name</th><th>Content</th><th>Prompt</th></tr></thead>
