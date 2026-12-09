@@ -3,6 +3,7 @@
   import { refreshCollections, store } from "./store.svelte";
   import { toast } from "./toast.svelte";
   import { ask } from "./confirm.svelte";
+  import CodeBox from "./CodeBox.svelte";
   import { FILTER_NAMES, templateError } from "../src/template";
 
   // Actions that fill a field from the entry's other fields, with no language model. They appear in the little menu beside the field they fill.
@@ -54,7 +55,7 @@
       <label>Fills in<select bind:value={target} disabled={!collection}>{#each targets as t (t.key)}<option value={t.key}>{t.label}</option>{/each}</select></label>
     </div>
     {#if target !== "slug"}<label>Also fill it by itself<select bind:value={auto}><option value="">No, only when I choose it</option><option value="create">When the entry is first saved, if the field is empty</option><option value="save">On every save, if the field is empty</option></select></label>{/if}
-    <label>Template<input class="code" bind:value={template} required maxlength="500" placeholder={"{date|year}-{title|truncate:40|slugify}"} aria-invalid={!!problem} /></label>
+    <label>Template<CodeBox mode="template" single rows={1} label="Template" placeholder={"{date|year}-{title|truncate:40|slugify}"} bind:value={template} required maxlength={500} invalid={!!problem} /></label>
     {#if problem}<p class="error" style="margin:0">{problem}</p>{/if}
     <small class="muted">Write text, and put a field's key in braces: <code>{"{title}"}</code>. Also available: <code>{"{slug}"}</code>, <code>{"{collection}"}</code>, <code>{"{locale}"}</code> and <code>{"{today}"}</code> (as 2026-12-08). Change a value with filters after a bar, and chain them: <code>{"{title|slugify}"}</code>. Filters: {FILTER_NAMES.join(", ")}. <code>truncate</code> and <code>words</code> take a number, like <code>{"{title|words:4}"}</code>. To shorten a slug at a whole word, cut before slugifying: <code>{"{title|truncate:30|slugify}"}</code>.</small>
     <div class="inline"><button type="submit" disabled={busy || !list || !!problem || !collection}>{editing ? "Save" : "Add action"}</button>{#if editing}<button type="button" class="ghost" onclick={reset}>Cancel</button>{/if}</div>

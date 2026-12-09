@@ -2,6 +2,8 @@
   import { api, type Webhook } from "./api";
   import { toast } from "./toast.svelte";
   import { ask } from "./confirm.svelte";
+  import CodeBox from "./CodeBox.svelte";
+  import { BODY_VARS } from "../src/hookvars";
 
   // Addresses that are told when an entry is published, taken off the site or deleted. An address can hold a secret (a Slack one does), so it is shown only by its host.
   const EVENTS = [["entry.publish", "Published"], ["entry.unpublish", "Taken off the site"], ["entry.delete", "Deleted"]] as const;
@@ -58,7 +60,7 @@
           <button type="button" class="ghost" onclick={() => test(h)} disabled={testing === h.id}>{testing === h.id ? "Sending…" : "Send a test"}</button>
           <button type="button" class="ghost" onclick={() => remove(h)}>Remove</button></li>
         {#if editing === h.id}
-          <li class="deliveries"><label>Message sent <small class="muted">{h.body ? "your own" : "the standard one"}</small><textarea class="code" rows="8" spellcheck="false" bind:value={draft} oninput={() => (error = "")}></textarea></label>
+          <li class="deliveries"><label>Message sent <small class="muted">{h.body ? "your own" : "the standard one"}</small><CodeBox mode="json" names={BODY_VARS} rows={8} label="Message" bind:value={draft} oninput={() => (error = "")} /></label>
             <small class="muted">{MSG_HELP}</small>
             <div class="inline"><button type="button" onclick={() => saveMessage(h)}>Save message</button><button type="button" class="ghost" onclick={() => (editing = "")}>Cancel</button></div></li>
         {/if}
@@ -75,7 +77,7 @@
     <h2>Add a webhook</h2>
     <label>Address<input type="url" bind:value={url} required placeholder="https://hooks.example.com/…" /></label>
     <label>Secret <small class="muted">optional, for checking where a message came from</small><input bind:value={secret} maxlength="200" autocomplete="off" /></label>
-    <label>Message <small class="muted">this is the standard message; change it to match what the service expects, or empty it to send the standard one</small><textarea class="code" rows="8" spellcheck="false" bind:value={message} oninput={() => (error = "")}></textarea></label>
+    <label>Message <small class="muted">this is the standard message; change it to match what the service expects, or empty it to send the standard one</small><CodeBox mode="json" names={BODY_VARS} rows={8} label="Message" bind:value={message} oninput={() => (error = "")} /></label>
     <small class="muted">{MSG_HELP}</small>
     <fieldset class="fr-scope"><legend>Tell it when an entry is</legend>
       {#each EVENTS as [id, name]}<label class="check"><input type="checkbox" checked={events.includes(id)} onchange={() => flip(id)} /> {name}</label>{/each}

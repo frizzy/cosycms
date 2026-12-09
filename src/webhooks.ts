@@ -4,6 +4,7 @@ import { settings, webhookLog } from "./schema.ts";
 import { seal, unseal } from "./seal.ts";
 import { notify } from "./notifications.ts";
 import { fillTemplate, templateError } from "./template.ts";
+import { BODY_VARS } from "./hookvars.ts";
 
 // Webhooks: a web address that is told when something is published, taken off the site or deleted. The list (addresses can carry secrets, like a Slack one) is stored encrypted.
 // A change only queues its deliveries (so a slow or dead address never holds up publishing, even in a bulk publish) and has them sent right after the response, in parallel, waiting up to 4 seconds each;
@@ -38,7 +39,6 @@ export async function sign(secret: string, body: string) {
 }
 
 /** What a hook's own message template can use: ${event} ${at} ${by} ${delivery} and the entry's ${id} ${collection} ${slug} ${label}. Each value goes in as a safe JSON string piece, so put the quotes in the template: {"text": "${label} was published"}. */
-export const BODY_VARS = ["event", "at", "by", "delivery", "id", "collection", "slug", "label"];
 const SAMPLE = { event: "entry.publish", at: "2026-01-01T00:00:00.000Z", by: "someone@example.com", delivery: "d1", entry: { id: "1", collection: "posts", slug: "hello", label: "Hello" } };
 const filled = (t: string, p: any) => fillTemplate(t, { event: p.event, at: p.at, by: p.by, delivery: p.delivery, ...p.entry }, (s) => JSON.stringify(s).slice(1, -1), true);
 /** Why a message template can't be used, or undefined: it must only use the names above and come out as JSON. */
