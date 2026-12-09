@@ -1214,3 +1214,20 @@ test("live push: /live is 404 without a hub; with one, publishing and review cha
   await flush(); assert.equal(pings(), 2, "a save pings too");
   assert.notEqual(await marker(), before, "and moves the pulse marker, so lists and panels look again");
 });
+
+test("webhook secrets are trimmed, and an existing hook's secret can be replaced", async () => {
+  const { call, id } = await setup(), real = globalThis.fetch, got: { body: string; sig: string | null }[] = [];
+  const flush = () => new Promise((r) => setTimeout(r, 30));
+  globalThis.fetch = (async (_u: string, o: RequestInit) => { got.push({ body: String(o.body), sig: new Headers(o.headers).get("x-cosy-signature") }); return new Response("ok"); }) as never;
+  try {
+    const { sign } = await import("./webhooks.ts");
+    const a = (await call("POST", "/settings/webhooks", { url: "https://hooks.example.com/s", secret: "  pad\n", events: ["entry.publish"] })).body;
+    await call("POST", `/entries/${id}/publish`); await flush();
+    assert.equal(got[0].sig, await sign("pad", got[0].body), "signed with the secret as trimmed");
+    assert.equal((await call("PUT", `/settings/webhooks/${a.id}`, { secret: "  fresh " })).body.signed, true);
+    await call("POST", `/entries/${id}/unpublish`); await call("POST", `/entries/${id}/publish`); await flush();
+    assert.equal(got[got.length - 1].sig, await sign("fresh", got[got.length - 1].body), "signed with the new secret");
+    await call("PUT", `/settings/webhooks/${a.id}`, { body: "" }); await call("POST", `/entries/${id}/unpublish`); await flush();
+    assert.equal(got[got.length - 1].sig, await sign("fresh", got[got.length - 1].body), "a change that leaves the secret out keeps it");
+  } finally { globalThis.fetch = real; }
+});

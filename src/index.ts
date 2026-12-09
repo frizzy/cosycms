@@ -1279,8 +1279,9 @@ app.put("/settings/models", humanOnly, ownerOnly, async (c) => {
 // Webhooks: addresses told when an entry is published, taken off the site or deleted (src/webhooks.ts). The address is never sent back out, only its host.
 const hookView = (h: { id: string; url: string; secret?: string; events: string[]; body?: string }) => ({ id: h.id, host: new URL(h.url).host, events: h.events, signed: !!h.secret, body: h.body ?? "" });
 app.get("/settings/webhooks", humanOnly, ownerOnly, async (c) => c.json((await loadHooks(c.env.DB, c.env)).map(hookView)));
+// The secret is trimmed: a pasted space would otherwise be part of it and break every signature.
 app.post("/settings/webhooks", humanOnly, ownerOnly, async (c) => {
-  const b = z.object({ url: z.url({ protocol: /^https$/ }).max(500), secret: z.string().max(200).optional(), events: z.array(z.enum(EVENTS)).min(1), body: z.string().trim().max(2000).optional() }).safeParse(await c.req.json().catch(() => null));
+  const b = z.object({ url: z.url({ protocol: /^https$/ }).max(500), secret: z.string().trim().max(200).optional(), events: z.array(z.enum(EVENTS)).min(1), body: z.string().trim().max(2000).optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: "Give an https:// address and at least one event." }, 400);
   if (b.data.body && bodyError(b.data.body)) return c.json({ error: bodyError(b.data.body) }, 400);
   const list = await loadHooks(c.env.DB, c.env);
@@ -1290,17 +1291,18 @@ app.post("/settings/webhooks", humanOnly, ownerOnly, async (c) => {
   await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Webhooks", detail: "added" });
   return c.json(hookView(hook), 201);
 });
-// Change a hook's own message; empty goes back to the standard one.
+// Change a hook's own message (empty goes back to the standard one) and/or its secret (left out or empty keeps the current one: it can't be shown, only replaced).
 app.put("/settings/webhooks/:id", humanOnly, ownerOnly, async (c) => {
-  const b = z.object({ body: z.string().trim().max(2000) }).safeParse(await c.req.json().catch(() => null));
-  if (!b.success) return c.json({ error: "The message is too long." }, 400);
+  const b = z.object({ body: z.string().trim().max(2000).optional(), secret: z.string().trim().max(200).optional() }).safeParse(await c.req.json().catch(() => null));
+  if (!b.success) return c.json({ error: "That is too long." }, 400);
   if (b.data.body && bodyError(b.data.body)) return c.json({ error: bodyError(b.data.body) }, 400);
   const list = await loadHooks(c.env.DB, c.env), h = list.find((x) => x.id === c.req.param("id"));
   if (!h) return c.json({ error: "not found" }, 404);
-  const { body: _old, ...rest } = h;
-  await saveHooks(c.env.DB, c.env, list.map((x) => (x === h ? { ...rest, ...(b.data.body ? { body: b.data.body } : {}) } : x)));
-  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Webhooks", detail: "message changed" });
-  return c.json(hookView({ ...rest, ...(b.data.body ? { body: b.data.body } : {}) }));
+  const { body: oldBody, ...rest } = h, body = b.data.body === undefined ? oldBody : b.data.body, secret = b.data.secret || h.secret;
+  const next = { ...rest, ...(secret ? { secret } : {}), ...(body ? { body } : {}) };
+  await saveHooks(c.env.DB, c.env, list.map((x) => (x === h ? next : x)));
+  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Webhooks", detail: [b.data.body !== undefined && "message changed", b.data.secret && "secret changed"].filter(Boolean).join(", ") || "saved" });
+  return c.json(hookView(next));
 });
 app.delete("/settings/webhooks/:id", humanOnly, ownerOnly, async (c) => {
   const list = await loadHooks(c.env.DB, c.env);

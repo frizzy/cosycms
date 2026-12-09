@@ -9,7 +9,7 @@
   const EVENTS = [["entry.publish", "Published"], ["entry.unpublish", "Taken off the site"], ["entry.delete", "Deleted"]] as const;
   // What a hook sends by default, written out so it can be edited into the shape a service wants (Slack: {"text": "${label} was ${event}"}).
   const EXAMPLE = `{\n  "event": "\${event}",\n  "at": "\${at}",\n  "by": "\${by}",\n  "delivery": "\${delivery}",\n  "entry": { "id": "\${id}", "collection": "\${collection}", "slug": "\${slug}", "label": "\${label}" }\n}`;
-  let list = $state<Webhook[]>(), error = $state(""), url = $state(""), secret = $state(""), message = $state(EXAMPLE), editing = $state(""), draft = $state(""), events = $state<string[]>(["entry.publish"]), busy = $state(false), testing = $state(""), shown = $state(""), log = $state<Awaited<ReturnType<typeof api.webhookLog>>>([]);
+  let list = $state<Webhook[]>(), error = $state(""), url = $state(""), secret = $state(""), message = $state(EXAMPLE), editing = $state(""), draft = $state(""), newSecret = $state(""), events = $state<string[]>(["entry.publish"]), busy = $state(false), testing = $state(""), shown = $state(""), log = $state<Awaited<ReturnType<typeof api.webhookLog>>>([]);
   const MSG_HELP = "JSON, with ${event} ${at} ${by} ${delivery} (the same on every retry of one message, also sent as the x-cosy-delivery header, so a receiver can ignore a repeat) and the entry's ${id} ${collection} ${slug} ${label}; filters work too, like ${label|upper}. Values are made safe for you, so put the quotes in the template.";
   const load = () => api.webhooks().then((l) => (list = l), (e) => (error = e.message));
   $effect(() => { load(); });
@@ -22,9 +22,9 @@
     try { await api.addWebhook({ url, ...(secret ? { secret } : {}), ...(message.trim() ? { body: message } : {}), events }); url = ""; secret = ""; message = EXAMPLE; await load(); toast("Added"); } catch (e) { error = (e as Error).message; }
     busy = false;
   }
-  async function saveMessage(h: Webhook) {
+  async function saveEdit(h: Webhook) {
     error = "";
-    try { await api.setWebhookBody(h.id, draft); editing = ""; await load(); toast(draft.trim() ? "Message saved" : "Back to the standard message"); } catch (e) { error = (e as Error).message; }
+    try { await api.editWebhook(h.id, { body: draft, ...(newSecret.trim() ? { secret: newSecret } : {}) }); editing = ""; await load(); toast(newSecret.trim() ? "Saved, with the new secret" : draft.trim() ? "Message saved" : "Back to the standard message"); } catch (e) { error = (e as Error).message; }
   }
   async function remove(h: Webhook) {
     if (!(await ask({ title: `Remove the webhook to ${h.host}?`, message: "It stops being told about changes.", confirm: "Remove", danger: true }))) return;
@@ -56,13 +56,14 @@
       {#each list as h (h.id)}
         <li><span class="who"><strong>{h.host}</strong><small class="muted">{h.events.map(label).join(", ")}{h.signed ? " · signed" : ""}</small></span>
           <button type="button" class="ghost" onclick={() => toggle(h)} aria-expanded={shown === h.id}>Deliveries</button>
-          <button type="button" class="ghost" onclick={() => { editing = editing === h.id ? "" : h.id; draft = h.body || EXAMPLE; }}>Message</button>
+          <button type="button" class="ghost" onclick={() => { editing = editing === h.id ? "" : h.id; draft = h.body || EXAMPLE; newSecret = ""; }}>Edit</button>
           <button type="button" class="ghost" onclick={() => test(h)} disabled={testing === h.id}>{testing === h.id ? "Sending…" : "Send a test"}</button>
           <button type="button" class="ghost" onclick={() => remove(h)}>Remove</button></li>
         {#if editing === h.id}
           <li class="deliveries"><label>Message sent <small class="muted">{h.body ? "your own" : "the standard one"}</small><CodeBox mode="json" names={BODY_VARS} rows={8} label="Message" bind:value={draft} oninput={() => (error = "")} /></label>
             <small class="muted">{MSG_HELP}</small>
-            <div class="inline"><button type="button" onclick={() => saveMessage(h)}>Save message</button><button type="button" class="ghost" onclick={() => (editing = "")}>Cancel</button></div></li>
+            <label>New secret <small class="muted">{h.signed ? "it is signed with a secret now; the secret can't be shown. Leave this empty to keep it" : "not signed now; give one to start signing"}</small><input bind:value={newSecret} autocomplete="off" /></label>
+            <div class="inline"><button type="button" onclick={() => saveEdit(h)}>Save</button><button type="button" class="ghost" onclick={() => (editing = "")}>Cancel</button></div></li>
         {/if}
         {#if shown === h.id}
           <li class="deliveries">{#if log.some((d) => d.status === "retrying")}<button type="button" class="ghost" onclick={() => sendNow(h)}>Send waiting now</button>{/if}
