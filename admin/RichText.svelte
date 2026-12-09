@@ -96,13 +96,13 @@
   }));
 
   const buttons = [
-    { label: "B", title: "Bold", on: (c: any) => c.toggleBold(), active: "bold" },
-    { label: "I", title: "Italic", on: (c: any) => c.toggleItalic(), active: "italic" },
-    { label: "H2", title: "Heading 2", on: (c: any) => c.toggleHeading({ level: 2 }), active: ["heading", { level: 2 }] },
-    { label: "H3", title: "Heading 3", on: (c: any) => c.toggleHeading({ level: 3 }), active: ["heading", { level: 3 }] },
-    { label: "•", title: "Bullet list", on: (c: any) => c.toggleBulletList(), active: "bulletList" },
-    { label: "1.", title: "Numbered list", on: (c: any) => c.toggleOrderedList(), active: "orderedList" },
-    { label: "❝", title: "Quote", on: (c: any) => c.toggleBlockquote(), active: "blockquote" },
+    { g: 0, label: "B", title: "Bold", on: (c: any) => c.toggleBold(), active: "bold" },
+    { g: 0, label: "I", title: "Italic", on: (c: any) => c.toggleItalic(), active: "italic" },
+    { g: 1, label: "H2", title: "Heading 2", on: (c: any) => c.toggleHeading({ level: 2 }), active: ["heading", { level: 2 }] },
+    { g: 1, label: "H3", title: "Heading 3", on: (c: any) => c.toggleHeading({ level: 3 }), active: ["heading", { level: 3 }] },
+    { g: 2, label: "•", title: "Bullet list", on: (c: any) => c.toggleBulletList(), active: "bulletList" },
+    { g: 2, label: "1.", title: "Numbered list", on: (c: any) => c.toggleOrderedList(), active: "orderedList" },
+    { g: 2, label: "❝", title: "Quote", on: (c: any) => c.toggleBlockquote(), active: "blockquote" },
   ] as const;
 
   // The headings in the text, to jump between them in a long page.
@@ -212,12 +212,18 @@
   {#if !readonly}
   <!-- mousedown preventDefault keeps focus (and the selection) in the editor when clicking buttons -->
   <div class="toolbar" bind:this={toolbarEl} role="toolbar" tabindex="-1" onmousedown={(e) => e.preventDefault()}>
-    {#each buttons as b}
-      <button type="button" title={b.title} class:on={isActive(b.active)} onclick={() => b.on(editor!.chain().focus()).run()}>{b.label}</button>
+    {#each [[0, "Text style"], [1, "Headings"], [2, "Lists and quotes"]] as [g, name] (g)}
+      <span class="tg" role="group" aria-label={name as string}>
+        {#each buttons.filter((x) => x.g === g) as b (b.label)}
+          <button type="button" title={b.title} class:on={isActive(b.active)} onclick={() => b.on(editor!.chain().focus()).run()}>{b.label}</button>
+        {/each}
+        {#if g === 0}<button type="button" title="Link" aria-label="Link" class:on={isActive("link")} onclick={link}><LinkIcon size={16} /></button>{/if}
+      </span>
     {/each}
-    <button type="button" title="Link" aria-label="Link" class:on={isActive("link")} onclick={link}><LinkIcon size={16} /></button>
-    <button type="button" title="Embed a YouTube or Vimeo video" onclick={() => videoDlg.open(undefined, (a) => editor?.chain().focus().insertContent({ type: "video", attrs: a }).run())}>Video</button>
-    {#if library}<button type="button" title="Insert an image from the library" onclick={() => { replacing = undefined; picker.open(); }}>Image</button>{/if}
+    <span class="tg" role="group" aria-label="Insert">
+      <button type="button" title="Embed a YouTube or Vimeo video" onclick={() => videoDlg.open(undefined, (a) => editor?.chain().focus().insertContent({ type: "video", attrs: a }).run())}>Video</button>
+      {#if library}<button type="button" title="Insert an image from the library" onclick={() => { replacing = undefined; picker.open(); }}>Image</button>{/if}
+    </span>
     {#if blocks.length}
       <!-- A menu of our own, not a <select>: the toolbar cancels mousedown to keep the editor's selection, which native dropdowns don't survive in every browser. -->
       <div class="blockmenu">
