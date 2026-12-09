@@ -201,6 +201,7 @@ dialog input[type=search] { margin-bottom:1rem; }
 .editor code.raw { padding:.05rem .35rem; }
 .editor .ProseMirror .ProseMirror-selectednode.raw { outline:2px solid var(--accent); }
 .toolbar .md { padding:0; width:2.1rem; }
+.toolbar .tb-right { display:inline-flex; align-items:center; gap:.1rem; margin-left:auto; } .toolbar .tb-right button.icon-btn { border-color:transparent; box-shadow:none; background:transparent; width:2.1rem; padding:0; } .toolbar .tb-right button.icon-btn:hover { background:var(--accent-soft); }
 .code { font:400 .88rem/1.5 var(--mono); tab-size:2; } /* a field that holds code or a path: JSON, a template, a folder */
 .mdbox { min-height:50vh; font:400 .88rem/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; resize:vertical; }
 .editor .ProseMirror p { margin:.75em 0; }

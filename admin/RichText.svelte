@@ -1,5 +1,6 @@
 <script lang="ts">
   import MarkdownIcon from "./MarkdownIcon.svelte";
+  import OutlineIcon from "./OutlineIcon.svelte";
   import LinkIcon from "./LinkIcon.svelte";
   import { Editor } from "@tiptap/core";
   import { blockExtensions, richExtensions } from "./extensions";
@@ -238,11 +239,13 @@
         {/if}
       </div>
     {/if}
-    {#if headings.length >= 3}
-      <button type="button" aria-haspopup="dialog" onclick={openOutline}>Outline</button>
-    {/if}
-    <AiAction get={aiText} use={aiUse} field="the text" />
-    <button type="button" class="md" title="View, edit or paste Markdown" aria-label="View, edit or paste Markdown" onclick={openMarkdown}><MarkdownIcon /></button>
+    <span class="tb-right">
+      {#if headings.length >= 3}
+        <button type="button" class="icon-btn quiet" aria-haspopup="dialog" title="Outline" aria-label="Outline" onclick={openOutline}><OutlineIcon /></button>
+      {/if}
+      <AiAction get={aiText} use={aiUse} field="the text" />
+      <button type="button" class="md icon-btn quiet" title="View, edit or paste Markdown" aria-label="View, edit or paste Markdown" onclick={openMarkdown}><MarkdownIcon /></button>
+    </span>
   </div>
   {/if}
   <div bind:this={host}></div>
