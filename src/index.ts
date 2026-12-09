@@ -38,7 +38,7 @@ import { hasHook, loadAiLimit, saveAiLimit, loadDeploy, loadGithub, loadHook, lo
 import { hookTarget } from "./hook.ts";
 import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts";
 import type { Target } from "./targets.ts";
-import { accountRoutes, authRoutes, humanOnly, ownerOnly, requireAuth } from "./auth.ts";
+import { accountRoutes, authRoutes, humanOnly, ownerOnly, publisher, requireAuth } from "./auth.ts";
 import { mcpHandler } from "./mcp.ts";
 import { BUILTIN_ACTIONS, MAX_CHAT, MAX_TEXT, chatStream, draftStream, parseDraft, splitReply, availableActions, connectionFor, runAction, translatable, translateFields } from "./ai.ts";
 import { splitDraft } from "./aichat.ts";
@@ -838,7 +838,7 @@ async function setPreview(c: Ctx, id: string, on: boolean) {
 }
 app.post("/entries/:id/preview", humanOnly, async (c) => { const r = await setPreview(c, c.req.param("id"), true); return "error" in r ? c.json({ error: r.error }, r.code) : c.json(r.entry); });
 app.delete("/entries/:id/preview", humanOnly, async (c) => { const r = await setPreview(c, c.req.param("id"), false); return "error" in r ? c.json({ error: r.error }, r.code) : c.json(r.entry); });
-app.post("/entries/:id/publish", humanOnly, async (c) => {
+app.post("/entries/:id/publish", publisher, async (c) => {
   const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
   if (!row) return c.json({ error: "not found" }, 404);
   const r = await publishRow(c, row, { email: c.get("user").email, via: c.get("user").via });
@@ -859,7 +859,7 @@ async function unpublishRow(c: Ctx, id: string) {
   await indexEntry(c, res);
   return res;
 }
-app.post("/entries/:id/unpublish", humanOnly, async (c) => {
+app.post("/entries/:id/unpublish", publisher, async (c) => {
   const res = await unpublishRow(c, c.req.param("id"));
   return res ? c.json((await attach(c, [shape(res)]))[0]) : c.json({ error: "not found" }, 404);
 });
@@ -1213,7 +1213,7 @@ app.get("/settings", async (c) => {
 });
 
 // Tries the saved token and repo, or whatever is typed in the form but not saved yet.
-app.post("/settings/check", ownerOnly, async (c) => {
+app.post("/settings/check", ownerOnly, humanOnly, async (c) => {
   const body = Settings.safeParse(await c.req.json().catch(() => ({})));
   if (!body.success) return c.json(body.error.flatten(), 400);
   const saved = await loadGithub(c.env.DB, c.env);
@@ -1228,7 +1228,7 @@ app.get("/settings/site", async (c) => {
   const s = Object.fromEntries((await db(c).select().from(settings).where(inArray(settings.key, ["site.url", "site.preview"]))).map((r) => [r.key, r.value]));
   return c.json({ url: s["site.url"] ?? "", previewUrl: s["site.preview"] ?? "", preview: (await loadDeploy(c.env.DB, c.env, "preview")).method !== "none", ...(await (async () => { const l = await loadDeploy(c.env.DB, c.env, "live"); return { deploy: l.method !== "none", auto: l.auto }; })()) });
 });
-app.put("/settings/site", ownerOnly, async (c) => {
+app.put("/settings/site", ownerOnly, humanOnly, async (c) => {
   const addr = z.url({ protocol: /^https?$/ }).or(z.literal(""));
   const input = z.object({ url: addr, previewUrl: addr.optional() }).safeParse(await c.req.json().catch(() => ({})));
   if (!input.success) return c.json({ error: "Use a full address like https://example.com" }, 400);
@@ -1402,7 +1402,7 @@ app.post("/settings/models/test", humanOnly, ownerOnly, async (c) => {
   } catch (e) { return c.json({ error: (e as Error).message }, 400); }
 });
 
-app.put("/settings", ownerOnly, async (c) => {
+app.put("/settings", ownerOnly, humanOnly, async (c) => {
   const input = Settings.safeParse(await c.req.json());
   if (!input.success) return c.json(input.error.flatten(), 400);
   const { previewBranch, previewDir, liveHook, previewHook, liveMethod, previewMethod, liveAuto, previewAuto, ...github } = input.data;
@@ -1433,12 +1433,12 @@ async function deliver(env: Env["Bindings"], channel: "live" | "preview"): Promi
     return { target: githubTarget({ token, repo, branch, dir }, fetch, r2Store(env.BLOBS)), hook: false };
   } catch (e) { return (e as Error).message; }
 }
-app.post("/build", humanOnly, async (c) => {
+app.post("/build", publisher, async (c) => {
   const ch = channelOf(c);
   return c.json(await build(c.env.DB, (await loadDeploy(c.env.DB, c.env, ch)).method === "hook" ? (ch === "preview" ? "hook-preview" : "hook") : channelName(c)));
 });
 
-app.post("/publish", humanOnly, async (c) => {
+app.post("/publish", publisher, async (c) => {
   const ch = channelOf(c), d = await deliver(c.env, ch);
   if (typeof d === "string") return c.json({ error: d }, 400);
   try {
@@ -1451,7 +1451,7 @@ app.post("/publish", humanOnly, async (c) => {
 });
 
 // What the site's CI did for a commit we pushed (the Deploy dialog polls this).
-app.get("/ci", humanOnly, async (c) => {
+app.get("/ci", publisher, async (c) => {
   const sha = c.req.query("sha") ?? "";
   if (!/^[0-9a-f]{40}$/.test(sha)) return c.json({ error: "sha must be a full commit id" }, 400);
   const { token, tokenError, repo, branch, dir } = channelName(c) === "preview" ? ((await loadPreview(c.env.DB, c.env)) ?? {}) : await loadGithub(c.env.DB, c.env);
@@ -1493,7 +1493,7 @@ const gateOf = async (c: Ctx, row: Row) => {
   return { required: !!col?.r, approved: !!a, approvedBy: a ? await nameOf(c, a.approvedBy) : null };
 };
 const approve = (c: Ctx, row: Row, by: string) => db(c).insert(approvals).values({ entryId: row.id, approvedBy: by, draftAt: row.updatedAt, at: new Date() }).onConflictDoUpdate({ target: approvals.entryId, set: { approvedBy: by, draftAt: row.updatedAt, at: new Date() } });
-app.get("/entries/:id/review", humanOnly, async (c) => {
+app.get("/entries/:id/review", async (c) => {
   const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
   if (!row) return c.json({ error: "not found" }, 404);
   const [r] = await db(c).select().from(reviews).where(eq(reviews.entryId, row.id));
@@ -1503,7 +1503,7 @@ app.get("/entries/:id/review", humanOnly, async (c) => {
 // Approval is for the version the approver was looking at: if it was saved since they opened it, they must look again.
 const STALE = { error: "This entry was saved after you opened it. Reload it and read the latest version before approving." };
 const sawIt = (row: Row, seen?: string) => !!seen && Date.parse(seen) === row.updatedAt.getTime();
-app.post("/entries/:id/approve", humanOnly, ownerOnly, async (c) => {
+app.post("/entries/:id/approve", publisher, ownerOnly, async (c) => {
   const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
   if (!row) return c.json({ error: "not found" }, 404);
   if (!sawIt(row, String((await c.req.json().catch(() => ({}))).seen ?? ""))) return c.json(STALE, 409);
@@ -1511,7 +1511,7 @@ app.post("/entries/:id/approve", humanOnly, ownerOnly, async (c) => {
   await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "review.approve", collection: row.collection, entryId: row.id, label: await labelOf(c, row) });
   return c.json(await gateOf(c, row));
 });
-app.post("/entries/:id/review", humanOnly, async (c) => {
+app.post("/entries/:id/review", async (c) => {
   const b = z.object({ to: z.email().transform((e) => e.toLowerCase()).optional(), note: z.string().trim().max(1000).optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: "Pick a person, and keep the note under 1000 characters." }, 400);
   const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id"))), me = c.get("user").email;
@@ -1526,7 +1526,7 @@ app.post("/entries/:id/review", humanOnly, async (c) => {
   return c.json(await reviewView(c, { entryId: row.id, requestedBy: me, reviewer: b.data.to ?? null, note: b.data.note || null, at }), 201);
 });
 // The person asked (any owner when nobody in particular was) answers; an owner can always answer. The requester gets a notification either way.
-app.post("/entries/:id/review/answer", humanOnly, async (c) => {
+app.post("/entries/:id/review/answer", publisher, async (c) => {
   const b = z.object({ outcome: z.enum(["approved", "changes"]), seen: z.string().optional(), note: z.string().trim().max(1000).optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: "bad request" }, 400);
   const id = c.req.param("id"), me = c.get("user").email, [r] = await db(c).select().from(reviews).where(eq(reviews.entryId, id));
@@ -1548,7 +1548,7 @@ app.post("/entries/:id/review/answer", humanOnly, async (c) => {
   }
   return c.body(null, 204);
 });
-app.delete("/entries/:id/review", humanOnly, async (c) => {
+app.delete("/entries/:id/review", async (c) => {
   const [r] = await db(c).select().from(reviews).where(eq(reviews.entryId, c.req.param("id")));
   if (!r) return c.body(null, 204);
   if (r.requestedBy !== c.get("user").email && c.get("user").role !== "owner") return c.json({ error: "Only who asked, or an owner, can withdraw it." }, 403);

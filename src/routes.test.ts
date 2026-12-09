@@ -1242,3 +1242,70 @@ test("overlapping webhook sends deliver each message once", async () => {
     assert.equal(n, 3, "three changes, three sends");
   } finally { globalThis.fetch = real; }
 });
+
+// A connected app the way an MCP client gets one: register, ask for access as `who` with or without the publish tick, trade the code for a token.
+async function connectApp(t: Awaited<ReturnType<typeof setup>>, who: string, publish: boolean, again?: string) {
+  const { createHash, randomBytes } = await import("node:crypto");
+  const verifier = randomBytes(32).toString("base64url"), challenge = createHash("sha256").update(verifier).digest("base64url"), redirect = "http://localhost:9/cb";
+  const client = again ?? ((await (await t.raw("/oauth/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: "Test app", redirect_uris: [redirect], token_endpoint_auth_method: "none" }) })).json() as any).client_id as string);
+  const form = new URLSearchParams({ client_id: client, redirect_uri: redirect, response_type: "code", code_challenge: challenge, code_challenge_method: "S256", state: "s", decision: "allow", ...(publish ? { publish: "1" } : {}) });
+  const auth = await t.raw("/oauth/authorize", { method: "POST", headers: { cookie: `cosy_session=${who}`, origin: "http://localhost", "content-type": "application/x-www-form-urlencoded" }, body: form });
+  const code = new URL(auth.headers.get("location")!).searchParams.get("code")!;
+  const tok = await t.raw("/oauth/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", client_id: client, code, redirect_uri: redirect, code_verifier: verifier }) });
+  const j = (await tok.json()) as any;
+  const rpc = async (token: string, method: string, params?: unknown) => (await (await t.raw("/mcp", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) })).json()) as any;
+  return { client, access: j.access_token as string, refresh: j.refresh_token as string, rpc, tokenForm: (extra: Record<string, string>) => t.raw("/oauth/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: client, ...extra }) }) };
+}
+
+test("a connection publishes only if its person ticked it, and acts with that person's role", async () => {
+  const t = await setup(), draftOnly = await connectApp(t, t.owner, false), publisher = await connectApp(t, t.owner, true);
+  const names = async (a: typeof draftOnly) => (await a.rpc(a.access, "tools/list")).result.tools.map((x: { name: string }) => x.name);
+  assert.ok(!(await names(draftOnly)).includes("publish_entry"), "not offered without the tick");
+  assert.ok((await names(publisher)).includes("publish_entry") && (await names(publisher)).includes("deploy"));
+  const refused = await draftOnly.rpc(draftOnly.access, "tools/call", { name: "publish_entry", arguments: { id: t.id } });
+  assert.ok(refused.error, "calling it anyway is refused");
+  const viaApi = await t.raw(`/api/entries/${t.id}/publish`, { method: "POST", headers: { authorization: `Bearer ${draftOnly.access}` } });
+  assert.equal(viaApi.status, 403, "and so is the API route");
+  const done = await publisher.rpc(publisher.access, "tools/call", { name: "publish_entry", arguments: { collection: "posts", slug: "hello" } });
+  assert.equal(done.result.isError, false, JSON.stringify(done));
+  assert.equal((await t.call("GET", `/entries/${t.id}`)).body.published, true);
+  const log = (await t.call("GET", "/activity")).body.items.find((x: { action: string }) => x.action === "entry.publish");
+  assert.equal(log.via, "Test app", "the log says which app did it");
+  // the tick survives a refresh, and does not appear out of nowhere
+  const again = (await (await publisher.tokenForm({ grant_type: "refresh_token", refresh_token: publisher.refresh })).json()) as any;
+  assert.ok((await publisher.rpc(again.access_token, "tools/list")).result.tools.some((x: { name: string }) => x.name === "unpublish_entry"));
+  const again2 = (await (await draftOnly.tokenForm({ grant_type: "refresh_token", refresh_token: draftOnly.refresh })).json()) as any;
+  assert.ok(!(await draftOnly.rpc(again2.access_token, "tools/list")).result.tools.some((x: { name: string }) => x.name === "unpublish_entry"));
+});
+
+test("an app never reaches settings, people or sign-in, even with the publish tick and an owner behind it", async () => {
+  const t = await setup(), a = await connectApp(t, t.owner, true), as = (path: string, method: string, body?: unknown) =>
+    t.raw(`/api${path}`, { method, headers: { authorization: `Bearer ${a.access}`, "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  assert.equal((await as("/people", "POST", { email: "x@example.com" })).status, 403);
+  assert.equal((await as("/people/u2/role", "PUT", { role: "owner" })).status, 403);
+  assert.equal((await as("/providers/github", "PUT", { clientId: "x" })).status, 403);
+  assert.equal((await as("/settings/webhooks", "POST", { url: "https://x.example.com", events: ["entry.publish"] })).status, 403);
+  assert.equal((await as("/settings", "PUT", { method: "github" })).status, 403);
+});
+
+test("a member's connection is a member: the approval rule still stops publishing, and approving is for owners", async () => {
+  const t = await setup();
+  await t.call("PUT", "/collections/posts", { key: "posts", label: "Posts", dates: true, titleField: "title", slugSource: "title", requireReview: true, fields: [{ key: "title", label: "Title", type: "text" }] });
+  const a = await connectApp(t, t.member, true);
+  const blocked = await a.rpc(a.access, "tools/call", { name: "publish_entry", arguments: { id: t.id } });
+  assert.equal(blocked.result.isError, true, "needs an owner's approval first");
+  const approve = await a.rpc(a.access, "tools/call", { name: "approve_entry", arguments: { id: t.id, seen: "x" } });
+  assert.equal(approve.result.isError, true, "a member can't approve");
+  const o = await connectApp(t, t.owner, true), seen = (await t.call("GET", `/entries/${t.id}`)).body.updatedAt;
+  assert.equal((await o.rpc(o.access, "tools/call", { name: "approve_entry", arguments: { id: t.id, seen } })).result.isError, false);
+  assert.equal((await a.rpc(a.access, "tools/call", { name: "publish_entry", arguments: { id: t.id } })).result.isError, false, "now the member's app can publish");
+});
+
+test("connecting the same app again replaces the old permission", async () => {
+  const t = await setup(), first = await connectApp(t, t.owner, true);
+  assert.ok((await first.rpc(first.access, "tools/list")).result.tools.some((x: { name: string }) => x.name === "publish_entry"));
+  const second = await connectApp(t, t.owner, false, first.client);
+  assert.equal((await t.raw("/mcp", { method: "POST", headers: { authorization: `Bearer ${first.access}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) })).status, 401, "the old token stops working");
+  assert.equal((await first.tokenForm({ grant_type: "refresh_token", refresh_token: first.refresh })).status, 400, "and so does its refresh token");
+  assert.ok(!(await second.rpc(second.access, "tools/list")).result.tools.some((x: { name: string }) => x.name === "publish_entry"));
+});

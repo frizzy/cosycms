@@ -15,7 +15,7 @@ import { clearProvider, loadProviders, providerStatus, saveProvider } from "./se
 // People sign in with email + password or a social account. The browser gets a session cookie; MCP clients and other apps
 // get OAuth 2.1 tokens (authorization code + PKCE, dynamic client registration) that the same middleware accepts.
 // Every token belongs to a user, so removing a user cuts off everything they signed in or connected.
-export type AuthEnv = { Bindings: { DB: D1Database; SETUP_TOKEN?: string; SETTINGS_KEY?: string } & ProviderEnv; Variables: { user: { id: string; email: string; role: "owner" | "member"; name?: string | null; avatar?: string | null; app?: boolean; via?: string } } };
+export type AuthEnv = { Bindings: { DB: D1Database; SETUP_TOKEN?: string; SETTINGS_KEY?: string } & ProviderEnv; Variables: { user: { id: string; email: string; role: "owner" | "member"; name?: string | null; avatar?: string | null; app?: boolean; via?: string; canPublish?: boolean } } };
 type Kind = "session" | "code" | "access" | "refresh" | "invite" | "state";
 
 const MIN = 60_000;
@@ -82,7 +82,8 @@ async function whoAmI(c: Context<AuthEnv>) {
   const u = await userOf(c.env, row?.userId);
   // app: a connected app (MCP client), not a person at the keyboard; via: its name
   const via = bearer && row?.clientId ? (await db(c.env).select({ name: clients.name }).from(clients).where(eq(clients.id, row.clientId)))[0]?.name : undefined;
-  return u && { ...u, app: !!bearer, via };
+  // canPublish: a person always; a connected app only if the person ticked "publish and deploy" when connecting it (kept on its tokens)
+  return u && { ...u, app: !!bearer, via, canPublish: !bearer || row?.data?.publish === "1" };
 }
 
 export const requireAuth: MiddlewareHandler<AuthEnv> = async (c, next) => {
@@ -97,6 +98,9 @@ export const ownerOnly: MiddlewareHandler<AuthEnv> = async (c, next) => (c.get("
 
 /** Publishing is for people: a connected app (an LLM through MCP, say) can write drafts but never make anything live. */
 export const humanOnly: MiddlewareHandler<AuthEnv> = async (c, next) => (c.get("user").app ? c.json({ error: "Connected apps can save drafts, but only a person can publish." }, 403) : next());
+
+/** Going live (publish, unpublish, deploy, approve): a person, or a connected app whose person allowed it when connecting. The person's own role still applies on top. */
+export const publisher: MiddlewareHandler<AuthEnv> = async (c, next) => (c.get("user").canPublish ? next() : c.json({ error: "This connection can save drafts but not publish or deploy. Disconnect it in Settings > Connected apps and connect again with \"Also let it publish and deploy\" ticked." }, 403));
 
 /** Only same-site paths, so a sign-in link can't bounce someone to another site. */
 const safeNext = (n: string | undefined) => (n && /^\/(?![/\\])/.test(n) ? n : "/");
@@ -121,9 +125,10 @@ async function check(env: AuthEnv["Bindings"], p: Params) {
 }
 
 const consent = (p: Params, name: string, email: string) => page(`<h1>Connect to cosycms</h1>
-<p><strong>${esc(name)}</strong> wants full access to this CMS as <strong>${esc(email)}</strong>: read and change content, collections, and publish.</p>
+<p><strong>${esc(name)}</strong> wants to act in this CMS as <strong>${esc(email)}</strong>, with your permissions: read and change content and collections, and save drafts. Secrets, sign-in, people, webhooks, backups and the publishing target stay with you.</p>
 <p class=muted>Returns to ${esc(p.redirect_uri)}</p>
 <form method=post>${PARAMS.map((k) => `<input type=hidden name=${k} value="${esc(p[k] ?? "")}">`).join("")}
+<p><label><input type=checkbox name=publish value=1> Also let it publish and deploy. What it publishes goes live; you can undo it afterwards.</label></p>
 <button class=go name=decision value=allow>Allow</button> <button name=decision value=deny>Deny</button></form>`);
 
 // ---- routes ---------------------------------------------------------------------------------------------------------
@@ -316,7 +321,11 @@ authRoutes.post("/oauth/authorize", csrf(), async (c) => {
   const back = new URL(p.redirect_uri);
   if (p.state) back.searchParams.set("state", p.state);
   if (form.decision !== "allow") back.searchParams.set("error", "access_denied");
-  else back.searchParams.set("code", await issue(c.env, "code", { userId: user.id, clientId: p.client_id, data: { challenge: p.code_challenge, redirectUri: p.redirect_uri } }));
+  else {
+    // The newest choice wins: tokens from an earlier connection of this app by this person (maybe with publishing on) end here.
+    await db(c.env).delete(tokens).where(and(eq(tokens.userId, user.id), eq(tokens.clientId, p.client_id)));
+    back.searchParams.set("code", await issue(c.env, "code", { userId: user.id, clientId: p.client_id, data: { challenge: p.code_challenge, redirectUri: p.redirect_uri, ...(form.publish === "1" ? { publish: "1" } : {}) } }));
+  }
   return c.redirect(back.toString(), 303);
 });
 
@@ -326,21 +335,21 @@ authRoutes.post("/oauth/token", async (c) => {
   const [client] = await db(c.env).select().from(clients).where(eq(clients.id, f.client_id ?? ""));
   if (!client) return c.json({ error: "invalid_client" }, 401);
 
-  let userId: string | null | undefined;
+  let userId: string | null | undefined, data: Record<string, string> | undefined;
   if (f.grant_type === "authorization_code") {
     const row = await take(c.env, "code", f.code);
     if (!row || row.clientId !== client.id || row.data?.redirectUri !== f.redirect_uri || !(await pkceOk(f.code_verifier ?? "", row.data.challenge))) return fail("invalid_grant");
-    userId = row.userId;
+    userId = row.userId; if (row.data?.publish === "1") data = { publish: "1" };
   } else if (f.grant_type === "refresh_token") {
     const row = await take(c.env, "refresh", f.refresh_token); // rotated: the old one stops working
     if (!row || row.clientId !== client.id) return fail("invalid_grant");
-    userId = row.userId;
+    userId = row.userId; if (row.data?.publish === "1") data = { publish: "1" };
   } else return fail("unsupported_grant_type");
   if (!(await userOf(c.env, userId))) return fail("invalid_grant");
 
   return c.json({
-    access_token: await issue(c.env, "access", { userId: userId!, clientId: client.id }), token_type: "Bearer", expires_in: TTL.access / 1000,
-    refresh_token: await issue(c.env, "refresh", { userId: userId!, clientId: client.id }),
+    access_token: await issue(c.env, "access", { userId: userId!, clientId: client.id, data }), token_type: "Bearer", expires_in: TTL.access / 1000,
+    refresh_token: await issue(c.env, "refresh", { userId: userId!, clientId: client.id, data }),
   }, 200, { "cache-control": "no-store" });
 });
 
@@ -356,14 +365,14 @@ accountRoutes.get("/providers", ownerOnly, async (c) => {
   const origin = new URL(c.req.url).origin;
   return c.json((await providerStatus(c.env.DB, c.env)).map((p) => ({ ...p, callback: `${origin}/auth/${p.id}/callback` })));
 });
-accountRoutes.put("/providers/:id", ownerOnly, async (c) => {
+accountRoutes.put("/providers/:id", ownerOnly, humanOnly, async (c) => {
   const input = z.object({ clientId: z.string().trim().min(1, "Enter the client ID."), secret: z.string().trim().optional() }).safeParse(await c.req.json().catch(() => null));
   if (!input.success) return c.json({ error: input.error.issues[0].message }, 400);
   try { await saveProvider(c.env.DB, c.req.param("id"), input.data, c.env); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
   await log(c, { action: "provider.save", label: c.req.param("id") });
   return c.body(null, 204);
 });
-accountRoutes.delete("/providers/:id", ownerOnly, async (c) => {
+accountRoutes.delete("/providers/:id", ownerOnly, humanOnly, async (c) => {
   if (!isProvider(c.req.param("id"))) return c.json({ error: "Unknown provider." }, 404);
   await clearProvider(c.env.DB, c.req.param("id"));
   await log(c, { action: "provider.remove", label: c.req.param("id") });
@@ -374,7 +383,7 @@ accountRoutes.delete("/providers/:id", ownerOnly, async (c) => {
 accountRoutes.get("/connections", async (c) => {
   const live = await db(c.env).select().from(tokens).where(and(eq(tokens.kind, "refresh"), eq(tokens.userId, c.get("user").id), gt(tokens.expiresAt, new Date())));
   const names = new Map((await db(c.env).select().from(clients)).map((x) => [x.id, x.name]));
-  return c.json(live.filter((t) => t.clientId && names.has(t.clientId)).map((t) => ({ id: t.clientId, name: names.get(t.clientId!), lastActive: t.expiresAt.getTime() - TTL.refresh })));
+  return c.json(live.filter((t) => t.clientId && names.has(t.clientId)).map((t) => ({ id: t.clientId, name: names.get(t.clientId!), lastActive: t.expiresAt.getTime() - TTL.refresh, publish: t.data?.publish === "1" })));
 });
 
 // Disconnecting removes this person's tokens for the app; the app's registration goes once nobody uses it.
@@ -391,7 +400,7 @@ const inviteLink = async (c: { env: AuthEnv["Bindings"]; req: { url: string } },
 accountRoutes.get("/people", ownerOnly, async (c) =>
   c.json((await db(c.env).select().from(users).orderBy(users.createdAt)).map((u) => ({ id: u.id, email: u.email, role: u.role, name: u.name, avatar: u.avatar, hasPassword: !!u.passwordHash }))));
 
-accountRoutes.post("/people", ownerOnly, async (c) => {
+accountRoutes.post("/people", ownerOnly, humanOnly, async (c) => {
   const input = z.object({ email: z.email().transform((e) => e.toLowerCase()) }).safeParse(await c.req.json().catch(() => ({})));
   if (!input.success) return c.json({ error: "Enter a valid email address." }, 400);
   const id = crypto.randomUUID();
@@ -406,11 +415,11 @@ accountRoutes.get("/directory", async (c) =>
   c.json((await db(c.env).select().from(users)).map((u) => ({ email: u.email, name: u.name, avatar: u.avatar }))));
 
 // Also the password reset: a fresh link lets them choose a new password.
-accountRoutes.post("/people/:id/invite", ownerOnly, async (c) =>
+accountRoutes.post("/people/:id/invite", ownerOnly, humanOnly, async (c) =>
   (await userOf(c.env, c.req.param("id"))) ? c.json({ invite: await inviteLink(c, c.req.param("id")) }) : c.json({ error: "not found" }, 404));
 
 // Promote a member to owner, or step another owner back down. You can't change your own role, so there is always at least one owner.
-accountRoutes.put("/people/:id/role", ownerOnly, async (c) => {
+accountRoutes.put("/people/:id/role", ownerOnly, humanOnly, async (c) => {
   const id = c.req.param("id"), input = z.object({ role: z.enum(["owner", "member"]) }).safeParse(await c.req.json().catch(() => null));
   if (!input.success) return c.json({ error: "Role must be owner or member." }, 400);
   if (id === c.get("user").id) return c.json({ error: "You can't change your own role." }, 400);
@@ -420,7 +429,7 @@ accountRoutes.put("/people/:id/role", ownerOnly, async (c) => {
   return c.body(null, 204);
 });
 
-accountRoutes.delete("/people/:id", ownerOnly, async (c) => {
+accountRoutes.delete("/people/:id", ownerOnly, humanOnly, async (c) => {
   const id = c.req.param("id");
   if (id === c.get("user").id) return c.json({ error: "You can't remove yourself." }, 400);
   const gone = await userOf(c.env, id);

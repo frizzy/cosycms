@@ -7,7 +7,8 @@ import { entryLabel } from "./fields.ts";
 // same /api routes the admin uses, with the caller's own credentials, so validation and permissions are identical.
 type Api = { fetch(r: Request, env: unknown): Response | Promise<Response> };
 type Call = (method: string, path: string, body?: unknown | Uint8Array) => Promise<{ ok: boolean; body: any }>;
-type Tool = { name: string; description: string; properties: Record<string, unknown>; required?: string[]; hint?: "read" | "write" | "destroy"; run(a: any, call: Call): Promise<unknown> };
+type Tool = { name: string; description: string; properties: Record<string, unknown>; required?: string[]; hint?: "read" | "write" | "destroy"; publish?: boolean; run(a: any, call: Call): Promise<unknown> };
+// publish: needs the person's say-so for this connection (ticked when connecting); without it the tool is not offered
 
 const RICH = "Rich text fields are read and written as Markdown. Images from the media library are lines like ![alt](cosy:entry/<id>) and blocks are components such as <Figure …>…</Figure>: keep those exactly as they are, they are how the entry stays linked to its images and blocks. A link to another entry is [text](cosy:entry/<id>) (find the id with search_entries); it becomes that entry's page address when published.";
 const entryProps = { collection: { type: "string", description: "Collection key" }, slug: { type: "string", description: "lowercase-letters-numbers-dashes, unique in the collection" },
@@ -136,6 +137,48 @@ const TOOLS: Tool[] = [
       if (!up.ok) return up;
       return call("POST", "/api/entries", { collection: a.collection, slug: a.slug, data: { ...(a.data ?? {}), [ff.key]: up.body } });
     } },
+  { name: "publish_entry", hint: "destroy", publish: true, description: "Make an entry's current draft the live version, as the person who connected this app: their role and the collection's approval rules apply (a member's entry may need an owner's approval first; the error says so). It goes to the site at the next deploy. Give its id, or its collection and slug.",
+    properties: { id: { type: "string" }, collection: { type: "string" }, slug: { type: "string" }, locale: { type: "string" } },
+    async run(a, call) {
+      const e = await fetchEntry(a, call);
+      if (!e.ok) return e;
+      const r = await call("POST", `/api/entries/${encodeURIComponent(e.body.id)}/publish`);
+      return r.ok ? { ok: true, body: { id: r.body.id, slug: r.body.slug, state: r.body.pending ? "edited" : "published", note: "Live in the CMS. Call deploy to send it to the site." } } : r;
+    } },
+  { name: "unpublish_entry", hint: "destroy", publish: true, description: "Take an entry off the site at the next deploy. The draft stays. Give its id, or its collection and slug.",
+    properties: { id: { type: "string" }, collection: { type: "string" }, slug: { type: "string" }, locale: { type: "string" } },
+    async run(a, call) {
+      const e = await fetchEntry(a, call);
+      if (!e.ok) return e;
+      const r = await call("POST", `/api/entries/${encodeURIComponent(e.body.id)}/unpublish`);
+      return r.ok ? { ok: true, body: { id: r.body.id, slug: r.body.slug, state: "draft", note: "Comes off the site at the next deploy." } } : r;
+    } },
+  { name: "deploy", hint: "destroy", publish: true, description: "Build the site's files from what is published and send them to the live site (the Deploy button). Does nothing if nothing changed. With GitHub, the result includes a commit to follow with deploy_status.", properties: {},
+    async run(_, call) {
+      const b = await call("POST", "/api/build");
+      if (!b.ok) return b;
+      const d = await call("POST", "/api/publish");
+      return d.ok ? { ok: true, body: { build: b.body, deploy: d.body } } : d;
+    } },
+  { name: "deploy_status", hint: "read", publish: true, description: "What the site's build did for a commit that deploy sent (GitHub only): give the `ref` or commit id from deploy's answer.",
+    properties: { sha: { type: "string", description: "The full 40-character commit id" } }, required: ["sha"],
+    run: (a, call) => call("GET", `/api/ci?sha=${encodeURIComponent(a.sha ?? "")}`) },
+  { name: "ask_for_review", hint: "write", description: "Ask an owner (or the person in `to`, by email) to review an entry before it is published. They get a notification with your note.",
+    properties: { id: { type: "string" }, to: { type: "string", description: "Email of a person with an account; empty asks any owner" }, note: { type: "string", description: "What to look at (up to 1000 characters)" } }, required: ["id"],
+    run: ({ id, ...b }, call) => call("POST", `/api/entries/${encodeURIComponent(id)}/review`, b) },
+  { name: "approve_entry", hint: "write", publish: true, description: "Approve an entry's current draft for publishing (owners only, for collections that ask for approval). `seen` must be the entry's updatedAt from get_entry, so a version nobody has read can't be approved: if the entry changed since, read it again.",
+    properties: { id: { type: "string" }, seen: { type: "string", description: "updatedAt from get_entry" } }, required: ["id", "seen"],
+    run: ({ id, seen }, call) => call("POST", `/api/entries/${encodeURIComponent(id)}/approve`, { seen }) },
+  { name: "revert_draft", hint: "write", description: "Throw away a published entry's draft changes and go back to the live version.", properties: { id: { type: "string" } }, required: ["id"],
+    run: (a, call) => call("POST", `/api/entries/${encodeURIComponent(a.id)}/revert`) },
+  { name: "list_trash", hint: "read", description: "Deleted entries that can still be restored: each has an `id` (an activity id), the label and who deleted it. Use undo_change with that id to restore one.", properties: {},
+    async run(_, call) {
+      const r = await call("GET", "/api/trash");
+      return r.ok ? { ok: true, body: { days: r.body.days, items: r.body.items.map((t: any) => ({ id: t.id, at: t.at, collection: t.collection, label: t.label, deletedBy: t.actor })) } } : r;
+    } },
+  { name: "undo_change", hint: "write", description: "Undo one change from list_activity (an edit, or a deletion from list_trash): puts the entry back as it was before. Only the entry's draft changes; nothing goes live.",
+    properties: { id: { type: "string", description: "The activity id from list_activity or list_trash" } }, required: ["id"],
+    run: (a, call) => call("POST", `/api/activity/${encodeURIComponent(a.id)}/undo`) },
   { name: "delete_entry", hint: "destroy", description: "Delete an entry. Refused while other entries still use it.", properties: { id: { type: "string" } }, required: ["id"], run: (a, call) => call("DELETE", `/api/entries/${encodeURIComponent(a.id)}`) },
 ];
 
@@ -182,20 +225,20 @@ const VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const ok = (id: unknown, result: unknown) => ({ jsonrpc: "2.0", id, result });
 const err = (id: unknown, code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
 
-async function handle(msg: any, call: Call) {
+async function handle(msg: any, call: Call, canPublish: boolean) {
   const { id, method, params } = msg ?? {};
   if (id === undefined) return undefined; // a notification: nothing to answer
   switch (method) {
     case "initialize":
       return ok(id, { protocolVersion: VERSIONS.includes(params?.protocolVersion) ? params.protocolVersion : VERSIONS[0], capabilities: { tools: {} }, serverInfo: { name: "cosycms", version: "0.1.0" },
-        instructions: "Manage content: call list_collections first, then create or update entries. Changes stay in the CMS until publish is called." });
+        instructions: `Manage content: call list_collections first, then create or update entries. Changes are drafts until an entry is published${canPublish ? " (publish_entry, then deploy to send it to the site)" : "; this connection cannot publish, so a person does that in the admin"}. You act as the person who connected this app, with their permissions.` });
     case "ping": return ok(id, {});
     case "tools/list":
-      return ok(id, { tools: TOOLS.map((t) => ({ name: t.name, description: t.description, inputSchema: { type: "object", properties: t.properties, required: t.required ?? [] },
+      return ok(id, { tools: TOOLS.filter((t) => canPublish || !t.publish).map((t) => ({ name: t.name, description: t.description, inputSchema: { type: "object", properties: t.properties, required: t.required ?? [] },
         annotations: { readOnlyHint: t.hint === "read", destructiveHint: t.hint === "destroy" } })) });
     case "tools/call": {
       const tool = TOOLS.find((t) => t.name === params?.name);
-      if (!tool) return err(id, -32602, `Unknown tool: ${params?.name}`);
+      if (!tool || (tool.publish && !canPublish)) return err(id, -32602, `Unknown tool: ${params?.name}`);
       const r = (await tool.run(params.arguments ?? {}, call)) as { ok: boolean; body: any };
       if (!r.ok && r.body?.error === "not found") r.body = { error: "No entry has that id. Ids are long and must be copied exactly from list_entries or search_entries results; or use get_entry with collection and slug." };
       const text = r.body === undefined ? "Done." : JSON.stringify(r.body, null, 2);
@@ -218,7 +261,7 @@ export const mcpHandler = (api: Api) => async (c: Context) => {
   let msg: any;
   try { msg = await c.req.json(); } catch { return c.json(err(null, -32700, "Parse error"), 400); }
   const batch = Array.isArray(msg);
-  const replies = (await Promise.all((batch ? msg : [msg]).map((m: any) => handle(m, call).catch((e) => err(m?.id ?? null, -32603, String(e.message ?? e)))))).filter(Boolean);
+  const replies = (await Promise.all((batch ? msg : [msg]).map((m: any) => handle(m, call, !!(c.get("user") as { canPublish?: boolean } | undefined)?.canPublish).catch((e) => err(m?.id ?? null, -32603, String(e.message ?? e)))))).filter(Boolean);
   if (!replies.length) return c.body(null, 202);
   return c.json(batch ? replies : replies[0]);
 };

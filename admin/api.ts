@@ -76,7 +76,7 @@ export type LinkProblem = { id: string; collection: string; label: string; local
 export type Used = { id: string; collection: string; slug: string; title: string };
 export type Trashed = { id: string; at: string; actor: string; collection: string; label: string; entryId: string };
 export type Counts = Record<string, { drafts: number; edited: number }>;
-export type Connection = { id: string; name: string; lastActive: number };
+export type Connection = { id: string; name: string; lastActive: number; publish?: boolean };
 
 type Turn = { role: "user" | "assistant"; content: string };
 // An answer that arrives line by line; onText gets everything written so far. Resolves with the closing line.
