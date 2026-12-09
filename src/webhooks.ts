@@ -37,10 +37,10 @@ export async function sign(secret: string, body: string) {
   return `sha256=${hex(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(body)))}`;
 }
 
-/** What a hook's own message template can use: ${event} ${at} ${by} and the entry's ${id} ${collection} ${slug} ${label}. Each value goes in as a safe JSON string piece, so put the quotes in the template: {"text": "${label} was published"}. */
-export const BODY_VARS = ["event", "at", "by", "id", "collection", "slug", "label"];
-const SAMPLE = { event: "entry.publish", at: "2026-01-01T00:00:00.000Z", by: "someone@example.com", entry: { id: "1", collection: "posts", slug: "hello", label: "Hello" } };
-const filled = (t: string, p: any) => fillTemplate(t, { event: p.event, at: p.at, by: p.by, ...p.entry }, (s) => JSON.stringify(s).slice(1, -1), true);
+/** What a hook's own message template can use: ${event} ${at} ${by} ${delivery} and the entry's ${id} ${collection} ${slug} ${label}. Each value goes in as a safe JSON string piece, so put the quotes in the template: {"text": "${label} was published"}. */
+export const BODY_VARS = ["event", "at", "by", "delivery", "id", "collection", "slug", "label"];
+const SAMPLE = { event: "entry.publish", at: "2026-01-01T00:00:00.000Z", by: "someone@example.com", delivery: "d1", entry: { id: "1", collection: "posts", slug: "hello", label: "Hello" } };
+const filled = (t: string, p: any) => fillTemplate(t, { event: p.event, at: p.at, by: p.by, delivery: p.delivery, ...p.entry }, (s) => JSON.stringify(s).slice(1, -1), true);
 /** Why a message template can't be used, or undefined: it must only use the names above and come out as JSON. */
 export function bodyError(t: string): string | undefined {
   const bad = templateError(t, true) ?? [...t.matchAll(/\$\{\s*([A-Za-z]\w*)/g)].map((m) => m[1]).filter((n) => !BODY_VARS.includes(n)).map((n) => `There is no “{${n}}” here. These exist: ${BODY_VARS.join(", ")}.`)[0];
@@ -53,7 +53,7 @@ export async function callHook(h: Hook, payload: unknown, ms = 4000): Promise<st
   let body: string;
   try { body = h.body ? filled(h.body, payload) : JSON.stringify(payload); if (h.body) JSON.parse(body); } catch { return "its message template doesn't make JSON"; }
   try {
-    const res = await fetch(h.url, { method: "POST", headers: { "content-type": "application/json", "user-agent": "cosycms-webhook", ...(h.secret ? { "x-cosy-signature": await sign(h.secret, body) } : {}) }, body, redirect: "manual", signal: AbortSignal.timeout(ms) });
+    const res = await fetch(h.url, { method: "POST", headers: { "content-type": "application/json", "user-agent": "cosycms-webhook", "x-cosy-delivery": (payload as { delivery?: string }).delivery ?? crypto.randomUUID(), ...(h.secret ? { "x-cosy-signature": await sign(h.secret, body) } : {}) }, body, redirect: "manual", signal: AbortSignal.timeout(ms) });
     return res.status >= 200 && res.status < 300 ? "" : `answered ${res.status}`;
   } catch (e) { return (e as Error).name === "TimeoutError" ? "took too long" : (e as Error).message; }
 }
@@ -68,7 +68,7 @@ const failNote = (d1: D1Database, h: { id: string; url: string }, event: string,
 export async function emit(d1: D1Database, env: Env, event: HookEvent, entry: { id: string; collection: string; slug: string; label: string }, by: string, after?: (run: () => Promise<unknown>) => void) {
   try {
     const hooks = (await loadHooks(d1, env)).filter((h) => h.events.includes(event)), db = drizzle(d1), at = new Date();
-    for (const h of hooks) await db.insert(webhookLog).values({ id: crypto.randomUUID(), hookId: h.id, host: new URL(h.url).host, event, at, body: JSON.stringify({ event, at: at.toISOString(), by, entry }), status: "retrying", error: null, attempts: 0, nextAt: at });
+    for (const h of hooks) { const id = crypto.randomUUID(); await db.insert(webhookLog).values({ id, hookId: h.id, host: new URL(h.url).host, event, at, body: JSON.stringify({ event, at: at.toISOString(), by, delivery: id, entry }), status: "retrying", error: null, attempts: 0, nextAt: at }); }
     if (hooks.length) after?.(() => retryHooks(d1, env));
   } catch { /* webhooks are a nicety */ }
 }
@@ -85,7 +85,7 @@ export async function retryHooks(d1: D1Database, env: Env, now = Date.now(), onl
     await Promise.all(due.map(async (r) => {
       const h = hooks.find((x) => x.id === r.hookId);
       if (!h) { await db.update(webhookLog).set({ status: "failed", error: "The webhook was removed.", nextAt: null }).where(eq(webhookLog.id, r.id)); return; }
-      const why = await callHook(h, JSON.parse(r.body)), tries = r.attempts + 1;
+      const why = await callHook(h, { ...JSON.parse(r.body), delivery: r.id }), tries = r.attempts + 1;
       if (!why) await db.update(webhookLog).set({ status: "ok", error: null, attempts: tries, nextAt: null }).where(eq(webhookLog.id, r.id));
       else if (tries >= 3) { await db.update(webhookLog).set({ status: "failed", error: why, attempts: tries, nextAt: null }).where(eq(webhookLog.id, r.id)); await failNote(d1, h, r.event, why, tries); }
       else await db.update(webhookLog).set({ error: why, attempts: tries, nextAt: new Date(now + RETRY_AFTER[tries - 1]) }).where(eq(webhookLog.id, r.id));

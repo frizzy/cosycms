@@ -46,8 +46,8 @@ import { PROVIDERS, TASKS, connectionKey, listModels, loadModels, saveModels } f
 
 type Env = { Bindings: { DB: D1Database; BLOBS: R2Bucket; SETTINGS_KEY?: string; GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPO?: string; GITHUB_BRANCH?: string; GITHUB_DIR?: string; TICK_TOKEN?: string; HUB?: DurableObjectNamespace }; Variables: { user: { id: string; email: string; role: "owner" | "member"; app?: boolean; via?: string } } };
 const app = new Hono<Env>().basePath("/api");
-// Every change that moves the bell or a review badge tells the open admins to look again (src/hub.ts); registered first so it wraps every route below.
-const LIVE = /\/(entries\/[^/]+\/(review|approve|publish|unpublish)|notifications)/; // changes that move the bell or a review badge
+// Every change to entries or notifications tells the open admins to look again (src/hub.ts); registered first so it wraps every route below.
+const LIVE = /\/(entries|notifications|import|trash)(\/|$)/; // changes that move the bell, a review badge or an entry
 app.use("*", async (c, next) => { await next(); if (c.req.method !== "GET" && c.res.status < 400 && LIVE.test(c.req.path)) soon(c)(() => ping(c.env) ?? Promise.resolve()); });
 
 const Input = z.object({
@@ -1312,7 +1312,7 @@ app.get("/settings/webhooks/:id/log", humanOnly, ownerOnly, async (c) => c.json(
 app.post("/settings/webhooks/:id/test", humanOnly, ownerOnly, async (c) => {
   const h = (await loadHooks(c.env.DB, c.env)).find((x) => x.id === c.req.param("id"));
   if (!h) return c.json({ error: "not found" }, 404);
-  const why = await callHook(h, { event: "test", at: new Date().toISOString(), by: c.get("user").email, entry: { id: "test", collection: "posts", slug: "test", label: "Test entry" } }, 10_000); // longer than a real delivery: the first call to a host can be slow
+  const why = await callHook(h, { event: "test", at: new Date().toISOString(), by: c.get("user").email, delivery: "test", entry: { id: "test", collection: "posts", slug: "test", label: "Test entry" } }, 10_000); // longer than a real delivery: the first call to a host can be slow
   return c.json({ ok: !why, error: why || undefined });
 });
 app.post("/settings/webhooks/:id/send-now", humanOnly, ownerOnly, async (c) => c.json({ sent: await retryHooks(c.env.DB, c.env, Date.now(), c.req.param("id")) }));
@@ -1471,10 +1471,10 @@ app.get("/notifications", humanOnly, async (c) => {
 });
 // Live push (src/hub.ts): the admin keeps one event stream open and looks again when told. 404 without a hub, so the admin just polls.
 app.get("/live", humanOnly, (c) => stream(c.env, c.req.raw.signal) ?? c.json({ error: "not available" }, 404));
-// What the open admin polls for: the unread count, and a marker that changes whenever a review is asked, answered or approved (so panels reload only then).
+// What the open admin polls for: the unread count, and a marker that changes whenever a review is asked, answered or approved or an entry is saved, added or deleted (so panels reload only then).
 app.get("/pulse", humanOnly, async (c) => {
   const [{ n }] = await db(c).select({ n: count() }).from(notifications).where(and(isNull(notifications.readAt), mine(c)));
-  const row = await c.env.DB.prepare("select (select count(*) || ':' || coalesce(max(at), 0) from reviews) || '/' || (select count(*) || ':' || coalesce(max(at), 0) from approvals) as m").first<{ m: string }>();
+  const row = await c.env.DB.prepare("select (select count(*) || ':' || coalesce(max(at), 0) from reviews) || '/' || (select count(*) || ':' || coalesce(max(at), 0) from approvals) || '/' || (select count(*) || ':' || coalesce(max(updatedAt), 0) from entries) as m").first<{ m: string }>();
   return c.json({ unread: n, reviews: row?.m ?? "" });
 });
 app.post("/notifications/read", humanOnly, async (c) => { await db(c).update(notifications).set({ readAt: new Date() }).where(and(isNull(notifications.readAt), mine(c))); return c.body(null, 204); });

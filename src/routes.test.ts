@@ -1167,9 +1167,9 @@ test("a file of more than 300 entries imports in batches, one after another", as
 });
 
 test("a webhook can send its own message: a JSON template, values made safe, checked when saved, signed as sent", async () => {
-  const { call, id, tick } = await setup(), real = globalThis.fetch, got: { body: string; sig: string | null }[] = [];
+  const { call, id, tick } = await setup(), real = globalThis.fetch, got: { body: string; sig: string | null; delivery: string | null }[] = [];
   const flush = () => new Promise((r) => setTimeout(r, 30));
-  globalThis.fetch = (async (_u: string, o: RequestInit) => { got.push({ body: String(o.body), sig: new Headers(o.headers).get("x-cosy-signature") }); return new Response("ok"); }) as never;
+  globalThis.fetch = (async (_u: string, o: RequestInit) => { got.push({ body: String(o.body), sig: new Headers(o.headers).get("x-cosy-signature"), delivery: new Headers(o.headers).get("x-cosy-delivery") }); return new Response("ok"); }) as never;
   try {
     const url = "https://hooks.example.com/slack";
     for (const bad of ['{"text": "${nope}"}', '{"text": "${label}"', "not json ${label}", '{"text": "${label|shout}"}'])
@@ -1184,6 +1184,11 @@ test("a webhook can send its own message: a JSON template, values made safe, che
     const { callHook } = await import("./webhooks.ts");
     await callHook({ id: "x", url, events: ["entry.publish"], body: '{"t": "${label}"}' }, { event: "e", at: "a", by: "b", entry: { id: "1", collection: "c", slug: "s", label: 'He said "hi"\nbye' } });
     assert.equal(JSON.parse(got[1].body).t, 'He said "hi"\nbye', "quotes and newlines are escaped, so the JSON stays valid");
+    // The delivery id is in the header and available as ${delivery}; it is the delivery's row id, so it can be matched in the log.
+    await call("PUT", `/settings/webhooks/${a.id}`, { body: '{"d": "${delivery}"}' });
+    await call("POST", `/entries/${id}/unpublish`); await call("POST", `/entries/${id}/publish`); await flush();
+    const last = got[got.length - 1], logRows = (await call("GET", `/settings/webhooks/${a.id}/log`)).body as { id: string }[];
+    assert.equal(JSON.parse(last.body).d, last.delivery); assert.ok(logRows.some((r) => r.id === last.delivery), "matches the log");
     assert.equal((await call("PUT", `/settings/webhooks/${a.id}`, { body: "{broken" })).status, 400);
     assert.equal((await call("PUT", `/settings/webhooks/${a.id}`, { body: "" })).body.body, "", "empty goes back to the standard message");
     await call("POST", `/entries/${id}/unpublish`); await call("POST", `/entries/${id}/publish`); await flush();
@@ -1198,8 +1203,14 @@ test("live push: /live is 404 without a hub; with one, publishing and review cha
   env.HUB = { idFromName: () => "x", get: () => ({ fetch: async (url: string, o?: RequestInit) => { seen.push(`${o?.method ?? "GET"} ${new URL(url).pathname}`); return new Response('{"stream":true}', { headers: { "content-type": "text/event-stream" } }); } }) }; // the call helper reads JSON; the real stream is covered in hub.test.ts
   const live = await call("GET", "/live");
   assert.equal(live.status, 200); assert.deepEqual(seen, ["GET /stream"]);
-  await call("POST", `/entries/${id}/publish`);
-  await call("GET", "/pulse"); await call("PUT", `/entries/${id}`, { data: { title: "x" } }); // reads and plain saves don't ping
-  await new Promise((r) => setTimeout(r, 20));
-  assert.deepEqual(seen.filter((s) => s.startsWith("POST")), ["POST /ping"]);
+  const flush = () => new Promise((r) => setTimeout(r, 20)), pings = () => seen.filter((s) => s.startsWith("POST")).length;
+  await call("POST", `/entries/${id}/publish`); await flush();
+  assert.equal(pings(), 1);
+  const marker = async () => (await call("GET", "/pulse")).body.reviews;
+  await flush(); assert.equal(pings(), 1, "reads don't ping");
+  const before = await marker();
+  await new Promise((r) => setTimeout(r, 5)); // saves are stamped to the millisecond
+  assert.equal((await call("PUT", `/entries/${id}`, { collection: "posts", slug: "hello", data: { title: "changed" } })).status, 200);
+  await flush(); assert.equal(pings(), 2, "a save pings too");
+  assert.notEqual(await marker(), before, "and moves the pulse marker, so lists and panels look again");
 });
