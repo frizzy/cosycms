@@ -1,4 +1,6 @@
 <script lang="ts">
+  import CloseIcon from "./CloseIcon.svelte";
+  import ChevronIcon from "./ChevronIcon.svelte";
   import MarkdownIcon from "./MarkdownIcon.svelte";
   import OutlineIcon from "./OutlineIcon.svelte";
   import LinkIcon from "./LinkIcon.svelte";
@@ -227,7 +229,7 @@
     {#if blocks.length}
       <!-- A menu of our own, not a <select>: the toolbar cancels mousedown to keep the editor's selection, which native dropdowns don't survive in every browser. -->
       <div class="blockmenu">
-        <button type="button" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>Block ▾</button>
+        <button type="button" aria-haspopup="menu" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>Block <ChevronIcon dir="down" size={14} /></button>
         {#if menuOpen}
           <ul role="menu" class="menu-pop">
             {#each blocks as b (b.key)}<li role="none"><button type="button" role="menuitem" onclick={() => { menuOpen = false; insertBlock(b.key); }}>{b.label}</button></li>{/each}
@@ -237,7 +239,7 @@
     {/if}
     {#if templates.length && blank}
       <div class="blockmenu">
-        <button type="button" aria-haspopup="menu" aria-expanded={tplOpen} onclick={() => (tplOpen = !tplOpen)}>Start from… ▾</button>
+        <button type="button" aria-haspopup="menu" aria-expanded={tplOpen} onclick={() => (tplOpen = !tplOpen)}>Start from… <ChevronIcon dir="down" size={14} /></button>
         {#if tplOpen}
           <ul role="menu" class="menu-pop">
             {#each templates as t (t.key)}<li role="none"><button type="button" role="menuitem" onclick={() => { tplOpen = false; if (onchat) onchat(t); else useTemplate(t); }}>{t.label}</button></li>{/each}
@@ -261,12 +263,12 @@
   <ul>{#each nodes as n (n.h.pos)}<li><button type="button" class:here={n.h.pos === here} aria-current={n.h.pos === here ? "location" : undefined} onclick={() => jump(n.h.pos)}>{n.h.text}</button>{#if n.kids.length}{@render branch(n.kids)}{/if}</li>{/each}</ul>
 {/snippet}
 <dialog bind:this={olDlg} use:portal class="outline-dlg" aria-labelledby="ol-title">
-  <header><h1 id="ol-title">Outline</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => olDlg.close()}>×</button></header>
+  <header><h1 id="ol-title">Outline</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => olDlg.close()}><CloseIcon /></button></header>
   <div class="otree">{@render branch(tree)}</div>
 </dialog>
 
 <dialog bind:this={dlg} use:portal aria-labelledby="md-title">
-  <header><h1 id="md-title">Markdown</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => dlg.close()}>×</button></header>
+  <header><h1 id="md-title">Markdown</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => dlg.close()}><CloseIcon /></button></header>
   <p class="muted">This is what gets published. Edit it or paste Markdown here, then apply to replace the content. HTML, tables and anything else the editor can't show is kept exactly as written.</p>
   <textarea class="mdbox" bind:value={md} spellcheck="false" aria-label="Markdown"></textarea>
   <div class="dialog-actions">

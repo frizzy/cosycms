@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from "./CloseIcon.svelte";
   import { api, type Entry } from "./api";
   import { store } from "./store.svelte";
   import { entryLabel } from "../src/fields";
@@ -43,7 +44,7 @@
 </script>
 
 <dialog bind:this={dlg} use:portal aria-labelledby="ld-{uid}">
-  <header><h1 id="ld-{uid}">Link</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => dlg.close()}>×</button></header>
+  <header><h1 id="ld-{uid}">Link</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => dlg.close()}><CloseIcon /></button></header>
   <form onsubmit={submit}>
     <div class="tabs" role="tablist">
       <a href="#link" role="tab" aria-selected={mode === "web"} class:active={mode === "web"} onclick={(e) => { e.preventDefault(); mode = "web"; }}>Web address</a>

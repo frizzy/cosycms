@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from "./CloseIcon.svelte";
   import { tick } from "svelte";
   import { api } from "./api";
   import { splitReply } from "../src/aichat";
@@ -33,7 +34,7 @@
 </script>
 
 <dialog bind:this={dlg} use:portal class="aichat" aria-labelledby="chat-title" oncancel={(e) => { e.preventDefault(); onclose(); }}>
-  <header><h1 id="chat-title">Chat about {field || "this text"}</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={onclose}>×</button></header>
+  <header><h1 id="chat-title">Chat about {field || "this text"}</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={onclose}><CloseIcon /></button></header>
   <details class="chat-text">
     <summary>The text</summary>
     <div>{text}</div>

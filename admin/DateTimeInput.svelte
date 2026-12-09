@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ChevronIcon from "./ChevronIcon.svelte";
   // A date and time picker. The value is a UTC ISO string (or undefined when empty); the picker works in the browser's timezone.
   // Native datetime-local inputs are unreliable (Safari shows a default date but keeps the value empty until every part is touched),
   // so this is a calendar plus a time box, and choosing either part fills in a sensible other part.
@@ -56,9 +57,9 @@
   {#if open}
     <div class="dt-pop" role="dialog" aria-label="Pick a date and time">
       <div class="dt-head">
-        <button type="button" class="ghost" aria-label="Previous month" onclick={() => step(-1)}>‹</button>
+        <button type="button" class="ghost" aria-label="Previous month" onclick={() => step(-1)}><ChevronIcon dir="left" /></button>
         <strong>{month}</strong>
-        <button type="button" class="ghost" aria-label="Next month" onclick={() => step(1)}>›</button>
+        <button type="button" class="ghost" aria-label="Next month" onclick={() => step(1)}><ChevronIcon dir="right" /></button>
       </div>
       <div class="dt-grid" role="grid">
         {#each names as n}<span class="dt-dow" aria-hidden="true">{n}</span>{/each}

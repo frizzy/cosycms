@@ -317,7 +317,7 @@ nav a { display:flex; align-items:center; }
 .picker-list { grid-template-columns:minmax(0, 1fr); } /* long titles clip instead of widening the list */
 .crumbs { display:flex; align-items:center; gap:.5rem 1rem; flex-wrap:wrap; font-size:.9rem; margin-bottom:.6rem; } .crumbs .spacer { flex:1; } .crumbs .livestate { margin:0; }
 .listbar { display:flex; align-items:center; gap:.6rem; margin-bottom:1.1rem; } .listbar .search { margin:0; flex:1; } .listbar select { width:auto; }
-.seg { display:flex; } .seg button { border-radius:0; } .seg button:first-child { border-radius:6px 0 0 6px; } .seg button:last-child { border-radius:0 6px 6px 0; margin-left:-1px; } .seg button[aria-pressed=true] { background:var(--surface); color:var(--text, inherit); font-weight:600; }
+.seg { display:flex; gap:0; } /* gap:0: inside a header, the header span rule would add a gap */ .seg > button { border-radius:0; } .seg > button:first-child { border-radius:var(--radius) 0 0 var(--radius); } .seg > button:last-child { border-radius:0 var(--radius) var(--radius) 0; margin-left:-1px; } .seg > button[aria-pressed=true] { position:relative; z-index:1; } .seg button[aria-pressed=true] { background:var(--accent-soft); color:var(--accent-text); font-weight:600; }
 .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(10rem,1fr)); gap:1rem; } .grid.busy { opacity:.6; transition:opacity .15s; } .grid .empty { grid-column:1/-1; }
 .gtile { display:grid; gap:.35rem; min-width:0; font-size:.85rem; text-decoration:none; color:inherit; } .gtile img, .gtile .noimg { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; border:1px solid var(--line); background:var(--surface); display:block; }
 .gtile:hover img, .gtile:focus-visible img { border-color:var(--muted); } .gtile .cap { display:flex; align-items:center; gap:.35rem; min-width:0; } .gtile .cap .ell { flex:1; } .gtile .cap > span:not(.ell) { color:var(--ok); display:inline-flex; } .gtile .cap > span.edited { color:var(--warn); }
@@ -567,3 +567,5 @@ header.sub { justify-content:flex-end; align-items:center; gap:.4rem; margin:-.4
 
 input[type=file] { padding:.35rem; }
 input[type=file]::file-selector-button { font:inherit; padding:.35rem .8rem; margin-right:.7rem; background:transparent; color:var(--ink); border:1px solid var(--line-strong); border-radius:var(--radius); cursor:pointer; }
+
+.cal-head > button.ghost, .dt-head > button.ghost { display:inline-flex; align-items:center; justify-content:center; min-width:2.1rem; padding:.35rem .45rem; } .cal-show > button { display:inline-flex; align-items:center; gap:.3rem; }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from "./CloseIcon.svelte";
   import { api, type Channel } from "./api";
   import { store } from "./store.svelte";
   import { toast } from "./toast.svelte";
@@ -54,7 +55,7 @@
 </script>
 
 <dialog bind:this={dlg} use:portal aria-labelledby="dp-title" onclose={() => { watchId++; ciWatch = false; }}>
-  <header><h1 id="dp-title">{preview ? "Update preview" : "Deploy"}</h1><button type="button" class="icon-btn close" aria-label="Close" disabled={stage === "deploying"} onclick={() => dlg.close()}>×</button></header>
+  <header><h1 id="dp-title">{preview ? "Update preview" : "Deploy"}</h1><button type="button" class="icon-btn close" aria-label="Close" disabled={stage === "deploying"} onclick={() => dlg.close()}><CloseIcon /></button></header>
 
   {#if store.preview && store.deploy}
     <div class="inline" role="group" aria-label="Where to send it">

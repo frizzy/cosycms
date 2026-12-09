@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from "./CloseIcon.svelte";
   // The keys that work anywhere or in a list. Opened with ? (or from the command palette).
   let dlg: HTMLDialogElement;
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
@@ -11,7 +12,7 @@
 </script>
 
 <dialog bind:this={dlg} use:portal aria-labelledby="sc-title" onclick={(e) => { if (e.target === dlg) dlg.close(); }}>
-  <header><h1 id="sc-title">Keyboard shortcuts</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => dlg.close()}>×</button></header>
+  <header><h1 id="sc-title">Keyboard shortcuts</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => dlg.close()}><CloseIcon /></button></header>
   <dl class="keys">{#each keys as [k, what]}<dt><kbd>{k}</kbd></dt><dd>{what}</dd>{/each}</dl>
 </dialog>
 

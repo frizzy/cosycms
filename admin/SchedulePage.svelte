@@ -1,4 +1,8 @@
 <script lang="ts">
+  import CloseIcon from "./CloseIcon.svelte";
+  import ChevronIcon from "./ChevronIcon.svelte";
+  import CalendarIcon from "./CalendarIcon.svelte";
+  import ListIcon from "./ListIcon.svelte";
   import { api, type Activity } from "./api";
   import ClockIcon from "./ClockIcon.svelte";
   import { store } from "./store.svelte";
@@ -61,18 +65,18 @@
 
 <svelte:window onpointerdown={(e) => picking && menu && !menu.contains(e.target as Node) && (picking = false)} />
 <header><h1>Schedule</h1>
-  <span class="seg" role="group" aria-label="View"><button type="button" class="ghost" aria-pressed={view === "list"} onclick={() => show("list")}>List</button><button type="button" class="ghost" aria-pressed={view === "calendar"} onclick={() => show("calendar")}>Calendar</button></span>
+  <span class="seg" role="group" aria-label="View"><button type="button" class="ghost" aria-pressed={view === "list"} aria-label="List" title="List" onclick={() => show("list")}><ListIcon /></button><button type="button" class="ghost" aria-pressed={view === "calendar"} aria-label="Calendar" title="Calendar" onclick={() => show("calendar")}><CalendarIcon /></button></span>
 </header>
 {#if error}<p class="error">{error}</p>
 {:else if loading}<div class="stack" aria-busy="true" aria-label="Loading"><div class="skel" style="height:44px"></div><div class="skel" style="height:44px"></div></div>
 {:else if view === "calendar"}
   <div class="cal-head">
-    <button type="button" class="ghost" aria-label="Previous month" onclick={() => step(-1)}>‹</button>
+    <button type="button" class="ghost" aria-label="Previous month" onclick={() => step(-1)}><ChevronIcon dir="left" /></button>
     <strong>{month.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</strong>
-    <button type="button" class="ghost" aria-label="Next month" onclick={() => step(1)}>›</button>
+    <button type="button" class="ghost" aria-label="Next month" onclick={() => step(1)}><ChevronIcon dir="right" /></button>
     <button type="button" class="ghost" onclick={() => (month = new Date(new Date().getFullYear(), new Date().getMonth(), 1))}>Today</button>
     <span class="cal-show" bind:this={menu}>
-      <button type="button" class="ghost" aria-haspopup="menu" aria-expanded={picking} onclick={() => (picking = !picking)}>Publish dates{shown.length ? ` (${shown.length})` : ""} ▾</button>
+      <button type="button" class="ghost" aria-haspopup="menu" aria-expanded={picking} onclick={() => (picking = !picking)}>Publish dates{shown.length ? ` (${shown.length})` : ""} <ChevronIcon dir="down" size={14} /></button>
       {#if picking}
         <div class="menu-pop" role="menu" aria-label="Collections whose publish dates are shown">
           {#each store.collections as c (c.key)}<label class="check"><input type="checkbox" checked={shown.includes(c.key)} onchange={() => toggle(c.key)} />{c.label}</label>{/each}
@@ -124,7 +128,7 @@
 
 {#if openDay}
   <dialog bind:this={dlg} use:portal class="cal-dlg" aria-labelledby="cal-dlg-title" oncancel={(e) => { e.preventDefault(); openDay = null; }}>
-    <header><h1 id="cal-dlg-title">{openDay.toLocaleDateString(undefined, { dateStyle: "full" })}</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => (openDay = null)}>×</button></header>
+    <header><h1 id="cal-dlg-title">{openDay.toLocaleDateString(undefined, { dateStyle: "full" })}</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => (openDay = null)}><CloseIcon /></button></header>
     <ul class="cal-list">
       {#each on(openDay) as m}
         <li><a href={m.href} onclick={() => (openDay = null)} class:done={m.done} class:failed={m.failed}><span class="cal-t">{clock(m.at)}</span><span class="grow"><span class="title">{m.label}</span><span class="snip">{m.what}</span></span></a></li>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from "./CloseIcon.svelte";
   import type { Field } from "../src/fields";
   import { entryLabel, fileFieldOf } from "../src/fields";
   import { blobUrl, type FileValue } from "../src/images";
@@ -26,7 +27,7 @@
 
 {#if open}
   <dialog bind:this={dlg} use:portal class="preview" aria-labelledby="pv-title" oncancel={(e) => { e.preventDefault(); onclose(); }} onclick={(e) => { if (e.target === dlg) onclose(); }}>
-    <header><h1 id="pv-title">Preview</h1><button type="button" class="icon-btn close" aria-label="Close preview" onclick={onclose}>×</button></header>
+    <header><h1 id="pv-title">Preview</h1><button type="button" class="icon-btn close" aria-label="Close preview" onclick={onclose}><CloseIcon /></button></header>
     <p class="muted">The content as it stands in the form, saved or not. It isn't styled like your site.</p>
     <!-- Any picture opens larger in the lightbox. -->
     <article class="pv" role="presentation" onclick={(e) => { const i = e.target; if (i instanceof HTMLImageElement) store.zoom = { src: i.src, alt: i.alt }; }}>

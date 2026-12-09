@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from "./CloseIcon.svelte";
   import { api, type Entry } from "./api";
   import { store } from "./store.svelte";
   import { entryLabel, fileFieldOf, slugify } from "../src/fields";
@@ -72,7 +73,7 @@
 <dialog bind:this={dlg} use:portal aria-labelledby={tid} onclose={() => (mode = "pick")}>
   <header>
     <h1 id={tid}>{mode === "create" ? `New ${noun}` : target?.label ?? "Choose"}</h1>
-    <button type="button" class="icon-btn close" aria-label="Close" onclick={() => dlg.close()}>×</button>
+    <button type="button" class="icon-btn close" aria-label="Close" onclick={() => dlg.close()}><CloseIcon /></button>
   </header>
   {#if !target}
     <p class="error">This points at a collection that no longer exists.</p>

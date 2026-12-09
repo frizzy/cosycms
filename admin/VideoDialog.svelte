@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from "./CloseIcon.svelte";
   import { parseVideo, videoLabel } from "../src/video";
 
   // Asks for a YouTube or Vimeo address (and, if wanted, a title for people using screen readers) for a video in the rich text.
@@ -13,7 +14,7 @@
 </script>
 
 <dialog bind:this={dlg} use:portal aria-labelledby="vd-{uid}">
-  <header><h1 id="vd-{uid}">{editing ? "Edit video" : "Add a video"}</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => dlg.close()}>×</button></header>
+  <header><h1 id="vd-{uid}">{editing ? "Edit video" : "Add a video"}</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => dlg.close()}><CloseIcon /></button></header>
   <form onsubmit={submit} class="stack">
     <label>YouTube, Vimeo or video file address<input type="url" bind:value={url} required placeholder="https://www.youtube.com/watch?v=…" /></label>
     {#if url.trim() && !video}<p class="error" style="margin:0">That isn't a YouTube or Vimeo address or an https link to an .mp4 or .webm file. Paste the link from the video's page or its Share button.</p>

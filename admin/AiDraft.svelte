@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from "./CloseIcon.svelte";
   import { tick } from "svelte";
   import { api } from "./api";
   import { splitDraft } from "../src/aichat";
@@ -32,7 +33,7 @@
 </script>
 
 <dialog bind:this={dlg} use:portal class="aichat" aria-labelledby="draft-title" oncancel={(e) => { e.preventDefault(); onclose(); }}>
-  <header><h1 id="draft-title">{template ? `Start from “${template.label}” with a chat` : continuing ? "Continue this entry with a chat" : "Start a new entry with a chat"}</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={onclose}>×</button></header>
+  <header><h1 id="draft-title">{template ? `Start from “${template.label}” with a chat` : continuing ? "Continue this entry with a chat" : "Start a new entry with a chat"}</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={onclose}><CloseIcon /></button></header>
   <div class="chat-log" bind:this={log} role="log" aria-live="polite" aria-label="Conversation">
     {#if !turns.length}<p class="muted">{template ? "Say what this is about. The draft follows the template, and you can keep chatting to change it." : continuing ? "Say what you want to do with what's already in the form. You'll get a draft that builds on it, and you can keep chatting to change it." : "Say what it's about. You'll get a draft to use in the form, and you can keep chatting to change it."}</p>{/if}
     {#each turns as t, i (i)}
