@@ -10,8 +10,11 @@
 
 {#if avatar?.startsWith("media/")}<img class="avatar" src={blobUrl(avatar)} alt="" width={size} height={size} />
 {:else if preset}
-  <svg class="avatar" viewBox="0 0 8 8" width={size} height={size} shape-rendering="crispEdges" aria-hidden="true">
-    <rect width="8" height="8" fill={preset.bg} />
-    {#each preset.rows as row, y}{#each [...row] as ch, x}{#if ch !== "."}<rect {x} {y} width="1" height="1" fill={ch === "a" ? preset.a : ch === "b" ? preset.b : "#10181b"} />{/if}{/each}{/each}
+  <svg class="avatar sprite" viewBox="0 0 8 8" width={size} height={size} shape-rendering="crispEdges" aria-hidden="true" style="--a: light-dark({preset.la}, {preset.a}); --b: light-dark({preset.lb}, {preset.b})">
+    {#each preset.rows as row, y}{#each [...row] as ch, x}{#if ch !== "."}<rect class={ch === "a" ? "a" : ch === "b" ? "b" : "ink"} {x} {y} width="1" height="1" />{/if}{/each}{/each}
   </svg>
 {:else}<UserIcon />{/if}
+
+<style>
+  .a { fill:var(--a); } .b { fill:var(--b); } .ink { fill:#10181b; }
+</style>
