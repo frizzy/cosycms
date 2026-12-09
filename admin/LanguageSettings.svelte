@@ -24,9 +24,8 @@
 </script>
 
 <section class="stack">
-  <h2>Languages</h2>
   <p class="muted">Each language of a page is its own entry, with its own slug and its own publish state, linked to the others. Published files carry <code>locale</code> and <code>translationKey</code>, and go in <code>&lt;folder&gt;/&lt;language&gt;/</code>, or wherever <code>{"{locale}"}</code> is in a collection's folder. Leave this empty for a site in one language.</p>
-  <div class="stack"><span>Available languages</span><TagsInput bind:value={list} suggestions={COMMON} label={langName} /></div>
+  <div class="stack"><span style="font-weight:600; font-size:.9rem">Available languages</span><TagsInput bind:value={list} suggestions={COMMON} label={langName} /></div>
   {#if list.length}
     <label>Default language
       <select bind:value={def}>{#each list as l}<option value={l}>{langName(l)} ({l})</option>{/each}</select>

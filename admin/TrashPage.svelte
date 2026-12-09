@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { person } from "./people";
   import { api, type Trashed } from "./api";
   import { refreshCounts, store } from "./store.svelte";
   import { toast } from "./toast.svelte";
@@ -27,8 +28,8 @@
     {#each items as t (t.id)}
       <li>
         <time datetime={t.at}>{when(t.at)}</time>
-        <span class="what"><strong>{t.label}</strong> <span class="muted">in {colLabel(t.collection)}, deleted by {t.actor}</span>
-          <button type="button" class="ghost undo" onclick={() => restore(t)}>Restore</button></span>
+        <span class="what"><strong>{t.label}</strong> <span class="muted">in {colLabel(t.collection)}, deleted by {person(t.actor).name}</span>
+          <button type="button" class="ghost undo" style="display:block; margin-top:.4rem" onclick={() => restore(t)}>Restore</button></span>
       </li>
     {/each}
   </ol>

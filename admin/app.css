@@ -560,3 +560,6 @@ header.sub { justify-content:flex-end; align-items:center; gap:.4rem; margin:-.4
 .hits .ph { display:block; } .hits .gap { flex:none; width:36px; }
 .editor .videoblock { display:grid; gap:.2rem; } .editor .videoblock small { overflow-wrap:anywhere; } .editor .videoblock.bad { border-color:var(--danger); }
 .editor.readonly .videoplay { aspect-ratio:16 / 9; margin:1rem 0; } .editor.readonly .videoplay iframe { width:100%; height:100%; border:0; border-radius:8px; background:var(--line); }
+
+input[type=file] { padding:.35rem; }
+input[type=file]::file-selector-button { font:inherit; padding:.35rem .8rem; margin-right:.7rem; background:transparent; color:var(--ink); border:1px solid var(--line-strong); border-radius:var(--radius); cursor:pointer; }

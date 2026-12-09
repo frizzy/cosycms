@@ -26,7 +26,7 @@
   .help .pages a { padding:.4rem .6rem; border-radius:6px; color:inherit; text-decoration:none; font-weight:500; }
   .help .pages a:hover { background:var(--accent-soft); } .help .pages a.active { background:var(--accent-soft); color:var(--accent-text); }
   .help article { max-width:46rem; }
-  .help article h2 { margin-top:0; }
+  .help article > h2 { margin-top:0; font-size:1.6rem; } /* the page title is bigger than the headings in its text */
   .help article :global(.ProseMirror) { border:0; padding:0; box-shadow:none; }
   @media (max-width:760px) { .help { grid-template-columns:1fr; gap:1rem; } .help .pages { position:static; grid-auto-flow:column; overflow:auto; } .help .pages a { white-space:nowrap; } }
 </style>

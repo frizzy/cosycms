@@ -12,7 +12,6 @@
 </script>
 
 <section class="stack">
-  <h2>Connected apps</h2>
   {#if !apps.length}<p class="muted">Nothing is connected. Apps like MCP clients appear here after you approve them.</p>{/if}
   {#each apps as a (a.id)}
     <div class="inline">

@@ -10,7 +10,6 @@
 </script>
 
 <section class="stack">
-  <h2>History</h2>
   <p class="muted">Every save keeps a copy of the draft as it was, so a change can be undone or compared first. Older copies are dropped past these limits; the Activity list itself stays.</p>
   <label>Versions kept per entry<input type="number" min="1" max="500" bind:value={keep} disabled={!loaded} /></label>
   <label>Days a deleted entry stays in the trash<input type="number" min="0" max="3650" bind:value={trashDays} disabled={!loaded} /></label>

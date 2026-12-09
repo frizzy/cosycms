@@ -46,7 +46,6 @@
 </script>
 
 <section class="stack">
-  <h2>Backups</h2>
   <p class="muted">The server's nightly job (<code>scripts/backup.sh</code>) saves the database, uploaded images and secrets, and reports back here. A failed or missing backup shows up in Notifications.</p>
   {#if error}<p class="error">{error}</p>
   {:else if last === undefined}<p class="muted" aria-busy="true">Loading…</p>
