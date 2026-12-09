@@ -17,3 +17,7 @@ test("counts from the batches add up, without repeating the collection notes", (
   const r = mergeCounts([{ dry: true, collections: 1, blocks: 0, entries: 3, skipped: [note, here], skippedTotal: 2 }, { dry: true, collections: 1, blocks: 0, entries: 2, skipped: [note], skippedTotal: 1 }]);
   assert.deepEqual([r.collections, r.entries, r.skippedTotal, r.skipped.length], [1, 5, 2, 2]);
 });
+
+test("a file that is not an object goes through as it is", () => {
+  assert.deepEqual(chunkImport(null as never), [null]);
+});

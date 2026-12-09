@@ -18,3 +18,8 @@ test("highlight: a template colours {name|filter} only, and an unfinished string
   assert.equal(highlight("{date|year}-{title|slugify} {zz}", "template", ["date", "title"]), '<span class="p">{date|year}</span>-<span class="p">{title|slugify}</span> <span class="p bad">{zz}</span>');
   assert.equal(highlight('{"a": "unfinished', "json"), '<span class="x">{</span><span class="k">"a"</span><span class="x">:</span> <span class="s">"unfinished</span>');
 });
+
+test("a placeholder outside a string is coloured and an unknown name is flagged", () => {
+  assert.match(highlight('{"n": ${nope}}', "json", ["event"]), /bad/);
+  assert.doesNotMatch(highlight('{"n": ${event}}', "json", ["event"]), /bad/);
+});

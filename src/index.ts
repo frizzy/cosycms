@@ -1300,7 +1300,7 @@ app.put("/settings/webhooks/:id", humanOnly, ownerOnly, async (c) => {
   if (!h) return c.json({ error: "not found" }, 404);
   const { body: oldBody, ...rest } = h, body = b.data.body === undefined ? oldBody : b.data.body, secret = b.data.secret || h.secret;
   const next = { ...rest, ...(secret ? { secret } : {}), ...(body ? { body } : {}) };
-  await saveHooks(c.env.DB, c.env, list.map((x) => (x === h ? next : x)));
+  try { await saveHooks(c.env.DB, c.env, list.map((x) => (x === h ? next : x))); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
   await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Webhooks", detail: [b.data.body !== undefined && "message changed", b.data.secret && "secret changed"].filter(Boolean).join(", ") || "saved" });
   return c.json(hookView(next));
 });
@@ -1662,8 +1662,8 @@ export async function tick(env: Env["Bindings"]) {
     await notify(env.DB, { kind: "job", ref: job.id, level: "error", title: e ? `Scheduled ${job.kind === "entry.unpublish" ? "unpublish" : "publish"} failed: ${await labelOf({ env }, e)}` : job.kind === "deploy.run" ? "Scheduled deploy failed" : job.kind === "deploy.auto" ? `Automatic ${job.ref === "preview" ? "preview " : ""}deploy failed` : `${job.kind} failed`, body: error, link: e ? `#/${e.collection}/${e.id}` : job.kind.startsWith("deploy.") ? "#/settings/publishing" : undefined });
   };
   const a = await runDue(env.DB, h, Date.now(), failed), b = await runDue(env.DB, h, Date.now(), failed);
-  await retryHooks(env.DB, env).catch(() => {});
-  await ping(env); // jobs that failed or finished may have added a notification
+  const sent = await retryHooks(env.DB, env).catch(() => 0);
+  if (a.ran + b.ran + (sent || 0)) await ping(env); // jobs or deliveries that failed or finished may have added a notification
   if (new Date().getMinutes() === 0) await pruneHistory(env.DB).catch(() => {}); // hourly: copies past the history limits
   return { ran: a.ran + b.ran, ok: a.ok + b.ok };
 }

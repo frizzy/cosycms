@@ -15,7 +15,7 @@ function holes(s: string, re: RegExp, open: number, names?: string[]): string {
   return out + esc(s.slice(at));
 }
 
-const JSON_TOKEN = /("(?:[^"\\\n]|\\.)*"?)(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false|null)\b|([{}[\],:])/g;
+const JSON_TOKEN = /("(?:[^"\\\n]|\\.)*"?)(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false|null)\b|([{}[\],:])|(\$\{[^{}]*\})/g;
 export function highlight(text: string, mode: "json" | "template", names?: string[]): string {
   if (mode === "template") return holes(text, /\{[^{}]*\}/g, 1, names);
   const ph = /\$\{[^{}]*\}/g;
@@ -24,6 +24,7 @@ export function highlight(text: string, mode: "json" | "template", names?: strin
     out += holes(text.slice(at, m.index), ph, 2, names);
     at = m.index! + m[0].length;
     if (m[1] !== undefined) out += `<span class="${m[2] ? "k" : "s"}">${holes(m[1], ph, 2, names)}</span>` + (m[2] ? wrap("x", m[2]) : "");
+    else if (m[6] !== undefined) out += holes(m[6], ph, 2, names); // a placeholder outside a string
     else out += wrap(m[3] !== undefined ? "n" : m[4] !== undefined ? "c" : "x", m[0]);
   }
   return out + holes(text.slice(at), ph, 2, names);

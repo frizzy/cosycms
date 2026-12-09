@@ -23,3 +23,7 @@ test("bad templates are explained", () => {
   assert.throws(() => fillTemplate("{x|nope}", {}));
   assert.equal(plain({ key: "k", name: "fox.png" }), "fox.png");
 });
+
+test("dollar mode keeps the spacing of a message body", () => {
+  assert.equal(fillTemplate('{"t": "a  ${x}"}', { x: "b  c" }, (s) => s, true), '{"t": "a  b  c"}');
+});

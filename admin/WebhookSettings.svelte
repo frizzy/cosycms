@@ -19,12 +19,12 @@
 
   async function add(ev: SubmitEvent) {
     ev.preventDefault(); busy = true; error = "";
-    try { await api.addWebhook({ url, ...(secret ? { secret } : {}), ...(message.trim() ? { body: message } : {}), events }); url = ""; secret = ""; message = EXAMPLE; await load(); toast("Added"); } catch (e) { error = (e as Error).message; }
+    try { await api.addWebhook({ url, ...(secret ? { secret } : {}), ...(message.trim() && message.trim() !== EXAMPLE.trim() ? { body: message } : {}), events }); url = ""; secret = ""; message = EXAMPLE; await load(); toast("Added"); } catch (e) { error = (e as Error).message; }
     busy = false;
   }
   async function saveEdit(h: Webhook) {
     error = "";
-    try { await api.editWebhook(h.id, { body: draft, ...(newSecret.trim() ? { secret: newSecret } : {}) }); editing = ""; await load(); toast(newSecret.trim() ? "Saved, with the new secret" : draft.trim() ? "Message saved" : "Back to the standard message"); } catch (e) { error = (e as Error).message; }
+    try { await api.editWebhook(h.id, { body: draft.trim() === EXAMPLE.trim() ? "" : draft, ...(newSecret.trim() ? { secret: newSecret } : {}) }); editing = ""; await load(); toast(newSecret.trim() ? "Saved, with the new secret" : draft.trim() && draft.trim() !== EXAMPLE.trim() ? "Message saved" : "Back to the standard message"); } catch (e) { error = (e as Error).message; }
   }
   async function remove(h: Webhook) {
     if (!(await ask({ title: `Remove the webhook to ${h.host}?`, message: "It stops being told about changes.", confirm: "Remove", danger: true }))) return;

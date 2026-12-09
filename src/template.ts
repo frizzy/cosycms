@@ -61,5 +61,5 @@ export function plain(v: unknown): string {
 
 /** Fills a template from the entry's values (its fields by key, plus slug, collection, locale and today). Throws a readable error for a bad template. */
 export function fillTemplate(t: string, vars: Record<string, unknown>, esc: (s: string) => string = (s) => s, dollar = false): string {
-  return parts(t, dollar).map((p) => typeof p === "string" ? p : esc(p.filters.reduce((s, f) => FILTERS[f.name].run(s, f.arg), plain(vars[p.name])))).join("").replace(/\s+/g, " ").trim();
+  return parts(t, dollar).map((p) => typeof p === "string" ? p : esc(p.filters.reduce((s, f) => FILTERS[f.name].run(s, f.arg), plain(vars[p.name])))).join("").replace(dollar ? /^$/ : /\s+/g, " ").trim(); // a message body keeps its own spacing
 }

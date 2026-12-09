@@ -81,12 +81,12 @@
   // polling stays as the fallback, and a slow safety net while the stream is up. Hidden tabs only listen when desktop alerts are on.
   $effect(() => {
     if (!store.me) return;
-    let es: EventSource | undefined, up = false, n = 0;
+    let es: EventSource | undefined, up = false, n = 0, fails = 0;
     const want = () => !document.hidden || alertsOn();
     const open = () => {
       if (es || typeof EventSource === "undefined") return;
       es = new EventSource("/api/live");
-      es.onopen = () => (up = true); es.onerror = () => (up = false); // a 404 (no hub) closes it for good; the polling carries on
+      es.onopen = () => { up = true; fails = 0; }; es.onerror = () => { up = false; if (es?.readyState === EventSource.CLOSED) { es = undefined; if (++fails < 3) setTimeout(sync, 5000 * fails); } }; // an error answer (a deploy, a 404 without a hub) closes it for good: try again a few times, polling carries on
       es.addEventListener("changed", () => { if (want()) poll(); });
     };
     const sync = () => { if (want()) { open(); poll(); } else { es?.close(); es = undefined; up = false; } };

@@ -1231,3 +1231,14 @@ test("webhook secrets are trimmed, and an existing hook's secret can be replaced
     assert.equal(got[got.length - 1].sig, await sign("fresh", got[got.length - 1].body), "a change that leaves the secret out keeps it");
   } finally { globalThis.fetch = real; }
 });
+
+test("overlapping webhook sends deliver each message once", async () => {
+  const { call, id } = await setup(), real = globalThis.fetch; let n = 0;
+  globalThis.fetch = (async () => { n++; await new Promise((r) => setTimeout(r, 40)); return new Response("ok"); }) as never;
+  try {
+    await call("POST", "/settings/webhooks", { url: "https://hooks.example.com/o", events: ["entry.publish", "entry.unpublish"] });
+    await call("POST", `/entries/${id}/publish`); await call("POST", `/entries/${id}/unpublish`); await call("POST", `/entries/${id}/publish`);
+    await new Promise((r) => setTimeout(r, 250));
+    assert.equal(n, 3, "three changes, three sends");
+  } finally { globalThis.fetch = real; }
+});

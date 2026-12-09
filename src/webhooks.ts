@@ -1,5 +1,5 @@
 import { drizzle } from "drizzle-orm/d1";
-import { and, desc, eq, inArray, lt, lte } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, lte } from "drizzle-orm";
 import { settings, webhookLog } from "./schema.ts";
 import { seal, unseal } from "./seal.ts";
 import { notify } from "./notifications.ts";
@@ -77,22 +77,26 @@ export async function emit(d1: D1Database, env: Env, event: HookEvent, entry: { 
 export async function retryHooks(d1: D1Database, env: Env, now = Date.now(), only?: string) {
   // only: one hook's id, for "Send now": its waiting deliveries go out at once instead of at their time.
   const db = drizzle(d1), due = await db.select().from(webhookLog).where(and(eq(webhookLog.status, "retrying"), only ? eq(webhookLog.hookId, only) : lte(webhookLog.nextAt, new Date(now)))).limit(50);
+  let sent = 0;
   if (due.length) {
     let hooks: Hook[];
-    try { hooks = await loadHooks(d1, env); } catch { return; } // can't read the list right now (not the same as removed): leave everything for the next run
-    // Claim them first so a run that overlaps this one doesn't send the same deliveries again; the outcome below replaces the time.
-    await db.update(webhookLog).set({ nextAt: new Date(now + 120_000) }).where(inArray(webhookLog.id, due.map((r) => r.id)));
-    await Promise.all(due.map(async (r) => {
+    try { hooks = await loadHooks(d1, env); } catch { return only ? 0 : undefined; } // can't read the list right now (not the same as removed): leave everything for the next run
+    // Claim each one first (only if nobody else has moved its time since we read it), so a run that overlaps this one doesn't send it again; the outcome below replaces the time.
+    const mine = new Set((await Promise.all(due.map((r) => db.update(webhookLog).set({ nextAt: new Date(now + 120_000) }).where(and(eq(webhookLog.id, r.id), eq(webhookLog.status, "retrying"), r.nextAt ? eq(webhookLog.nextAt, r.nextAt) : isNull(webhookLog.nextAt))).returning({ id: webhookLog.id })))).flat().map((x) => x.id));
+    const won = due.filter((r) => mine.has(r.id));
+    sent = won.length;
+    await Promise.all(won.map(async (r) => {
       const h = hooks.find((x) => x.id === r.hookId);
       if (!h) { await db.update(webhookLog).set({ status: "failed", error: "The webhook was removed.", nextAt: null }).where(eq(webhookLog.id, r.id)); return; }
       const why = await callHook(h, { ...JSON.parse(r.body), delivery: r.id }), tries = r.attempts + 1;
       if (!why) await db.update(webhookLog).set({ status: "ok", error: null, attempts: tries, nextAt: null }).where(eq(webhookLog.id, r.id));
       else if (tries >= 3) { await db.update(webhookLog).set({ status: "failed", error: why, attempts: tries, nextAt: null }).where(eq(webhookLog.id, r.id)); await failNote(d1, h, r.event, why, tries); }
-      else await db.update(webhookLog).set({ error: why, attempts: tries, nextAt: new Date(now + RETRY_AFTER[tries - 1]) }).where(eq(webhookLog.id, r.id));
+      else await db.update(webhookLog).set(only ? { error: why, nextAt: r.nextAt } : { error: why, attempts: tries, nextAt: new Date(now + RETRY_AFTER[tries - 1]) }).where(eq(webhookLog.id, r.id));
     }));
   }
-  if (only) return due.length;
+  if (only) return sent;
   if (new Date(now).getMinutes() === 0) await db.delete(webhookLog).where(lt(webhookLog.at, new Date(now - DAYS * 864e5))); // hourly; the list per hook is capped when read
+  return sent;
 }
 
 /** The latest deliveries of one hook. */

@@ -5,6 +5,7 @@ type ImportFile = { collections?: unknown[]; blocks?: unknown[]; entries?: Entry
 export type ImportCounts = { dry: boolean; collections: number; blocks: number; entries: number; skipped: { what: string; why: string }[]; skippedTotal: number };
 
 export function chunkImport(file: ImportFile, size = 250): ImportFile[] {
+  if (!file || typeof file !== "object") return [file]; // the server says what is wrong with it
   const entries = file.entries ?? [], groups = new Map<string, Entry[]>();
   for (const e of entries) { const k = e.translationGroup || e.id; groups.set(k, [...(groups.get(k) ?? []), e]); }
   const out: Entry[][] = [[]];
