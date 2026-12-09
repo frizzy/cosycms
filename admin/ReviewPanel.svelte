@@ -26,7 +26,7 @@
 {#if loaded}
   {#if gate?.required}
     <p class="muted" style="margin:0 0 .6rem">{#if gate.approved}Approved by {gate.approvedBy}. {owner ? "" : "You can publish this version."}{:else}{owner ? "This collection asks for approval before members publish. Owners can publish directly." : "An owner has to approve this version before you can publish it."}{/if}
-      {#if owner && !gate.approved && !review} <button type="button" class="ghost" disabled={busy} onclick={() => run(() => api.approveEntry(id, stamp ?? ""), "Approved")}>Approve this version</button>{/if}</p>
+</p>
   {/if}
   {#if review}
     <div class="notice stack" style="gap:.6rem; margin-bottom:1rem">
@@ -50,6 +50,8 @@
       {#if error}<p class="error" style="margin:0">{error}</p>{/if}
     </div>
   {:else}
-    <p style="margin:0 0 .8rem"><button type="button" class="ghost" onclick={() => (asking = true)}>Ask for review</button></p>
+    <div class="inline" style="margin:0 0 .8rem; gap:.6rem">
+      {#if gate?.required && owner && !gate.approved}<button type="button" class="ghost" disabled={busy} onclick={() => run(() => api.approveEntry(id, stamp ?? ""), "Approved")}>Approve this version</button>{/if}
+      <button type="button" class="ghost" onclick={() => (asking = true)}>Ask for review</button></div>
   {/if}
 {/if}

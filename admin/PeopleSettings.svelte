@@ -23,7 +23,7 @@
 </script>
 
 <section class="stack">
-  <h2>People</h2>
+  <h2>Who has access</h2>
   <form class="inline" onsubmit={invite}>
     <input type="email" bind:value={inviteEmail} placeholder="Invite by email" required style="flex:1" />
     <button type="submit">Invite</button>

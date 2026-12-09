@@ -96,6 +96,8 @@ button.ghost.danger-text { color:var(--danger); }
 button.link { background:none; color:var(--accent); padding:0; border:0; font:inherit; text-decoration:underline; }
 
 /* Sticky action bar: Save and its status never scroll away. */
+.actions.here { position:static; margin:.2rem 0 0; padding:.6rem 0 1.2rem; background:none; border-top:0; }
+.actions .grp { display:flex; flex-wrap:wrap; gap:.6rem; } .actions .grp.more { margin-left:auto; }
 .actions { position:sticky; bottom:0; z-index:5; display:flex; align-items:center; flex-wrap:wrap; gap:.6rem; margin:auto -2rem 0; padding:.85rem 2rem; background:var(--bg); border-top:1px solid var(--line); }
 .status { margin-left:auto; font-size:.88rem; text-align:right; }
 .dirty { color:var(--warn); }
@@ -412,7 +414,7 @@ table.list thead th { position:sticky; top:var(--stick, 0px); z-index:5; backgro
   dialog, .menu-pop, .toast, dialog.palette { border-color:var(--edge); box-shadow:5px 5px 0 var(--block); }
   .tabs a.active { box-shadow:inset 0 -2px 0 var(--accent); }
   /* The open menu item is marked like a terminal prompt: a lighter colour and a blinking block cursor straight after the label. */
-  nav a.active, nav a.active svg { color:light-dark(color-mix(in srgb, var(--accent) 72%, #fff), var(--accent)); } nav a.active { font-weight:400; }
+  nav a.active, nav a.active svg { color:light-dark(var(--accent-text), var(--accent)); } nav a.active { font-weight:400; }
   nav a.active::after { content:""; flex:none; width:.55em; height:1.05em; margin-left:.35rem; background:currentColor; animation:blink 1.05s steps(1) infinite; }
   nav a.active .badge { order:1; }
   input:focus-visible, select:focus-visible, textarea:focus-visible, .tags:focus-within, .editor .ProseMirror:focus { border-color:var(--accent); box-shadow:2px 2px 0 var(--block); }

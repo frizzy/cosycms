@@ -1176,7 +1176,7 @@ app.post("/import", humanOnly, ownerOnly, async (c) => {
   const batch = [...newCols.map((k, i) => db(c).insert(collections).values({ ...k, position: last + 1 + i, updatedAt: now })), ...newBlocks.map((b) => db(c).insert(blocks).values({ ...b, updatedAt: now })), ...add.map((e) => db(c).insert(entries).values(e))];
   await db(c).batch(batch as [(typeof batch)[number], ...(typeof batch)[number][]]);
   await rebuildIndex(c);
-  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "import", label: "Import", detail: `${newCols.length} collections, ${add.length} entries` });
+  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "import", label: "Import", detail: `${newCols.length} ${newCols.length === 1 ? "collection" : "collections"}, ${add.length} ${add.length === 1 ? "entry" : "entries"}` });
   return c.json(result);
 });
 

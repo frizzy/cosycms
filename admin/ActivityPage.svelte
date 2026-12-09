@@ -14,7 +14,7 @@
     deploy: "deployed to the site", "collection.save": "saved the collection", "collection.delete": "deleted the collection",
     "block.save": "saved the block", "block.delete": "deleted the block", "template.save": "saved the template", "template.delete": "deleted the template", "settings.save": "changed the settings:",
     "provider.save": "set up sign-in with", "provider.remove": "removed sign-in with",
-    "ai.run": "ran a language model action:", "person.invite": "invited", "person.role": "changed the role of", "person.remove": "removed",
+    "ai.run": "ran a language model action:", import: "imported content", "review.request": "asked for a review of", "review.approve": "approved", "review.changes": "asked for changes to", "person.invite": "invited", "person.role": "changed the role of", "person.remove": "removed",
   };
   let items = $state<Activity[]>([]), total = $state(0), loading = $state(true), error = $state("");
   async function load(more = false) {
@@ -84,7 +84,7 @@
         <span class="what">
           <span class="actor" title={a.actor}>{#if w.known}<Avatar avatar={w.avatar} size={18} />{/if}<strong>{w.name}</strong></span>{#if a.via}{" "}<span class="muted">via {a.via}</span>{/if}{" "}
           {PHRASE[a.action] ?? a.action}
-          {#if a.label}{#if a.collection && a.entryId && a.action !== "entry.delete"}<a href="#/{a.collection}/{a.entryId}">{a.label}</a>{:else}<strong>{a.label}</strong>{/if}{/if}
+          {#if a.label && a.action !== "import"}{#if a.collection && a.entryId && a.action !== "entry.delete"}<a href="#/{a.collection}/{a.entryId}">{a.label}</a>{:else}<strong>{a.label}</strong>{/if}{/if}
           {#if a.detail}<span class="muted">· {a.detail}</span>{/if}
           {#if entry && a.undoable && a.action !== "entry.delete"}{" "}<label class="check"><input type="checkbox" checked={picks.includes(a.id)} onchange={() => pick(a.id)} />Compare</label>{/if}
           {#if a.undoable && a.action !== "entry.delete"}{" "}<button type="button" class="ghost undo" onclick={() => seeChanges(a)}>See changes</button>{/if}

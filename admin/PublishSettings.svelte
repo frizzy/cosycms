@@ -46,7 +46,7 @@
     <label>Preview site address <input type="url" bind:value={previewUrl} placeholder="https://preview.example.com" />
       <small class="muted">Where the preview branch is built, for "View on preview". Only needed if you use a preview branch or build hook.</small>
     </label>
-    <div class="actions"><button type="submit">Save</button></div>
+    <div class="actions here"><button type="submit">Save</button></div>
   </form>
   <form onsubmit={save} use:saveShortcut>
     <h2>How your site gets its content</h2>

@@ -55,10 +55,10 @@
     <ul class="people">
       {#each list as h (h.id)}
         <li><span class="who"><strong>{h.host}</strong><small class="muted">{h.events.map(label).join(", ")}{h.signed ? " · signed" : ""}</small></span>
-          <button type="button" class="ghost" onclick={() => toggle(h)} aria-expanded={shown === h.id}>Deliveries</button>
+          <span class="acts"><button type="button" class="ghost" onclick={() => toggle(h)} aria-expanded={shown === h.id}>Deliveries</button>
           <button type="button" class="ghost" onclick={() => { editing = editing === h.id ? "" : h.id; draft = h.body || EXAMPLE; newSecret = ""; }}>Edit</button>
           <button type="button" class="ghost" onclick={() => test(h)} disabled={testing === h.id}>{testing === h.id ? "Sending…" : "Send a test"}</button>
-          <button type="button" class="ghost" onclick={() => remove(h)}>Remove</button></li>
+          <button type="button" class="ghost" onclick={() => remove(h)}>Remove</button></span></li>
         {#if editing === h.id}
           <li class="deliveries"><label>Message sent <small class="muted">{h.body ? "your own" : "the standard one"}</small><CodeBox mode="json" names={BODY_VARS} rows={8} label="Message" bind:value={draft} oninput={() => (error = "")} /></label>
             <small class="muted">{MSG_HELP}</small>
