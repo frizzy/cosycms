@@ -75,7 +75,7 @@
       <h2>GitHub</h2>
       <label>Repository <input bind:value={repo} placeholder="owner/name" /></label>
       {#if liveMethod === "github"}<label>Branch <input bind:value={branch} placeholder="main" /></label>
-        <label>Folder <input bind:value={dir} placeholder="content (optional)" /></label>{/if}
+        <label>Folder <input class="code" bind:value={dir} placeholder="content (optional)" /></label>{/if}
       {#if previewMethod === "github"}<label>Preview branch <input bind:value={previewBranch} placeholder="cms-preview" />
         <small class="muted">A second branch of this repository. It gets what is published plus what is scheduled, and is created from the branch above the first time.</small>
       </label>
