@@ -34,7 +34,7 @@ import { contentResponse, createToken, listTokens, revokeToken } from "./content
 import { deliver as serveContent } from "./delivery.ts";
 import { build, publish } from "./publish.ts";
 import { fillTemplate, templateError } from "./template.ts";
-import { hasHook, loadAiLimit, saveAiLimit, loadDeploy, loadGithub, loadHook, loadPreview, loadTemplateActions, saveDeploy, saveGithub, saveHook, savePreview, saveTemplateActions } from "./settings.ts";
+import { hasHook, loadAiLimit, loadAppsEnabled, saveAiLimit, saveAppsEnabled, loadDeploy, loadGithub, loadHook, loadPreview, loadTemplateActions, saveDeploy, saveGithub, saveHook, savePreview, saveTemplateActions } from "./settings.ts";
 import { hookTarget } from "./hook.ts";
 import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts";
 import type { Target } from "./targets.ts";
@@ -1562,6 +1562,13 @@ app.get("/reviews", humanOnly, async (c) => {
   const rows = await Promise.all(list.map(async (r) => { const [e] = await db(c).select().from(entries).where(eq(entries.id, r.entryId)); return e ? { id: e.id, collection: e.collection, label: await labelOf(c, e), ...(await reviewView(c, r)) } : null; }));
   return c.json(rows.filter(Boolean));
 });
+app.get("/settings/apps", humanOnly, async (c) => c.json({ enabled: await loadAppsEnabled(c.env.DB) }));
+app.put("/settings/apps", ownerOnly, humanOnly, async (c) => {
+  const { enabled } = z.object({ enabled: z.boolean() }).parse(await c.req.json());
+  await saveAppsEnabled(c.env.DB, enabled);
+  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Connected apps", detail: enabled ? "turned on" : "turned off" });
+  return c.body(null, 204);
+});
 app.get("/settings/notifications", humanOnly, async (c) => c.json({ success: await successWanted(c.env.DB) }));
 app.put("/settings/notifications", ownerOnly, async (c) => {
   const { success } = z.object({ success: z.boolean() }).parse(await c.req.json());
@@ -1745,7 +1752,8 @@ root.post("/api/backup/report", async (c) => {
 root.use("/api/*", requireAuth);
 root.route("/", accountRoutes);
 root.route("/", app);
-root.all("/mcp", (c, next) => (c.req.method === "POST" ? next() : c.body(null, 405, { allow: "POST" })), requireAuth, mcpHandler(root));
+root.all("/mcp", (c, next) => (c.req.method === "POST" ? next() : c.body(null, 405, { allow: "POST" })),
+  async (c, next) => ((await loadAppsEnabled(c.env.DB)) ? next() : c.json({ error: "Connected apps are turned off on this site." }, 503)), requireAuth, mcpHandler(root));
 export default {
   fetch: (req: Request, env: Env["Bindings"], ctx: ExecutionContext) => root.fetch(req, env, ctx),
   // Cloudflare's cron trigger (see wrangler.jsonc): the same tick the Docker setup reaches through /api/tick.

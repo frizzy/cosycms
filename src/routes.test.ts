@@ -1309,3 +1309,18 @@ test("connecting the same app again replaces the old permission", async () => {
   assert.equal((await first.tokenForm({ grant_type: "refresh_token", refresh_token: first.refresh })).status, 400, "and so does its refresh token");
   assert.ok(!(await second.rpc(second.access, "tools/list")).result.tools.some((x: { name: string }) => x.name === "publish_entry"));
 });
+
+test("an owner can switch connected apps off: tokens stop working, nothing can connect, and turning it on brings them back", async () => {
+  const t = await setup(), app = await connectApp(t, t.owner, true);
+  const list = () => t.raw("/mcp", { method: "POST", headers: { authorization: `Bearer ${app.access}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  assert.equal((await list()).status, 200);
+  assert.equal((await t.call("PUT", "/settings/apps", { enabled: false }, t.member)).status, 403, "owners only");
+  assert.equal((await t.call("PUT", "/settings/apps", { enabled: false })).status, 204);
+  assert.equal((await t.call("GET", "/settings/apps")).body.enabled, false);
+  assert.equal((await list()).status, 503, "the MCP server is off");
+  assert.equal((await t.raw("/api/entries?collection=posts", { headers: { authorization: `Bearer ${app.access}` } })).status, 401, "so is the API for an app's token");
+  assert.equal((await app.tokenForm({ grant_type: "refresh_token", refresh_token: app.refresh })).status, 403, "no new tokens");
+  assert.equal((await t.call("GET", "/entries?collection=posts")).status, 200, "people are unaffected");
+  assert.equal((await t.call("PUT", "/settings/apps", { enabled: true })).status, 204);
+  assert.equal((await list()).status, 200, "and the same token works again");
+});

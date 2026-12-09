@@ -8,6 +8,7 @@ import { z } from "zod";
 import { clients, tokens, users } from "./schema.ts";
 import { bump, clientOf, tooMany, wait } from "./ratelimit.ts";
 import { hashPassword, verifyPassword } from "./passwords.ts";
+import { loadAppsEnabled } from "./settings.ts";
 import { authorizeUrl, configured, isProvider, verifiedEmail, type ProviderEnv } from "./providers.ts";
 import { logActivity, type Event } from "./activity.ts";
 import { clearProvider, loadProviders, providerStatus, saveProvider } from "./settings.ts";
@@ -78,6 +79,7 @@ async function startSession(c: Context<AuthEnv>, userId: string) {
 /** Who this request is: a session cookie or an access token, mapped to a current user. */
 async function whoAmI(c: Context<AuthEnv>) {
   const bearer = c.req.header("authorization")?.match(/^Bearer (.+)$/i)?.[1];
+  if (bearer && !(await loadAppsEnabled(c.env.DB))) return undefined; // connected apps are switched off: their tokens stay, but don't work
   const row = bearer ? await peek(c.env, "access", bearer) : await peek(c.env, "session", getCookie(c, COOKIE) ?? "");
   const u = await userOf(c.env, row?.userId);
   // app: a connected app (MCP client), not a person at the keyboard; via: its name
@@ -305,6 +307,7 @@ authRoutes.get("/oauth/authorize", async (c) => {
   const p = Object.fromEntries(PARAMS.map((k) => [k, c.req.query(k) ?? ""])) as Params;
   const r = await check(c.env, p);
   if (!r.client) return problem(r.error!);
+  if (!(await loadAppsEnabled(c.env.DB))) return problem("Connected apps are turned off on this site. An owner can turn them on in Settings > Connected apps.", 403);
   const user = await whoAmI(c);
   if (!user) { const u = new URL(c.req.url); return c.redirect(`/login?next=${encodeURIComponent(u.pathname + u.search)}`); }
   return consent(p, r.client.name, user.email);
@@ -318,6 +321,7 @@ authRoutes.post("/oauth/authorize", csrf(), async (c) => {
   const p = Object.fromEntries(PARAMS.map((k) => [k, typeof form[k] === "string" ? (form[k] as string) : ""])) as Params;
   const r = await check(c.env, p);
   if (!r.client) return problem(r.error!);
+  if (!(await loadAppsEnabled(c.env.DB))) return problem("Connected apps are turned off on this site.", 403);
   const back = new URL(p.redirect_uri);
   if (p.state) back.searchParams.set("state", p.state);
   if (form.decision !== "allow") back.searchParams.set("error", "access_denied");
@@ -334,6 +338,7 @@ authRoutes.post("/oauth/token", async (c) => {
   const fail = (error: string) => c.json({ error }, 400, { "cache-control": "no-store" });
   const [client] = await db(c.env).select().from(clients).where(eq(clients.id, f.client_id ?? ""));
   if (!client) return c.json({ error: "invalid_client" }, 401);
+  if (!(await loadAppsEnabled(c.env.DB))) return c.json({ error: "access_denied", error_description: "Connected apps are turned off on this site." }, 403, { "cache-control": "no-store" });
 
   let userId: string | null | undefined, data: Record<string, string> | undefined;
   if (f.grant_type === "authorization_code") {

@@ -188,3 +188,14 @@ export async function saveAiLimit(d1: D1Database, tokens: number) {
   if (!tokens) return void (await db.delete(settings).where(eq(settings.key, LIMIT)));
   await db.insert(settings).values({ key: LIMIT, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
 }
+
+// Whether apps may connect (MCP clients and other OAuth apps). On unless an owner turned it off; off ends their tokens' use at once, without deleting them.
+const APPS = "apps.enabled";
+export async function loadAppsEnabled(d1: D1Database): Promise<boolean> {
+  const [r] = await drizzle(d1).select().from(settings).where(eq(settings.key, APPS));
+  return r?.value !== "0";
+}
+export async function saveAppsEnabled(d1: D1Database, on: boolean) {
+  const value = on ? "1" : "0";
+  await drizzle(d1).insert(settings).values({ key: APPS, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
+}
