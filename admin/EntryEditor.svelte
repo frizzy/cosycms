@@ -437,7 +437,7 @@
   <form onsubmit={save} use:saveShortcut>
     <div class="field">Slug
       <div class="inline">
-        <span class="inbox" style="flex:1"><input bind:value={slug} required pattern="[a-z0-9]+(-[a-z0-9]+)*" aria-invalid={slugStatus === "taken"} oninput={onSlugInput} style="width:100%" /><AiAction only="slug" field="slug" fieldKey="slug" {collection} get={() => entryLabel(c.fields, data, "", c.titleField)} use={(t) => { slug = slugify(t); if (source) locked = true; }} /></span>
+        <span class="inbox" style="flex:1"><input aria-label="Slug" bind:value={slug} required pattern="[a-z0-9]+(-[a-z0-9]+)*" aria-invalid={slugStatus === "taken"} oninput={onSlugInput} style="width:100%" /><AiAction only="slug" field="slug" fieldKey="slug" {collection} get={() => entryLabel(c.fields, data, "", c.titleField)} use={(t) => { slug = slugify(t); if (source) locked = true; }} /></span>
         {#if source}<label class="check"><input type="checkbox" bind:checked={locked} />Locked</label>{/if}
       </div>
       <!-- Always rendered at a fixed height so messages appearing or changing never move the form. -->

@@ -48,7 +48,7 @@
       <button type="button" class="ghost" disabled={busy} onclick={() => input.click()}>Upload a picture</button>
       <small class="muted">It's cropped to a square.</small>
     </span>
-    <input bind:this={input} type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif,image/avif" onchange={(e) => { pick(e.currentTarget.files?.[0]); e.currentTarget.value = ""; }} />
+    <input bind:this={input} aria-label="Choose a picture" type="file" hidden accept="image/png,image/jpeg,image/webp,image/gif,image/avif" onchange={(e) => { pick(e.currentTarget.files?.[0]); e.currentTarget.value = ""; }} />
   </div>
   <div class="inline"><button type="submit" disabled={busy || !dirty}>Save</button><span class="hint" aria-live="polite">{#if error}<span class="error">{error}</span>{/if}</span></div>
 </form>

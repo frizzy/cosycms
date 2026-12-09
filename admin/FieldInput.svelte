@@ -45,7 +45,7 @@
 {:else}
   <label>{#if f.type === "textarea"}<span class="lblrow">{name}{#if !locked}<AiAction get={() => (value as string | undefined) ?? ""} use={(t) => { value = t; }} field={f.label} fieldKey={f.key} {collection} {image} />{/if}</span>{:else}{name}{/if}
     {#if f.type === "textarea"}
-      <textarea rows="8" bind:value={value as string} required={f.required}></textarea>
+      <textarea rows="8" aria-label={f.label} bind:value={value as string} required={f.required}></textarea>
     {:else if f.type === "select" && f.allowCustom}
       <input list="opts-{uid}" bind:value={value as string} required={f.required} />
       <datalist id="opts-{uid}">{#each f.options as o}<option value={o}></option>{/each}</datalist>

@@ -33,9 +33,10 @@
 </script>
 
 {#snippet row(e: Entry, h?: Hit)}
+  {@const lead = [...recent, ...hits].some((x) => col(x)?.thumbField)} <!-- rows without a picture keep the space, so titles line up -->
   {@const c = col(e)}
   <li><a href="#/{e.collection}/{e.id}">
-    {#if c?.thumbField}{#if e.thumb}<img src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="ph"></span>{/if}{/if}
+    {#if c?.thumbField}{#if e.thumb}<img src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="ph"></span>{/if}{:else if lead}<span class="gap"></span>{/if}
     <span class="grow">
       <span class="title">{#if h}{#each pieces(h.match.title) as p}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}{:else}{title(e)}{/if}</span>
       {#if h?.match.snippet}<span class="snip">{#each pieces(h.match.snippet) as p}{#if p.hit}<mark>{p.t}</mark>{:else}{p.t}{/if}{/each}</span>{/if}

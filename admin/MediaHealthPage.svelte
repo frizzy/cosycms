@@ -55,7 +55,7 @@
   {#if fixed.length}<p class="notice">{fixed.length} {fixed.length === 1 ? "alt text is" : "alt texts are"} saved as draft changes. <button type="button" onclick={publishFixed}>Publish {fixed.length === 1 ? "it" : "them"}</button></p>{/if}
 
   {#snippet thumb(r: { id: string; collection: string; label: string; file: { key: string } })}
-    <a href="#/{r.collection}/{r.id}" class="mh-pic"><img src={blobUrl(r.file.key)} alt="" loading="lazy" /></a>
+    <a href="#/{r.collection}/{r.id}" class="mh-pic" aria-hidden="true" tabindex="-1"><img src={blobUrl(r.file.key)} alt="" loading="lazy" /></a>
   {/snippet}
 
   <section class="hits-group">
