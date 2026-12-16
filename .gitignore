@@ -10,3 +10,6 @@ certs
 .backup.password
 .backup.cache
 .restore.*
+
+# private notes for this machine
+CLAUDE.local.md
