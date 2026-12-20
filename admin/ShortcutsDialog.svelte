@@ -7,7 +7,7 @@
   const mac = typeof navigator !== "undefined" && /Mac/.test(navigator.platform), mod = mac ? "⌘" : "Ctrl";
   const keys = [
     [`${mod} K`, "Search and jump to anything"], [`${mod} S`, "Save the form you are in"],
-    ["J / K", "Next / previous row in a list"], ["Enter or O", "Open the highlighted row"], ["X", "Select the highlighted row"], ["?", "Show this list"],
+    ["J / K", "Next / previous row in a list"], ["Enter or O", "Open the highlighted row"], ["X", "Select the highlighted row"], ["Esc", "Close a row menu or clear the selection"], ["?", "Show this list"],
   ];
 </script>
 

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { api } from "./api";
-  import { store, refreshCollections, refreshCounts, refreshUnread, poll, alertsOn, refreshPeople, refreshSetup } from "./store.svelte";
+  import { api, type DeployStatus } from "./api";
+  import { store, refreshCollections, refreshCounts, refreshUnread, poll, alertsOn, refreshPeople, refreshSetup, isDeployBusy, deployLabel, deployTargetText } from "./store.svelte";
   import EntryList from "./EntryList.svelte";
   import EntryEditor from "./EntryEditor.svelte";
   import CollectionBuilder from "./CollectionBuilder.svelte";
@@ -35,7 +35,7 @@
   import UserIcon from "./UserIcon.svelte";
   import Avatar from "./Avatar.svelte";
   import BackIcon from "./BackIcon.svelte";
-  import { settingsTabs } from "./settingsTabs";
+  import { settingsGroups, settingsHome, settingsTabs } from "./settingsTabs";
   import GearIcon from "./GearIcon.svelte";
   import HelpIcon from "./HelpIcon.svelte";
   import CalendarIcon from "./CalendarIcon.svelte";
@@ -54,6 +54,8 @@
   let hash = $state(location.hash);
   const owner = $derived(store.me?.role === "owner");
   const setupOpen = $derived(owner && !!store.setup && !store.setup.complete);
+  const settingsMenu = $derived(settingsGroups(settingsTabs(owner, setupOpen)));
+  const settingsFirst = $derived(settingsHome(settingsTabs(owner, setupOpen)));
   let menuOpen = $state(false); // phone width: the menu is a dropdown behind the hamburger
   $effect(() => {
     // Covers link clicks and back/forward alike: if the open editor has unsaved work, ask first, and put the hash back on "stay".
@@ -114,6 +116,16 @@
   let deploy: DeployDialog, palette: Palette, shortcuts: ShortcutsDialog;
   $effect(() => { document.title = store.unread ? `(${store.unread}) cosyCMS` : "cosyCMS"; });
   const modKey = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘K" : "Ctrl K";
+  const deployTitle = (ds?: DeployStatus) => {
+    const ch = ds?.channel === "preview" ? "preview" : "live", target = deployTargetText(ds);
+    if (ds?.state === "failed") return `Last deploy failed: ${ds.title ?? ""}. Open to see what happened and try again.`;
+    if (ds?.state === "building") return `GitHub Actions is building${ds.runs?.length ? ` ${ds.runs.map((r) => r.name).join(", ")}` : ""}${ds.repo ? ` in ${ds.repo}` : ""}${ds.ref ? ` at commit ${ds.ref.slice(0, 7)}` : ""}. Open to see what it is doing.`;
+    if (ds?.state === "deploying") return ds.method === "github"
+      ? `Committing files to ${target} for the ${ch} site. Open to see what it is doing.`
+      : ds.method === "hook" ? `Calling ${target} to rebuild the ${ch} site. Open to see what it is doing.`
+      : `Sending changes to the ${ch} site. Open to see what it is doing.`;
+    return "Build what is published and send it to the site";
+  };
 </script>
 
 <svelte:window onpointerdown={(e) => { if (acctOpen && acctEl && !acctEl.contains(e.target as Node)) acctOpen = false; }} onkeydown={(e) => { if (e.key === "Escape") { menuOpen = false; acctOpen = false; } if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && store.me) { e.preventDefault(); palette.show(); } if (e.key === "?" && store.me && !typing(e)) shortcuts.show(); }} />
@@ -126,7 +138,12 @@
   <a href="#/" class="brand" aria-label="Home"><Logo /></a>
   <button type="button" class="tb-search" onclick={() => palette.show()} aria-label="Search" title="Search everything"><SearchIcon /><span>Search</span><kbd>{modKey}</kbd></button>
   <span class="spacer"></span>
-  {#if store.deploy || store.preview}<button class="publish" onclick={() => deploy.open()} title="Build what is published and send it to the site">Deploy</button>{/if}
+  {#if store.deploy || store.preview}
+    {@const ds = store.deployStatus}
+    <button class="publish" class:busy={isDeployBusy(ds)} class:failed={ds?.state === "failed"} onclick={() => deploy.open()} title={deployTitle(ds)}>
+      {#if isDeployBusy(ds)}<span class="spin" aria-hidden="true"></span>{/if}{deployLabel(ds)}
+    </button>
+  {/if}
   <a href="#/schedule/calendar" class="icon-btn quiet" class:on={a === "schedule"} aria-label="Calendar" title="Calendar"><CalendarIcon /></a>
   <a href="#/notifications" class="icon-btn quiet tb-bell" class:on={a === "notifications"} aria-label="Notifications{store.unread ? `, ${store.unread} unread` : ""}" title="Notifications"><BellIcon />{#if store.unread}<span class="tb-badge">{store.unread > 9 ? "9+" : store.unread}</span>{/if}</a>
   <ThemeToggle />
@@ -154,8 +171,11 @@
       {#if a === "settings"}
         <a href="#/" class="navrow"><BackIcon />Back to content</a>
         <div class="navhead"><span>Settings</span></div>
-        {#each settingsTabs(owner, setupOpen) as t (t.id)}
-          <a href="#/settings/{t.id}" class:active={t.id === (b ?? settingsTabs(owner, setupOpen)[0].id)}>{t.label}{#if t.id === "signin" && owner && store.signIn === 0} <span class="dot" title="Needs setup"></span>{/if}</a>
+        {#each settingsMenu as g (g.name)}
+          <div class="navhead"><span>{g.name}</span></div>
+          {#each g.tabs as t (t.id)}
+            <a href="#/settings/{t.id}" class:active={t.id === (b ?? settingsFirst)}>{t.label}{#if t.id === "signin" && owner && store.signIn === 0} <span class="dot" title="Needs setup"></span>{/if}</a>
+          {/each}
         {/each}
       {:else}
         <div class="navhead"><span>Collections</span>{#if owner}<span class="navtools">{#if store.collections.length > 1}<button type="button" class="icon-btn" onclick={() => (reordering = !reordering)} aria-pressed={reordering} aria-label={reordering ? "Done ordering" : "Change the order"} title={reordering ? "Done" : "Change the order of the collections"}><OrderIcon done={reordering} /></button>{/if}<a href="#/collections/new" class="icon-btn" aria-label="New collection" title="New collection"><PlusIcon /></a></span>{/if}</div>
@@ -167,7 +187,7 @@
             <button type="button" class="icon-btn" aria-label="Move {c.label} down" disabled={i === store.collections.length - 1} onclick={() => move(i, 1)}>▼</button>
           </div>
         {:else}
-        <a href="#/{c.key}" class:active={c.key === a}>{c.label}{#if n}<span class="badge" title="{store.counts[c.key].drafts} draft{store.counts[c.key].drafts === 1 ? "" : "s"}, {store.counts[c.key].edited} edited">{n}</span>{/if}</a>
+        <a href="#/{c.key}" class:active={c.key === a}>{c.label}{#if n}<span class="badge" title="{store.counts[c.key].drafts} draft{store.counts[c.key].drafts === 1 ? '' : 's'}, {store.counts[c.key].edited} changed">{n}</span>{/if}</a>
         {/if}
         {/each}
         <div class="navgap"></div>
@@ -212,10 +232,10 @@
     {:else if a === "collections"}
       {#key hash}<CollectionBuilder ckey={b && b !== "new" ? b : undefined} />{/key}
     {:else if !a}
-      <HomePage />
+      <HomePage onSearch={(q) => palette.show(q)} />
     {:else if col}
       {#if b}{#key hash}<EntryEditor collection={col.key} id={b === "new" ? undefined : b} />{/key}
-      {:else}{#key col.key}<EntryList collection={col.key} />{/key}{/if}
+      {:else}{#key col.key}<EntryList collection={col.key} onSearch={(q) => palette.show(q)} />{/key}{/if}
     {:else}
       <p class="muted">{store.collections.length ? "Pick a collection." : "No collections yet."}{#if owner} <a href="#/collections/new">Create one</a>{/if}</p>
     {/if}

@@ -14,7 +14,7 @@
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
   const owner = $derived(store.me?.role === "owner");
 
-  export function show() { q = ""; hits = []; sel = 0; recent = recents(); shown = true; }
+  export function show(initial = "") { q = initial; hits = []; sel = 0; recent = recents(); shown = true; }
   function close() { shown = false; }
   $effect(() => { if (shown && dlg && !dlg.open) { dlg.showModal(); input?.focus(); } });
 

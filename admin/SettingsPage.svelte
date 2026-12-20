@@ -13,7 +13,7 @@
   import ProfileSettings from "./ProfileSettings.svelte";
   import AppearanceSettings from "./AppearanceSettings.svelte";
   import ModelSettings from "./ModelSettings.svelte";
-  import { settingsTabs } from "./settingsTabs";
+  import { settingsHome, settingsTabs } from "./settingsTabs";
   import SetupChecklist from "./SetupChecklist.svelte";
   import ImportExportSettings from "./ImportExportSettings.svelte";
   import WebhookSettings from "./WebhookSettings.svelte";
@@ -25,10 +25,14 @@
   const tabs = $derived(settingsTabs(owner, !!store.setup && !store.setup.complete));
   // the help page that explains a section, when there is one
   const HELP: Record<string, string> = { publishing: "publishing", "content-api": "delivery-api", languages: "languages", models: "language-models", history: "backups-and-history", backups: "backups-and-history" };
-  const current = $derived(tabs.find((t) => t.id === section)?.id ?? tabs[0].id);
+  const current = $derived(tabs.find((t) => t.id === section)?.id ?? settingsHome(tabs));
+  const tab = $derived(tabs.find((t) => t.id === current)!);
 </script>
 
-<header><h1>{tabs.find((t) => t.id === current)?.label}</h1>{#if HELP[current]}<a class="icon-btn quiet" href="#/help/{HELP[current]}" aria-label="Help with this section" title="Help with this section"><HelpIcon /></a>{/if}</header>
+<header class="tabhead">
+  <div><h1>{tab.label}</h1><p class="muted">{tab.desc}</p></div>
+  {#if HELP[current]}<a class="icon-btn quiet" href="#/help/{HELP[current]}" aria-label="Help with this section" title="Help with this section"><HelpIcon /></a>{/if}
+</header>
 {#if current === "setup"}<SetupChecklist />
 {:else if current === "profile"}<ProfileSettings />
 {:else if current === "publishing"}<PublishSettings />

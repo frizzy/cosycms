@@ -13,7 +13,7 @@
   import { typing } from "./keys";
   import { langName } from "./locales";
   import { reaches } from "./deploy";
-  let { collection }: { collection: string } = $props();
+  let { collection, onSearch }: { collection: string; onSearch: (q?: string) => void } = $props();
   const col = $derived(store.collections.find((c) => c.key === collection)!);
   const schema = $derived(dataSchema(col));
 
@@ -21,14 +21,15 @@
   const KEY = $derived(`cosy.view.${collection}`);
   const stored = () => { try { return localStorage.getItem(KEY) === "grid"; } catch { return false; } };
   let chosen = $state(stored());
+  let rowMenu = $state<string | null>(null); // touch / phone: the row whose actions are open
   $effect(() => { chosen = stored(); });
   const grid = $derived(chosen && !!col.thumbField);
-  function setView(g: boolean) { chosen = g; try { localStorage.setItem(KEY, g ? "grid" : "list"); } catch {} }
+  function setView(g: boolean) { chosen = g; rowMenu = null; try { localStorage.setItem(KEY, g ? "grid" : "list"); } catch {} }
 
   // Filters, remembered per collection: status ones everywhere, plus "no <field>" for optional fields that can be left empty.
   const FKEY = $derived(`cosy.filter.${collection}`);
   const filters = $derived([
-    { value: "", text: "All" }, { value: "attention", text: "Needs publishing" }, { value: "draft", text: "Drafts" }, { value: "edited", text: "Edited" }, { value: "review", text: "Waiting for review" }, ...(col.dates ? [{ value: "scheduled", text: "Scheduled" }] : []),
+    { value: "", text: "All" }, { value: "attention", text: "Needs publishing" }, { value: "draft", text: "Drafts" }, { value: "edited", text: "Changed" }, { value: "review", text: "Waiting for review" }, ...(col.dates ? [{ value: "scheduled", text: "Scheduled" }] : []),
     ...col.fields.filter((f) => !f.required && ["text", "textarea", "url", "reference", "file"].includes(f.type)).map((f) => ({ value: `empty:${f.key}`, text: `No ${f.label.toLowerCase()}` })),
   ]);
   const storedFilter = () => { try { return localStorage.getItem(FKEY) ?? ""; } catch { return ""; } };
@@ -117,6 +118,12 @@
   let cur = $state(""); // the row the keyboard is on (j / k)
   const move = (by: number) => { const i = shown?.findIndex((x) => x.id === cur) ?? -1, n = shown?.[Math.min(Math.max(i + by, 0), (shown?.length ?? 1) - 1)]; if (n) { cur = n.id; document.getElementById(`row-${n.id}`)?.scrollIntoView({ block: "nearest" }); } };
   const onkey = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      if (rowMenu) { rowMenu = null; return; }
+      const t = e.target as HTMLElement | null;
+      if (sel.length && !t?.closest("input:not([type=checkbox]), textarea, select, [contenteditable=true], dialog[open]")) { sel = []; pickedAll = 0; }
+      return;
+    }
     if (typing(e) || !shown?.length || grid) return;
     if (e.key === "j" || e.key === "k") move(e.key === "j" ? 1 : -1);
     else if ((e.key === "Enter" || e.key === "o") && cur) location.hash = `#/${collection}/${cur}`;
@@ -200,7 +207,7 @@
     query(); reload; filter; locale; collection;
     const keep = reload ? untrack(() => rows?.length ?? 0) : 0, // untracked: this effect sets `rows`, so reading it here would make it rerun forever
       was = first ? recall() : null;
-    sel = []; pickedAll = 0; if (!reload) failed = [];
+    sel = []; pickedAll = 0; rowMenu = null; if (!reload) failed = [];
     let stale = false;
     const t = setTimeout(async () => {
       busy = true; const g = ++gen; loadingMore = false;
@@ -295,16 +302,16 @@
 
 <div class="listhead" style="top:{navH}px" bind:this={headEl}>
 <div class="listbar">
-  <input type="search" class="search" placeholder="Search {col.label.toLowerCase()}" aria-label="Search entries" bind:value={q} />
+  <input type="search" class="search" placeholder="Search {col.label.toLowerCase()}" aria-label="Search entries" title="Search this collection. Press Ctrl or ⌘ + K to search everything." bind:value={q} />
   <select aria-label="Filter" value={filter} onchange={(e) => setFilter(e.currentTarget.value)}>{#each filters as f (f.value)}<option value={f.value}>{f.text}</option>{/each}</select>
   {#if views.length}<select aria-label="Saved views" value={activeView?.name ?? ""} onchange={(e) => applyView(e.currentTarget.value)}><option value="" disabled>Saved views</option>{#each views as v (v.name)}<option value={v.name}>{v.name}</option>{/each}</select>{/if}
   {#if activeView}<button type="button" class="ghost" onclick={() => dropView(activeView)}>Delete view</button>
   {:else if !plain && !naming}<button type="button" class="ghost" onclick={() => (naming = true)}>Save view</button>
   {:else if naming}<form class="viewname" onsubmit={(e) => { e.preventDefault(); saveView(); }}><input aria-label="View name" placeholder="Name this view" bind:value={viewName} maxlength="40" /><button type="submit" disabled={!viewName.trim()}>Save</button><button type="button" class="ghost" onclick={() => (naming = false)}>Cancel</button></form>{/if}
   {#if store.locales}<select aria-label="Language" value={locale} onchange={(e) => (store.listLocale = e.currentTarget.value)}><option value="">All languages</option>{#each store.locales.list as l (l)}<option value={l}>{langName(l)}</option>{/each}</select>{/if}
+  {#if store.me?.role === "owner"}<button type="button" class="ghost" aria-pressed={!!unused} onclick={scan} disabled={scanning} title="List entries that no other entry links to. Reads everything, so it runs only when you ask.">{scanning ? "Scanning…" : "Find unlinked"}</button>{/if}
   {#if col.thumbField}
     {#if grid}<select aria-label="Sort by" value={sort} onchange={(e) => { sort = e.currentTarget.value; dir = sort === "updated" ? "desc" : "asc"; }}><option value="updated">Updated</option><option value={nameCol}>{titled ? "Title" : "Slug"}</option><option value="status">Status</option></select>{/if}
-    {#if store.me?.role === "owner"}<button type="button" class="ghost" aria-pressed={!!unused} onclick={scan} disabled={scanning} title="List entries that no other entry links to. Reads everything, so it runs only when you ask.">{scanning ? "Scanning…" : "Find unlinked"}</button>{/if}
     <div class="seg" role="group" aria-label="View"><button type="button" class="ghost" aria-pressed={!grid} aria-label="List view" title="List view" onclick={() => setView(false)}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg></button><button type="button" class="ghost" aria-pressed={grid} aria-label="Grid view" title="Grid view" onclick={() => setView(true)}><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1" /></svg></button></div>
   {/if}
 </div>
@@ -323,7 +330,7 @@
     <button type="button" disabled={working} onclick={() => bulk("publish")}>Publish</button>
     <button type="button" class="ghost" disabled={working} onclick={() => bulk("unpublish")}>Unpublish</button>
     <button type="button" class="danger" disabled={working} onclick={() => bulk("delete")}>Delete</button>
-    <button type="button" class="ghost" disabled={working} onclick={() => (sel = [])}>Clear</button>
+    <button type="button" class="ghost" disabled={working} onclick={() => { sel = []; pickedAll = 0; }}>Clear</button>
   </div>
   {#if pickedAll > 2000}<p class="notice">Only the first 2,000 of {pickedAll.toLocaleString()} matching pages are selected. Run the action, then select the rest.</p>{/if}
 {/if}
@@ -346,9 +353,20 @@
         <a class="gtile" href="#/{collection}/{e.id}" title={label(e)}>
           {#if e.thumb}<img src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="noimg"></span>{/if}
           <span class="cap"><span class="ell">{label(e)}</span>{#if e.langs}<span class="tl" title={e.langs.map((l) => `${langName(l.locale)}${l.status === "draft" ? " (draft)" : ""}`).join(", ")}>{e.langs.map((l) => l.locale).join(" ")}</span>{/if}{#if e.schedule}<span class="sched" class:failed={e.schedule.failed} title={soon(e)}><ClockIcon /></span>{/if}{#if e.takeDown}<span class="sched" class:failed={e.takeDown.failed} title={off(e)}><ClockIcon /></span>{/if}{#if e.published}<span class:edited={e.pending} title={e.pending ? "Published, with draft changes" : "Published"}><LiveIcon /></span>{/if}</span>
-        </a></div>
+        </a>
+        <button type="button" class="rowmore" aria-label="Actions for {label(e)}" aria-haspopup="menu" aria-expanded={rowMenu === e.id} onclick={(ev) => { ev.stopPropagation(); rowMenu = rowMenu === e.id ? null : e.id; }}>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
+        </button>
+        {#if rowMenu === e.id}
+          <div class="gacts">
+            <button type="button" aria-label="Duplicate {label(e)}" onclick={() => { rowMenu = null; rowCopy(e); }}>Duplicate</button>
+            {#if e.published}<button type="button" aria-label="Unpublish {label(e)}" onclick={() => { rowMenu = null; rowDo(e, "unpublish"); }}>Unpublish</button>{/if}
+            <button type="button" class="danger" aria-label="Delete {label(e)}" onclick={() => { rowMenu = null; rowDo(e, "delete"); }}>Delete</button>
+          </div>
+        {/if}
+        </div>
       {:else}
-        <p class="empty">{#if q.trim() || filter}No entries match{q.trim() ? ` “${q.trim()}”` : ""}{filter ? " this filter" : ""}.{:else}Nothing here yet. <a href="#/{collection}/new">Create the first entry.</a>{/if}</p>
+        <p class="empty">{#if q.trim() || filter}No entries match{q.trim() ? ` “${q.trim()}”` : ""}{filter ? " this filter" : ""}.{#if q.trim()} <button type="button" class="link" onclick={() => onSearch(q.trim())}>Search all content</button>{/if}{:else}Nothing here yet. <a href="#/{collection}/new">Create the first entry.</a>{/if}</p>
       {/each}
     </div>
   {:else}
@@ -364,7 +382,7 @@
     </tr></thead>
     <tbody>
       {#each shown as e (e.id)}
-        <tr id="row-{e.id}" class:picked={isPicked(e)} class:cur={cur === e.id}>
+        <tr id="row-{e.id}" class:picked={isPicked(e)} class:cur={cur === e.id} class:menu-open={rowMenu === e.id}>
           <td class="c-pick"><input type="checkbox" class="pick" aria-label="Select {label(e)}" checked={isPicked(e)} onchange={() => toggle(e)} /></td>
           <td class="name"><div class="cell">
             {#if col.thumbField}{#if e.thumb}<img class="thumb" src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="thumb none" aria-hidden="true"></span>{/if}{/if}
@@ -374,16 +392,19 @@
             {#if e.takeDown}<span class="sched" class:failed={e.takeDown.failed} title={off(e)}><ClockIcon />{e.takeDown.failed ? "Take-down failed" : "Off " + when(e.takeDown.at)}</span>{/if}
             {#if !schema.safeParse(e.data).success}<span class="warn" title="Doesn't match the current fields — open and fix it">⚠ needs attention</span>{/if}
             <span class="rowacts">
-              <button type="button" aria-label="Duplicate {label(e)}" onclick={() => rowCopy(e)}>Duplicate</button>
-              {#if e.published}<button type="button" aria-label="Unpublish {label(e)}" onclick={() => rowDo(e, "unpublish")}>Unpublish</button>{/if}
-              <button type="button" class="danger" aria-label="Delete {label(e)}" onclick={() => rowDo(e, "delete")}>Delete</button>
+              <button type="button" aria-label="Duplicate {label(e)}" onclick={() => { rowMenu = null; rowCopy(e); }}>Duplicate</button>
+              {#if e.published}<button type="button" aria-label="Unpublish {label(e)}" onclick={() => { rowMenu = null; rowDo(e, "unpublish"); }}>Unpublish</button>{/if}
+              <button type="button" class="danger" aria-label="Delete {label(e)}" onclick={() => { rowMenu = null; rowDo(e, "delete"); }}>Delete</button>
             </span>
+            <button type="button" class="rowmore" aria-label="Actions for {label(e)}" aria-haspopup="menu" aria-expanded={rowMenu === e.id} onclick={(ev) => { ev.stopPropagation(); rowMenu = rowMenu === e.id ? null : e.id; }}>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
+            </button>
           </div></td>
-          <td class="c-status">{#if e.published}<span class:edited={e.pending} title={e.pending ? "Published, with changes in the draft that aren't live yet" : "Has a published version"}><LiveIcon />{e.pending ? "Edited" : "Published"}</span>{:else}Draft{/if}{#if e.review}<span class="rv" title={e.review === "asked" ? "A review has been asked for" : "An owner approved this version"}>{e.review === "asked" ? "In review" : "Approved"}</span>{/if}</td><td class="c-updated">{when(e.updatedAt)}</td>
+          <td class="c-status">{#if e.published}<span class:edited={e.pending} title={e.pending ? "Published, with changes in the draft that aren't live yet" : "Has a published version"}><LiveIcon />{e.pending ? "Changed" : "Published"}</span>{:else}Draft{/if}{#if e.review}<span class="rv" title={e.review === "asked" ? "A review has been asked for" : "An owner approved this version"}>{e.review === "asked" ? "In review" : "Approved"}</span>{/if}</td><td class="c-updated">{when(e.updatedAt)}</td>
         </tr>
       {:else}
         <tr><td colspan="4" class="empty">
-          {#if q.trim() || filter}No entries match{q.trim() ? ` “${q.trim()}”` : ""}{filter ? " this filter" : ""}.{:else}Nothing here yet. <a href="#/{collection}/new">Create the first entry.</a>{/if}
+          {#if q.trim() || filter}No entries match{q.trim() ? ` “${q.trim()}”` : ""}{filter ? " this filter" : ""}.{#if q.trim()} <button type="button" class="link" onclick={() => onSearch(q.trim())}>Search all content</button>{/if}{:else}Nothing here yet. <a href="#/{collection}/new">Create the first entry.</a>{/if}
         </td></tr>
       {/each}
     </tbody>
@@ -395,4 +416,4 @@
   {/if}
 {/if}
 
-<svelte:window onscroll={measure} onresize={measure} onkeydown={onkey} />
+<svelte:window onscroll={measure} onresize={measure} onkeydown={onkey} onpointerdown={(e) => { if (rowMenu && !(e.target as Element).closest?.(".rowmore, .rowacts, .gacts")) rowMenu = null; }} />

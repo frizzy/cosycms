@@ -27,14 +27,14 @@ import { weakAlt } from "./alt.ts";
 import { Destination, getPassword, getPubkey, getTest, jobScript, loadDest, publicView, saveDest, setPubkey, setTest } from "./backup.ts";
 import { replaceIn } from "./replace.ts";
 import { translatableHash } from "./translatable.ts";
-import { CHECKS, contentHealth, loadDismissed, missingFiles, loadHealthCfg, saveDismissed, saveHealthCfg } from "./health.ts";
+import { CHECKS, contentHealth, HEALTH_DEFAULTS, loadDismissed, missingFiles, loadHealthCfg, saveDismissed, saveHealthCfg } from "./health.ts";
 import { docBlockNames, docImageIds, docLinkIds, fillPictures } from "./markdown.ts";
 import { sha256 } from "./plan.ts";
 import { contentResponse, createToken, listTokens, revokeToken } from "./content.ts";
 import { deliver as serveContent } from "./delivery.ts";
 import { build, publish } from "./publish.ts";
 import { fillTemplate, templateError } from "./template.ts";
-import { hasHook, loadAiLimit, loadAppsEnabled, saveAiLimit, saveAppsEnabled, loadDeploy, loadGithub, loadHook, loadPreview, loadTemplateActions, saveDeploy, saveGithub, saveHook, savePreview, saveTemplateActions } from "./settings.ts";
+import { hasHook, loadAiLimit, loadAppsEnabled, saveAiLimit, saveAppsEnabled, loadDeploy, loadGithub, loadHook, loadPreview, loadTargetInfo, loadTemplateActions, saveDeploy, saveGithub, saveHook, savePreview, saveTemplateActions } from "./settings.ts";
 import { hookTarget } from "./hook.ts";
 import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts";
 import type { Target } from "./targets.ts";
@@ -648,6 +648,12 @@ app.get("/health", async (c) => {
   const [rows, cols, jobs] = await Promise.all([db(c).select().from(entries), db(c).select().from(collections), db(c).select().from(schedule).where(and(inArray(schedule.kind, ["entry.publish", "entry.unpublish"]), eq(schedule.status, "failed")))]);
   return c.json(contentHealth({ rows, cols, behind: await behindOf(c, rows.map((e) => e.id)), failed: new Map(jobs.map((j) => [j.ref, j.error ?? ""])), missing: await missingFiles(rows, cols, async (k) => !!(await r2Store(c.env.BLOBS).head(k))), cfg: await loadHealthCfg(c.env.DB), dismissed: await loadDismissed(c.env.DB), showHidden: c.req.query("hidden") === "1" }));
 });
+// The overview's quick look: fields that don't match and failed scheduled changes, without the file and translation checks /health also does.
+app.get("/attention", async (c) => {
+  const [rows, cols, jobs] = await Promise.all([db(c).select().from(entries), db(c).select().from(collections), db(c).select().from(schedule).where(and(inArray(schedule.kind, ["entry.publish", "entry.unpublish"]), eq(schedule.status, "failed")))]);
+  const checks = contentHealth({ rows, cols, behind: new Set(), failed: new Map(jobs.map((j) => [j.ref, j.error ?? ""])), cfg: { ...HEALTH_DEFAULTS, off: CHECKS.filter((k) => k !== "invalid" && k !== "failed") }, dismissed: await loadDismissed(c.env.DB) });
+  return c.json(checks.filter((k) => k.id === "invalid" || k.id === "failed"));
+});
 app.get("/health/settings", async (c) => c.json(await loadHealthCfg(c.env.DB)));
 app.put("/health/settings", ownerOnly, async (c) => {
   const day = z.number().int().min(1).max(3650);
@@ -1226,7 +1232,8 @@ app.post("/settings/check", ownerOnly, humanOnly, async (c) => {
 // The site's address (https://example.com), so "View on site" can turn a collection's page address into a link.
 app.get("/settings/site", async (c) => {
   const s = Object.fromEntries((await db(c).select().from(settings).where(inArray(settings.key, ["site.url", "site.preview"]))).map((r) => [r.key, r.value]));
-  return c.json({ url: s["site.url"] ?? "", previewUrl: s["site.preview"] ?? "", preview: (await loadDeploy(c.env.DB, c.env, "preview")).method !== "none", ...(await (async () => { const l = await loadDeploy(c.env.DB, c.env, "live"); return { deploy: l.method !== "none", auto: l.auto }; })()) });
+  const [live, preview, liveTarget, previewTarget] = await Promise.all([loadDeploy(c.env.DB, c.env, "live"), loadDeploy(c.env.DB, c.env, "preview"), loadTargetInfo(c.env.DB, c.env, "live"), loadTargetInfo(c.env.DB, c.env, "preview")]);
+  return c.json({ url: s["site.url"] ?? "", previewUrl: s["site.preview"] ?? "", preview: preview.method !== "none", deploy: live.method !== "none", auto: live.auto, targets: { live: liveTarget, preview: previewTarget } });
 });
 app.put("/settings/site", ownerOnly, humanOnly, async (c) => {
   const addr = z.url({ protocol: /^https?$/ }).or(z.literal(""));
@@ -1441,6 +1448,9 @@ app.post("/build", publisher, async (c) => {
 app.post("/publish", publisher, async (c) => {
   const ch = channelOf(c), d = await deliver(c.env, ch);
   if (typeof d === "string") return c.json({ error: d }, 400);
+  // Mark it while the request runs, so a refreshed page (or another tab) sees the deploy in progress. Cleared below; stale after 5 minutes if the worker dies.
+  const busy = JSON.stringify({ channel: ch, since: new Date().toISOString() });
+  await db(c).insert(settings).values({ key: "deploy.busy", value: busy }).onConflictDoUpdate({ target: settings.key, set: { value: busy } });
   try {
     const r = await publish(c.env.DB, d.target);
     await log(c, { action: "deploy", detail: `${ch === "preview" ? "preview: " : ""}${d.hook ? "build hook, " : ""}${r.changed ? `${r.changed} change${r.changed === 1 ? "" : "s"}` : "nothing new"}` });
@@ -1448,6 +1458,7 @@ app.post("/publish", publisher, async (c) => {
     return c.json({ ...r, hook: d.hook });
   }
   catch (e) { return c.json({ error: (e as Error).message }, 424); }
+  finally { await db(c).delete(settings).where(eq(settings.key, "deploy.busy")); }
 });
 
 // What the site's CI did for a commit we pushed (the Deploy dialog polls this).
@@ -1461,6 +1472,44 @@ app.get("/ci", publisher, async (c) => {
     const s = (e as { status?: number }).status, why = (e as Error).message.match(/"message":\s*"([^"]*)"/)?.[1];
     return c.json({ error: s === 403 || s === 404 ? `GitHub refused the request${why ? ` (${why})` : ""}. The token needs Actions: read on ${repo}.` : (e as Error).message }, 424);
   }
+});
+
+// The topbar's deploy state: what is being sent (and to where), a GitHub Actions build, or an unread failure (the notification carries the log link).
+app.get("/deploy/status", humanOnly, async (c) => {
+  const [busy] = await db(c).select().from(settings).where(eq(settings.key, "deploy.busy"));
+  if (busy) {
+    try {
+      const b = JSON.parse(busy.value) as { channel?: string; since?: string };
+      if (b.since && Date.now() - Date.parse(b.since) < 5 * 60_000) {
+        const ch = b.channel === "preview" ? "preview" : "live";
+        return c.json({ state: "deploying", channel: ch, since: b.since, ...(await loadTargetInfo(c.env.DB, c.env, ch)) });
+      }
+    } catch { /* a damaged marker is ignored */ }
+  }
+  const jobs = await db(c).select().from(schedule).where(inArray(schedule.kind, ["deploy.run", "deploy.auto", "ci.check"]));
+  const active = jobs.filter((j) => j.status === "pending" || j.status === "running");
+  // A pending CI check only means "waiting to see if the push started a workflow". Ask GitHub, and call it building only when a run is actually going.
+  // Skip jobs whose next run is long overdue: the scheduler isn't running (local dev doesn't fire cron), so there is nothing to follow.
+  const builds = active.filter((j) => j.kind === "ci.check" && Date.now() - j.runAt.getTime() < 5 * 60_000).sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+  for (const build of builds) {
+    const prev = build.payload?.[1] === "preview";
+    const gh = prev ? await loadPreview(c.env.DB, c.env) : await loadGithub(c.env.DB, c.env);
+    if (!gh?.token || !gh.repo) continue;
+    let st;
+    try { st = await githubRuns({ token: gh.token, repo: gh.repo, branch: gh.branch, dir: gh.dir }, build.ref); }
+    catch { continue; } // no Actions permission or GitHub unreachable: the ci.check job reports that, and the button shouldn't claim a build
+    if (st.state !== "running") continue;
+    const runs = st.runs.filter((r) => r.state === "running").map(({ name, url }) => ({ name, url }));
+    return c.json({ state: "building", channel: prev ? "preview" : "live", ref: build.ref, since: build.payload?.[0] ?? build.updatedAt.toISOString(), link: `https://github.com/${gh.repo}/commit/${build.ref}`, method: "github", repo: gh.repo, branch: gh.branch, dir: gh.dir, runs });
+  }
+  const send = active.find((j) => j.kind === "deploy.run" || j.kind === "deploy.auto");
+  if (send) {
+    const ch = send.kind === "deploy.auto" && send.ref === "preview" ? "preview" : "live";
+    return c.json({ state: "deploying", channel: ch, since: send.updatedAt.toISOString(), ...(await loadTargetInfo(c.env.DB, c.env, ch)) });
+  }
+  const notes = await db(c).select().from(notifications).where(and(inArray(notifications.kind, ["ci", "ci-preview", "job"]), eq(notifications.level, "error"), isNull(notifications.readAt))).orderBy(desc(notifications.at)).limit(20);
+  const fail = notes.find((n) => /deploy|build/i.test(n.title));
+  return c.json(fail ? { state: "failed", title: fail.title, link: fail.link } : { state: "idle" });
 });
 
 // Notifications: newest first, with how many are unread. Dismissing deletes; reading keeps them in the list.

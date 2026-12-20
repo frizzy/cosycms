@@ -445,7 +445,7 @@ For a new instance, owner-only cards on the overview: connect your site (a deliv
 
 ### 11.8 Overview page
 
-Recent changes across collections, counts of what needs attention (never published, edited since), reviews waiting, and the checklist.
+Recent changes across collections (or a Next step button to create the first entry in the first collection when there are none yet), counts of what needs attention (never published, edited since), reviews waiting, and the checklist.
 
 ---
 
@@ -454,18 +454,18 @@ Recent changes across collections, counts of what needs attention (never publish
 ### 12.1 Structure
 
 - **Top bar**: product name, global search and command palette (opens with a shortcut), Deploy button (shown only when the channel has something to deploy to), schedule, notifications bell, theme toggle, person menu.
-- **Side menu**: Overview, collections in the owner's order with badges for what needs attention, then Media, tools (health, links, find and replace), help. While Settings is open the menu lists settings sections instead: Setup (owners, while the checklist is shown), Profile, Publishing, Sign-in, People, Notifications, Languages, Language models, Template actions, History, Search (rebuild the index), Content API, Webhooks, Backups, Import/export, Connected apps, Appearance. Owners see all; members see Profile, Connected apps and Appearance. Health thresholds live on the Health page.
+- **Side menu**: Overview, collections in the owner's order with badges for what needs attention, then Media, tools (health, links, find and replace), help. While Settings is open the menu lists settings sections in groups: Start (Setup, owners while the checklist is shown), You (Profile, Appearance), Publishing (Publishing, Languages, Content API, Webhooks), Integrations (Connected apps, Language models, Template actions), Site (Sign-in, People, Notifications, History, Search, Backups, Import/export). Owners see all; members see You and Integrations (Profile, Appearance, Connected apps). Health thresholds live on the Health page.
 - **Routing**: hash routes so every screen is addressable. Help pages are the repository's Markdown files rendered read-only, with this instance's address substituted in.
 
 ### 12.2 Key screens and flows
 
-- **Collection list**: described in section 5.8, with an add button, a view picker, bulk selection bar, and for single collections a direct jump to the one entry.
+- **Collection list**: described in section 5.8, with an add button, a view picker, bulk selection bar (Esc clears the selection), and for single collections a direct jump to the one entry. Grid tiles have an actions menu with Duplicate, Unpublish and Delete.
 - **Entry editor**: form of the collection's fields; rich text editor; slug with live availability; publish-date controls where enabled; language bar; status line (draft, published, edited, scheduled) with changes since publish and a comparison; review panel; history; where-used; actions menu (publish, unpublish, preview on site, revert draft, duplicate/translate, delete); sticky actions that stay visible while scrolling; a notice when someone else has it open; unsaved-text recovery; a reason shown up front when a member cannot publish because approval is missing.
-- **Publish flow**: save, then Publish; the entry's chip changes; if there is a delivery target, the Deploy button shows pending changes; Deploy opens a dialog that builds, shows what will change, sends, and follows the site's build to a result.
+- **Publish flow**: save, then Publish; the entry's chip changes; if there is a delivery target, the Deploy button shows pending changes; Deploy opens a dialog that builds, shows what will change, sends, and follows the site's build to a result. Closing the dialog leaves a send running and clicking Deploy again reopens the same progress view; the top bar shows the deploy in progress (sending files to GitHub, calling a build hook, or GitHub Actions building), including after a page refresh.
 - **Deploy dialog**: files added, changed and removed; progress; build result with the failing step; retry.
 - **Collection builder**: field list with drag ordering, per-type options, display settings, publishing format and folder, flags, with live validation messages from the same schema the server uses.
 - **Trash, History, Activity**: each shows what changed with restore or undo, with a short undo toast after destructive actions.
-- **Settings screens**: each is a short form with a Test where a connection is involved, secrets as write-only fields with a "saved" state and a replace action.
+- **Settings screens**: each is a short form with a Test where a connection is involved, secrets as write-only fields with a "saved" state and a replace action, and a one-line description under the section heading.
 - **Connected apps**: described in 9.4.
 
 ### 12.3 UI rules
@@ -473,7 +473,7 @@ Recent changes across collections, counts of what needs attention (never publish
 - Sentence-case plain language; actions named by what they do and kept the same through the flow (the Publish button yields a "Published" confirmation).
 - Errors say what is wrong and how to fix it; empty states point at the next action.
 - Destructive actions confirm, and most offer undo for a few seconds.
-- Keyboard: a shortcut sheet opens on the question mark; save, search and navigation have shortcuts.
+- Keyboard: a shortcut sheet opens on the question mark; save, search and navigation have shortcuts. In lists, Esc closes a row menu or clears the selection.
 - Works down to phone width (lists show titles on two lines with languages beneath; toolbars scroll).
 - Icons are real icons, not text glyphs. Related buttons are joined in groups. No decorative accent stripes on the left edge of rows, buttons or toasts.
 - Visible keyboard focus, sufficient contrast in both themes, reduced motion respected.

@@ -26,6 +26,8 @@ a { color:var(--accent); text-underline-offset:.15em; }
 .topbar .brand { color:inherit; text-decoration:none; font:600 1.15rem var(--sans); letter-spacing:-.015em; margin-right:.9rem; flex:none; }
 .topbar .burger { display:none; margin:0; }
 .topbar .publish { margin:0 .5rem 0 0; box-shadow:0 0 18px var(--glow); } /* the one glowing thing: the action that goes live */
+.topbar .publish.busy { display:inline-flex; align-items:center; gap:.4rem; background:transparent; color:var(--accent-text); border-color:var(--accent); box-shadow:none; } /* a deploy or site build is running */
+.topbar .publish.failed { background:var(--danger-soft); color:var(--danger); border-color:var(--danger); box-shadow:none; }
 .tb-search { flex:0 1 24rem; display:flex; align-items:center; gap:.5rem; margin:0; padding:.35rem .7rem; background:var(--bg); color:var(--muted); border:1px solid var(--line-strong); font-weight:400; filter:none; justify-content:flex-start; }
 .tb-search:hover:not(:disabled) { border-color:var(--accent); filter:none; }
 .tb-search svg { flex:none; width:18px; height:18px; } .tb-search kbd { margin-left:auto; font:500 .7rem var(--sans); color:var(--muted); border:1px solid var(--line-strong); border-radius:4px; padding:0 .3rem; }
@@ -48,6 +50,7 @@ main:not(:has(> form))::after { content:""; display:block; flex:none; height:3.5
 
 /* Type */
 header { display:flex; align-items:baseline; justify-content:space-between; gap:1rem; margin-bottom:1.5rem; }
+header.tabhead { align-items:flex-start; } header.tabhead > div { min-width:0; } header.tabhead p { margin:.3rem 0 0; font-size:.9rem; }
 h1 { font:600 1.7rem/1.25 var(--sans); letter-spacing:-.02em; margin:0; }
 h1 small { font:400 .95rem var(--sans); letter-spacing:0; }
 h2 { font-size:1rem; margin:1rem 0 0; }
@@ -225,9 +228,10 @@ dialog input[type=search] { margin-bottom:1rem; }
 .editor .block.align-left, .editor .block.align-right, .editor .block.align-center { width:min(100%, 20rem); }
 .editor .libblock { position:relative; border-color:transparent; background:none; }
 /* Image controls float over the picture while hovering, focusing or selecting it, so a narrow or floated image keeps its true shape. */
-.editor .libblock .block-head { position:absolute; top:.4rem; right:.4rem; left:.4rem; flex-wrap:wrap; justify-content:flex-end; padding:.25rem .4rem; background:var(--surface); border:1px solid var(--line-strong); border-radius:8px; opacity:0; transition:opacity .12s; }
+.editor .libblock .block-head { position:absolute; top:.4rem; right:.4rem; left:.4rem; flex-wrap:wrap; justify-content:flex-end; padding:.25rem .4rem; background:var(--surface); border:1px solid var(--line-strong); border-radius:8px; opacity:0; pointer-events:none; transition:opacity .12s; }
 .editor .libblock .block-head strong { display:none; }
-.editor .libblock:hover .block-head, .editor .libblock:focus-within .block-head, .editor .libblock.ProseMirror-selectednode .block-head { opacity:1; }
+.editor .libblock:hover .block-head, .editor .libblock:focus-within .block-head, .editor .libblock.ProseMirror-selectednode .block-head { opacity:1; pointer-events:auto; }
+@media (hover:none) { .editor .libblock .block-head button, .editor .libblock .block-head select { min-height:2rem; } }
 .editor .block.size-small { width:min(100%, 14rem); } .editor .block.size-medium { width:min(100%, 26rem); }
 .editor .ProseMirror img.libimg.ProseMirror-selectednode { outline:2px solid var(--accent); }
 .login { max-width:22rem; margin:14vh auto; padding:0 1rem; display:grid; gap:1rem; }
@@ -356,8 +360,11 @@ p.notice.sched { display:flex; align-items:center; gap:.5rem; } p.notice.sched.f
 .chg .sign { display:inline-block; width:1.1rem; color:var(--muted); }
 .chg .chips { display:flex; flex-wrap:wrap; gap:.35rem; } .chg .chip { padding:.15rem .55rem; border-radius:999px; font-size:.85rem; } .chg .chip.del { background:var(--danger-soft); text-decoration:line-through; }
 dialog.ask { width:min(28rem, 92vw); } .ask-msg { margin:0; color:var(--muted); }
-.home-search { font-size:1.1rem; padding:.8rem 1rem; margin:1rem 0 1.5rem; }
+.home-search { display:flex; align-items:center; gap:.6rem; width:100%; text-align:left; font:400 1.1rem var(--sans); padding:.8rem 1rem; margin:1rem 0 1.5rem; background:var(--surface); color:var(--muted); border:1px solid var(--control); }
+.home-search:hover:not(:disabled) { border-color:var(--accent); filter:none; }
+.home-search svg { flex:none; width:20px; height:20px; } .home-search kbd { margin-left:auto; font:500 .75rem var(--sans); color:var(--muted); border:1px solid var(--line-strong); border-radius:4px; padding:0 .35rem; }
 .hits-group { margin-bottom:1.75rem; } .hits-group h2 { font-size:1rem; margin:0 0 .4rem; } .hits-group .more { font-size:.85rem; font-weight:400; margin-left:.5rem; }
+.nextstep { display:flex; align-items:center; flex-wrap:wrap; gap:.5rem .9rem; margin:0; }
 .hits { list-style:none; padding:0; margin:0; display:grid; gap:2px; }
 .hits a { display:flex; align-items:center; gap:.7rem; padding:.5rem .6rem; border-radius:8px; color:var(--ink); text-decoration:none; } .hits a:hover { background:var(--accent-soft); }
 .hits img, .hits .ph { flex:none; width:36px; height:36px; border-radius:5px; object-fit:cover; background:var(--line); }
@@ -378,6 +385,13 @@ table.list th.c-pick, table.list td.c-pick { width:2.4rem; padding-right:0; text
 .gwrap { position:relative; min-width:0; } .gwrap .pick { position:absolute; top:.45rem; left:.45rem; z-index:1; opacity:0; transition:opacity .1s; }
 .gwrap:hover .pick, .gwrap .pick:focus-visible, .gwrap .pick:checked, .grid:has(.pick:checked) .pick { opacity:1; }
 @media (hover:none) { .gwrap .pick { opacity:1; } }
+.gwrap .rowmore { display:inline-flex; position:absolute; top:.45rem; right:.45rem; z-index:2; margin:0; background:color-mix(in srgb, var(--surface) 88%, transparent); border-color:var(--line-strong); opacity:0; transition:opacity .1s; }
+.gwrap:hover .rowmore, .gwrap:focus-within .rowmore, .gwrap .rowmore[aria-expanded=true] { opacity:1; }
+@media (hover:none) { .gwrap .rowmore { opacity:1; } }
+.gacts { position:absolute; top:2.5rem; right:.45rem; z-index:3; display:flex; flex-direction:column; gap:.15rem; padding:.25rem; background:var(--surface); border:1px solid var(--control); border-radius:var(--radius); box-shadow:0 4px 14px light-dark(rgba(20,40,50,.15), rgba(0,0,0,.45)); }
+.gacts button { padding:.25rem .6rem; font-size:.8rem; font-weight:500; background:transparent; border-color:transparent; color:var(--ink); text-align:left; white-space:nowrap; }
+.gacts button:hover:not(:disabled) { background:var(--accent-soft); filter:none; }
+.gacts button.danger { color:var(--danger); } .gacts button.danger:hover:not(:disabled) { background:var(--danger-soft); }
 .bulkbar { display:flex; align-items:center; gap:.5rem; flex-wrap:wrap; margin-bottom:1rem; padding:.55rem .8rem; border:1px solid var(--line-strong); border-radius:8px; background:var(--accent-soft); } .bulkbar .spacer { flex:1; }
 .bulkfail { margin-bottom:1rem; } .bulkfail ul { margin:.3rem 0 .6rem; padding-left:1.1rem; } .bulkfail p { margin:0; }
 /* Long lists: the search bar and bulk bar stay in view, and the column heads sit under them */
@@ -414,9 +428,9 @@ table.list thead th { position:sticky; top:var(--stick, 0px); z-index:5; backgro
   --radius:0;
   input, select, textarea, .dt-trigger, .tags, .editor .ProseMirror { border-color:var(--edge); }
   button, .button, .tabs a, nav .badge, .chip, .warn, .chg .chip { font-family:var(--mono); }
-  button, .button, .tabs a, nav a, nav .navrow, .tb-pop, .tb-pop .navrow, .tb-search, .icon-btn, .seg button, .chip, .warn, .chg .chip, nav .badge, .thumb, .tile img, .noimg, .tile .open, .tile .x, .pick, .pick img, .gtile img, .gtile img, .fieldrow, .file, .file img, .notice, .notices li, .notices .mark, .hits a, dialog, dialog.palette li, .menu-pop, .toast, .editor .ProseMirror, .editor .block, .editor .ProseMirror img, .editor .ProseMirror pre:not(.raw), .editor .raw, .dot, .dirty::before, mark { border-radius:0; }
+  button, .button, .tabs a, nav a, nav .navrow, .tb-pop, .tb-pop .navrow, .tb-search, .icon-btn, .seg button, .chip, .warn, .chg .chip, nav .badge, .thumb, .tile img, .noimg, .tile .open, .tile .x, .pick, .pick img, .gtile img, .gtile img, .fieldrow, .file, .file img, .notice, .notices li, .notices .mark, .hits a, dialog, dialog.palette li, .menu-pop, .gacts, .toast, .editor .ProseMirror, .editor .block, .editor .ProseMirror img, .editor .ProseMirror pre:not(.raw), .editor .raw, .dot, .dirty::before, mark { border-radius:0; }
   nav a, nav .navrow, .tb-pop .navrow, .tb-pop .who { font-family:var(--mono); } .tb-search { font-family:var(--sans); }
-  dialog, .menu-pop, .toast, dialog.palette { border-color:var(--edge); box-shadow:5px 5px 0 var(--block); }
+  dialog, .menu-pop, .gacts, .toast, dialog.palette { border-color:var(--edge); box-shadow:5px 5px 0 var(--block); }
   .tabs a.active { box-shadow:inset 0 -2px 0 var(--accent); }
   /* The open menu item is marked like a terminal prompt: a lighter colour and a blinking block cursor straight after the label. */
   nav a.active, nav a.active svg { color:light-dark(var(--accent-text), var(--accent)); } nav a.active { font-weight:400; }
@@ -528,6 +542,15 @@ tr:hover .rowacts, tr:focus-within .rowacts { opacity:1; }
 .rowacts button { padding:.15rem .5rem; font-size:.8rem; font-weight:500; background:transparent; border-color:transparent; color:var(--muted); }
 .rowacts button:hover { background:var(--accent-soft); color:var(--ink); } .rowacts button.danger:hover { color:var(--danger); }
 @media (hover:none), (max-width:600px) { .rowacts { display:none; } }
+/* touch and narrow screens: a menu button on the row shows the same actions below it */
+.rowmore { display:none; align-items:center; justify-content:center; width:2rem; height:2rem; padding:0; margin-left:auto; flex:none; background:transparent; border-color:transparent; color:var(--muted); }
+.rowmore:hover { background:var(--accent-soft); color:var(--ink); }
+@media (hover:none), (max-width:600px) {
+  .rowmore { display:inline-flex; }
+  tr.menu-open .cell { flex-wrap:wrap; }
+  tr.menu-open .rowacts { display:flex; position:static; transform:none; opacity:1; padding:0; background:none; flex-basis:100%; flex-wrap:wrap; gap:.3rem; }
+  tr.menu-open .rowacts button { border-color:var(--line-strong); }
+}
 .navtools { display:inline-flex; align-items:center; gap:.3rem; }
 nav .ordering { display:flex; align-items:center; gap:.2rem; } nav .ordering .grow { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
 nav .ordering .icon-btn { width:1.9rem; height:1.9rem; font-size:.7rem; margin:0; } nav .ordering .icon-btn:disabled { opacity:.3; }

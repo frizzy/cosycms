@@ -15,7 +15,7 @@ Nothing is sent anywhere. The site asks cosyCMS for what it needs, and a publish
 cosyCMS commits the published content to a branch of a repository, and your site's own build and hosting take it from there.
 
 - Set the repository, branch and an optional folder in Settings, Publishing. The branch has to exist already.
-- Create a fine-grained access token for that repository with **Contents: read and write**, and add **Actions: read** if you want cosyCMS to show your site's build after a deploy. The token is stored encrypted and never shown again.
+- Create a fine-grained access token for that repository with **Contents: read and write**, and add **Actions: read** if you want cosyCMS to show your site's build after a deploy. The token is stored encrypted and never shown again. A repository without GitHub Actions works fine; there is just no build status to show.
 - Press **Deploy** to send what changed. Only changed files are committed, and files for entries that were unpublished or deleted are removed. Pictures are committed too, next to their entry or in the folder you set.
 - Each collection says how its entries are written: a JSON file per entry, or Markdown with the fields as frontmatter (MDX if it uses blocks).
 - Tick **Deploy by itself when something is published** to have the CMS deploy shortly after something is published, so there is no need to press Deploy.

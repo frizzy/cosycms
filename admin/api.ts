@@ -64,6 +64,8 @@ export type BackupDest = { type: "r2"; accountId: string; bucket: string; access
 export type BackupState = { dest: BackupDest | null; pubkey: string | null; hasPassword: boolean; test: { state: "pending" | "running" | "ok" | "failed"; at: string; detail?: string } | null };
 export type ContentToken = { id: string; label: string; channel: "live" | "preview"; at: string; key?: string; origins?: string[] };
 export type Channel = "live" | "preview"; // where a deploy goes: the live branch, or the preview branch
+export type TargetInfo = { method: "none" | "github" | "hook"; repo?: string; branch?: string; dir?: string; host?: string };
+export type DeployStatus = { state: "idle" | "building" | "deploying" | "failed"; channel?: Channel; ref?: string; since?: string; title?: string; link?: string; method?: TargetInfo["method"]; repo?: string; branch?: string; host?: string; runs?: { name: string; url: string }[] };
 export type ReplacePreview = { entries: { id: string; collection: string; collectionLabel: string; label: string; locale: string; published: boolean; count: number; hits: { field: string; label: string; pre: string; match: string; repl: string; post: string }[] }[]; entryTotal: number; matches: number };
 export type HealthCheck = { id: string; title: string; hint: string; total: number; hidden: number; items: { id: string; collection: string; label: string; detail: string; dismissed?: true }[] };
 export type SetupInfo = { items: { id: string; title: string; hint: string; done: boolean; optional?: true; to: string }[]; complete: boolean; hidden: boolean };
@@ -130,6 +132,7 @@ export const api = {
   replacePreview: (b: { find: string; replace: string; matchCase: boolean; wholeWord: boolean; keepCase: boolean; collections: string[] }) => call<ReplacePreview>("/replace/preview", { method: "POST", body: JSON.stringify(b) }),
   replaceApply: (b: { find: string; replace: string; matchCase: boolean; wholeWord: boolean; keepCase: boolean; collections: string[]; ids: string[] }) => call<{ changed: number; matches: number; undo: string[]; skipped: { id: string; collection: string; label: string; error: string }[] }>("/replace/apply", { method: "POST", body: JSON.stringify(b) }),
   health: (hidden = false) => call<HealthCheck[]>(hidden ? "/health?hidden=1" : "/health"),
+  attention: () => call<HealthCheck[]>("/attention"),
   importFile: (file: unknown, dry: boolean) => call<ImportResult>(dry ? "/import?dry=1" : "/import", { method: "POST", body: JSON.stringify(file) }),
   oldSlugs: (id: string) => call<string[]>(`/entries/${id}/redirects`),
   dropOldSlug: (id: string, slug: string) => call<void>(`/entries/${id}/redirects/${encodeURIComponent(slug)}`, { method: "DELETE" }),
@@ -174,7 +177,7 @@ export const api = {
   updateCollection: (key: string, c: CollectionInput) => call<Collection>(`/collections/${key}`, { method: "PUT", body: JSON.stringify(c) }),
   orderCollections: (keys: string[]) => call<void>("/collections/order", { method: "POST", body: JSON.stringify({ keys }) }),
   deleteCollection: (key: string) => call<void>(`/collections/${key}`, { method: "DELETE" }),
-  siteUrl: () => call<{ url: string; previewUrl: string; preview: boolean; deploy: boolean; auto: boolean }>("/settings/site"),
+  siteUrl: () => call<{ url: string; previewUrl: string; preview: boolean; deploy: boolean; auto: boolean; targets: { live: TargetInfo; preview: TargetInfo } }>("/settings/site"),
   saveSiteUrl: (url: string, previewUrl: string) => call<void>("/settings/site", { method: "PUT", body: JSON.stringify({ url, previewUrl }) }),
   settings: () => call<Settings>("/settings"),
   saveSettings: (s: SettingsInput) => call<void>("/settings", { method: "PUT", body: JSON.stringify(s) }),
@@ -215,6 +218,7 @@ export const api = {
   checkAccess: (s: { repo?: string; branch?: string; token?: string }) => call<{ checks: AccessCheck[] }>("/settings/check", { method: "POST", body: JSON.stringify(s) }),
   ci: (sha: string, channel?: Channel) => call<{ state: "none" | "running" | "success" | "failed"; runs: { name: string; state: "running" | "success" | "failed"; url: string }[] }>(`/ci?sha=${sha}${channel === "preview" ? "&channel=preview" : ""}`),
   publish: (channel?: Channel) => call<{ changed: number; ref?: string; hook?: boolean; warnings?: string[]; remaining?: number }>(`/publish${channel === "preview" ? "?channel=preview" : ""}`, { method: "POST" }),
+  deployStatus: () => call<DeployStatus>("/deploy/status"),
   counts: () => call<Counts>("/entries/counts"),
   activity: (o: { entry?: string; offset?: number; scheduled?: boolean; limit?: number } = {}) => call<{ items: Activity[]; total: number }>(`/activity?limit=${o.limit ?? 50}&offset=${o.offset ?? 0}${o.scheduled ? "&scheduled=1" : ""}${o.entry ? `&entry=${encodeURIComponent(o.entry)}` : ""}`),
   trash: () => call<{ items: Trashed[]; days: number }>("/trash"),

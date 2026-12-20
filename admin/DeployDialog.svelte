@@ -1,7 +1,7 @@
 <script lang="ts">
   import CloseIcon from "./CloseIcon.svelte";
-  import { api, type Channel } from "./api";
-  import { store } from "./store.svelte";
+  import { api, type Channel, type DeployStatus } from "./api";
+  import { isDeployBusy, refreshDeployStatus, store } from "./store.svelte";
   import { toast } from "./toast.svelte";
 
   // Two steps. Build renders everything published (references resolved) and shows what would change, sending nothing.
@@ -17,9 +17,36 @@
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
   const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
-  export function open(to: Channel = "live") { channel = store.preview && (to === "preview" || !store.deploy) ? "preview" : "live"; dlg.showModal(); runBuild(); }
+  // Opening while something is already running (or failed) shows that first, and follows it until it finishes, instead of starting another build.
+  let checking = $state(false), live = $state<DeployStatus | null>(null), liveDone = $state(false), liveTimer: ReturnType<typeof setInterval> | undefined;
+  const stopLive = () => { if (liveTimer) { clearInterval(liveTimer); liveTimer = undefined; } };
+  function startLive() {
+    stopLive(); live = store.deployStatus ?? null; liveDone = false;
+    if (!live || live.state === "idle") { live = null; liveDone = true; return; }
+    if (live.state === "failed") { liveDone = true; return; }
+    liveTimer = setInterval(async () => {
+      await refreshDeployStatus();
+      const s = store.deployStatus;
+      if (isDeployBusy(s)) { live = s!; return; }
+      stopLive(); live = s?.state === "failed" ? s : null; liveDone = true;
+    }, 4000);
+  }
+  const when = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const startFresh = () => { stopLive(); live = null; liveDone = false; runBuild(); };
+  export async function open(to: Channel = "live") {
+    // A send started from this dialog keeps its progress (and can be closed and reopened): show the same steps rather than starting over or switching views.
+    if (stage === "deploying" || (stage === "failed" && !!built)) { if (!dlg.open) dlg.showModal(); return; }
+    channel = store.preview && (to === "preview" || !store.deploy) ? "preview" : "live";
+    dlg.showModal();
+    stopLive(); live = null; liveDone = false; checking = true;
+    await refreshDeployStatus();
+    if (!dlg.open) { checking = false; return; }
+    checking = false;
+    if (store.deployStatus && store.deployStatus.state !== "idle") startLive(); else runBuild();
+  }
   const choose = (to: Channel) => { if (to !== channel && stage !== "deploying") { channel = to; watchId++; ciWatch = false; runBuild(); } };
   const preview = $derived(channel === "preview");
+  const target = $derived(store.targets?.[channel]);
   const POLL_MS = 4000, WAIT_FOR_RUN = 8, GIVE_UP = 150; // a run appears a few seconds after the push; stop after ~10 minutes
   async function watch(sha: string) {
     const me = ++watchId; ci = undefined; ciError = ""; ciWatch = true;
@@ -39,6 +66,7 @@
   }
   async function send() {
     stage = "deploying"; error = ""; sent = 0; warnings = []; watchId++; ci = undefined; ciError = ""; ciWatch = false;
+    store.deployStatus = { state: "deploying", channel, since: new Date().toISOString(), ...(store.targets?.[channel] ?? {}) }; // show it in the top bar straight away
     let sha = "", viaHook = false;
     try {
       for (;;) {
@@ -48,15 +76,38 @@
       }
       stage = "done";
       toast(`${preview ? "Updated preview with" : "Deployed"} ${plural(sent, "change")}${viaHook ? ", build hook called" : ""}`);
-      if (sha && !viaHook) watch(sha); // a build hook has no commit to follow
+      if (dlg.open && sha && !viaHook) watch(sha); // a build hook has no commit to follow
     } catch (e) { error = (e as Error).message; stage = "failed"; }
+    refreshDeployStatus();
   }
   const label = { page: "page", image: "image", delete: "removed" } as const;
 </script>
 
-<dialog bind:this={dlg} use:portal aria-labelledby="dp-title" onclose={() => { watchId++; ciWatch = false; }}>
-  <header><h1 id="dp-title">{preview ? "Update preview" : "Deploy"}</h1><button type="button" class="icon-btn close" aria-label="Close" disabled={stage === "deploying"} onclick={() => dlg.close()}><CloseIcon /></button></header>
+<dialog bind:this={dlg} use:portal aria-labelledby="dp-title" onclose={() => { watchId++; ciWatch = false; stopLive(); }}>
+  <header><h1 id="dp-title">{preview ? "Update preview" : "Deploy"}</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => dlg.close()}><CloseIcon /></button></header>
 
+  {#if checking}
+    <p class="muted" aria-busy="true">Checking what's running…</p>
+  {:else if live || liveDone}
+    <div class="deploystate">
+      {#if live?.state === "building"}
+        <p class="notice"><span class="spin" aria-hidden="true"></span><span><strong>GitHub Actions is building</strong>{#if live.runs?.length}{" "}{#each live.runs as r, i}{#if i}, {/if}<a href={r.url} target="_blank" rel="noopener">{r.name}</a>{/each}{/if}{#if live.repo}{" "}in <code>{live.repo}</code>{/if}{#if live.channel === "preview"} (preview){/if}{#if live.ref}{" "}at commit <code>{live.ref.slice(0, 7)}</code>{/if}{#if live.since}, started {when(live.since)}{/if}.{#if live.link && !live.runs?.length}{" "}<a href={live.link} target="_blank" rel="noopener">Open on GitHub</a>{/if}</span></p>
+      {:else if live?.state === "deploying"}
+        <p class="notice"><span class="spin" aria-hidden="true"></span><span>{#if live.method === "github"}<strong>Sending files to GitHub</strong>{" "}<code>{live.repo ?? "repository"}</code>{#if live.branch}{" "}(branch <code>{live.branch}</code>){/if} for the {live.channel === "preview" ? "preview" : "live"} site{:else if live.method === "hook"}<strong>Calling the build hook</strong>{#if live.host}{" "}on <code>{live.host}</code>{/if} to rebuild the {live.channel === "preview" ? "preview" : "live"} site{:else}<strong>Sending changes</strong> to the {live.channel === "preview" ? "preview" : "live"} site{/if}{#if live.since}, started {when(live.since)}{/if}.</span></p>
+      {:else if live?.state === "failed"}
+        <p class="error"><strong>Last deploy failed:</strong>{" "}{live.title}{#if live.link}{" "}<a href={live.link} target="_blank" rel="noopener">Open the build log</a>{/if}</p>
+      {:else}
+        <p class="muted">The deploy finished.</p>
+      {/if}
+      {#if isDeployBusy(live ?? undefined)}<p class="muted">This updates by itself while the dialog is open.</p>{/if}
+    </div>
+    <div class="dialog-actions">
+      <span>
+        {#if !isDeployBusy(live ?? undefined)}<button type="button" onclick={startFresh}>{live?.state === "failed" ? "Deploy again" : "Build and deploy"}</button>{/if}
+        <button type="button" class="ghost" onclick={() => dlg.close()}>Close</button>
+      </span>
+    </div>
+  {:else}
   {#if store.preview && store.deploy}
     <div class="inline" role="group" aria-label="Where to send it">
       <button type="button" class={preview ? "ghost" : ""} aria-pressed={!preview} disabled={stage === "deploying"} onclick={() => choose("live")}>Live</button>
@@ -69,18 +120,18 @@
       <strong>1. Build</strong>
       <span class="muted">{#if stage === "building"}Rendering everything that's {preview ? "published or scheduled" : "published"}…{:else if built}{total ? `${plural(built.pages, "page")}, ${plural(built.images, "image")}, ${built.removed} removed` : `Nothing has changed since the last ${preview ? "preview update" : "deploy"}.`}{/if}</span>
     </li>
-    <li class:on={stage === "deploying"} class:ok={stage === "done"}>
-      <strong>2. Deploy</strong>
-      <span class="muted">{#if stage === "deploying"}Sent {sent} of {total}{:else if stage === "done"}Sent {plural(sent, "change")}{:else}Waiting{/if}</span>
+    <li class:on={stage === "deploying" || (stage === "ready" && total > 0)} class:ok={stage === "done" || (stage === "ready" && !total && !!built)}>
+      <strong>2. {target?.method === "hook" ? "Build hook" : target?.method === "github" ? "Send to GitHub" : "Deploy"}</strong>
+      <span class="muted">{#if stage === "building"}Not started{:else if stage === "ready" && !total}Nothing to send{:else if stage === "ready"}Ready to send{:else if stage === "deploying"}{#if target?.method === "github"}Sending {sent} of {total} files to {target.repo ?? "GitHub"}{#if target.branch} (branch {target.branch}){/if}{:else if target?.method === "hook"}Calling the build hook{target.host ? ` on ${target.host}` : ""}{:else}Sent {sent} of {total}{/if}{:else if stage === "done"}Sent {plural(sent, "change")}{#if target?.method === "github" && target.repo}{" "}to {target.repo}{#if target.branch} ({target.branch}){/if}{:else if target?.method === "hook"} (build hook called){/if}{:else if built && !built.error}Not sent{:else}Not started{/if}</span>
       {#if stage === "deploying" || stage === "done"}<progress max={total || 1} value={stage === "done" ? total || 1 : sent}></progress>{/if}
     </li>
     {#if stage === "done" && (ciWatch || ci || ciError)}
       <li class:on={ciWatch} class:ok={ci?.state === "success"} class:bad={ci?.state === "failed"}>
-        <strong>3. Site build</strong>
+        <strong>3. GitHub Actions build</strong>
         <span class="muted">
           {#if ciError}{ciError}
-          {:else if !ci || ci.state === "none"}{ciWatch ? "Waiting for the build to start…" : "No GitHub workflow ran for this commit."}
-          {:else if ci.state === "running"}Building…
+          {:else if !ci || ci.state === "none"}{ciWatch ? "Checking for a GitHub Actions build…" : "No GitHub workflow ran for this commit."}
+          {:else if ci.state === "running"}GitHub Actions is building…
           {:else if ci.state === "success"}Built
           {:else}Failed{/if}
         </span>
@@ -109,10 +160,13 @@
       {#if stage === "failed" && built && !built.error}<button type="button" onclick={send}>Try again</button>{/if}
     </span>
   </div>
+  {/if}
 </dialog>
 
 <style>
   .steps { list-style:none; margin:0 0 1rem; padding:0; display:grid; gap:.9rem; }
+  .deploystate { margin-bottom:1rem; } .deploystate p { display:flex; align-items:center; gap:.55rem; flex-wrap:wrap; margin:0 0 .5rem; }
+  .deploystate code { font-family:var(--mono); font-size:.85em; }
   .steps li { display:grid; gap:.3rem; opacity:.6; } .steps li.on, .steps li.ok { opacity:1; }
   .steps li.bad { opacity:1; } .steps li.bad strong::after { content:" ✗"; color:var(--danger); }
   .runs { display:flex; flex-wrap:wrap; gap:.3rem 1rem; font-size:.85rem; }

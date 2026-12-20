@@ -158,6 +158,24 @@ export async function loadDeploy(d1: D1Database, env: Env, channel: Channel): Pr
   return { method, auto: method !== "none" && s[`deploy.${channel}.auto`] === "1" };
 }
 
+export type TargetInfo = { method: Method; repo?: string; branch?: string; dir?: string; host?: string };
+
+/** What a channel's deploy talks to, for status text: a GitHub repository/branch or a build hook's host (never its secret URL). */
+export async function loadTargetInfo(d1: D1Database, env: Env, channel: Channel): Promise<TargetInfo> {
+  const { method } = await loadDeploy(d1, env, channel);
+  if (method === "github") {
+    const g = channel === "preview" ? await loadPreview(d1, env) : await loadGithub(d1, env);
+    return { method, repo: g?.repo, branch: g?.branch, dir: g?.dir };
+  }
+  if (method === "hook") {
+    const url = await loadHook(d1, env, channel).catch(() => null);
+    let host: string | undefined;
+    try { if (url) host = new URL(url).host; } catch { /* a bad URL just has no host to show */ }
+    return { method, host };
+  }
+  return { method };
+}
+
 /** Undefined leaves a value alone. */
 export async function saveDeploy(d1: D1Database, channel: Channel, v: { method?: Method; auto?: boolean }) {
   const db = drizzle(d1), put = (key: string, value: string) => db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });

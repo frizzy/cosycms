@@ -1,11 +1,11 @@
 import { untrack } from "svelte";
-import { api, hooks, type Counts, type Locales, type TemplateAction, type Me, type SetupInfo } from "./api";
+import { api, hooks, type Counts, type DeployStatus, type Locales, type TargetInfo, type TemplateAction, type Me, type SetupInfo } from "./api";
 import type { Collection } from "../src/fields";
 import type { BlockDef } from "../src/blocks";
 import type { TemplateDef } from "../src/templates";
 
 // `dirty` is set by whichever editor is open; the router asks before navigating away from unsaved work.
-export const store = $state<{ collections: Collection[]; blocks: BlockDef[]; templates: TemplateDef[]; loaded: boolean; error: string; dirty: boolean; zoom?: { src: string; alt: string }; me?: Me | null; signIn?: number; setup?: SetupInfo; unread?: number; pulse?: string; siteUrl?: string; previewUrl?: string; preview?: boolean; deploy?: boolean; auto?: boolean; locales?: Locales; listLocale?: string; counts: Counts; recipes: TemplateAction[]; aiActions: { id: string; label: string; collections: string[]; page: boolean; picture: boolean }[]; aiTranslate: string | null; aiChat: boolean; aiImageSize: number; pageContext?: () => string; pageImage?: () => string | undefined; pageSlug?: () => string; pageVars?: () => Record<string, unknown>; people: Record<string, { name?: string | null; avatar?: string | null }>; discardDraft?: () => void }>({ collections: [], blocks: [], templates: [], loaded: false, error: "", dirty: false, counts: {}, recipes: [], aiActions: [], aiTranslate: null, aiChat: false, aiImageSize: 1024, people: {} });
+export const store = $state<{ collections: Collection[]; blocks: BlockDef[]; templates: TemplateDef[]; loaded: boolean; error: string; dirty: boolean; zoom?: { src: string; alt: string }; me?: Me | null; signIn?: number; setup?: SetupInfo; unread?: number; pulse?: string; siteUrl?: string; previewUrl?: string; preview?: boolean; deploy?: boolean; auto?: boolean; deployStatus?: DeployStatus; targets?: { live: TargetInfo; preview: TargetInfo }; locales?: Locales; listLocale?: string; counts: Counts; recipes: TemplateAction[]; aiActions: { id: string; label: string; collections: string[]; page: boolean; picture: boolean }[]; aiTranslate: string | null; aiChat: boolean; aiImageSize: number; pageContext?: () => string; pageImage?: () => string | undefined; pageSlug?: () => string; pageVars?: () => Record<string, unknown>; people: Record<string, { name?: string | null; avatar?: string | null }>; discardDraft?: () => void }>({ collections: [], blocks: [], templates: [], loaded: false, error: "", dirty: false, counts: {}, recipes: [], aiActions: [], aiTranslate: null, aiChat: false, aiImageSize: 1024, people: {} });
 hooks.unauthorized = () => { store.me = null; };
 
 export async function refreshCollections() {
@@ -13,9 +13,22 @@ export async function refreshCollections() {
   catch (e) { store.error = (e as Error).message; }
   api.aiActions().then((a) => ({ recipes: store.recipes, actions: store.aiActions, translate: store.aiTranslate, chat: store.aiChat, imageSize: store.aiImageSize } = a), () => {});
   api.locales().then((l) => (store.locales = l), () => {});
-  api.siteUrl().then((r) => ({ url: store.siteUrl, previewUrl: store.previewUrl, preview: store.preview, deploy: store.deploy, auto: store.auto } = r), () => {});
+  api.siteUrl().then((r) => { ({ url: store.siteUrl, previewUrl: store.previewUrl, preview: store.preview, deploy: store.deploy, auto: store.auto, targets: store.targets } = r); refreshDeployStatus(); }, () => {});
   store.loaded = true;
 }
+
+/** What the topbar Deploy button shows: a deploy or site build in progress, or an unread failure. */
+export const refreshDeployStatus = () => (store.deploy || store.preview ? api.deployStatus().then((s) => { store.deployStatus = s; }, () => {}) : Promise.resolve());
+export const isDeployBusy = (s?: DeployStatus) => s?.state === "building" || s?.state === "deploying";
+/** Where a deploy is going, for status text: "owner/repo (branch main)" or "the build hook on api.netlify.com". */
+export const deployTargetText = (d?: Pick<DeployStatus, "method" | "repo" | "branch" | "host">) =>
+  d?.method === "github" ? `${d.repo ?? "GitHub"}${d.branch ? ` (branch ${d.branch})` : ""}`
+  : d?.method === "hook" ? `the build hook${d.host ? ` on ${d.host}` : ""}` : "";
+/** The topbar Deploy button's label while something is running or failed. */
+export const deployLabel = (d?: DeployStatus) =>
+  d?.state === "building" ? "GitHub Actions building…"
+  : d?.state === "deploying" ? (d.method === "github" ? "Sending to GitHub…" : d.method === "hook" ? "Calling build hook…" : "Deploying…")
+  : d?.state === "failed" ? "Deploy failed" : "Deploy";
 
 /** Sidebar badges: entries per collection that are drafts or have unpublished edits. */
 export const refreshCounts = () => api.counts().then((c) => (store.counts = c), () => {});
@@ -29,6 +42,7 @@ export const refreshUnread = () => api.notices().then((r) => (store.unread = r.u
 export const poll = () => api.pulse().then(async (r) => {
   const more = r.unread > (store.unread ?? r.unread);
   store.unread = r.unread; store.pulse = r.reviews;
+  refreshDeployStatus();
   if (more && alertsOn() && document.hidden) { // desktop alert for the newest unread one, only when the tab isn't in front
     const n = (await api.notices().catch(() => null))?.items.find((x) => !x.readAt);
     if (n) { const a = new Notification(n.title, { body: n.body ?? undefined, tag: n.id }); a.onclick = () => { focus(); location.hash = "#/notifications"; a.close(); }; }

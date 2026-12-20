@@ -1100,6 +1100,75 @@ test("template actions: only owners save them, a bad template is refused, everyo
   assert.deepEqual((await call("GET", "/ai/actions")).body.recipes, []);
 });
 
+test("attention: the overview's quick list has fields that don't match and failed scheduled changes, and respects dismissals", async () => {
+  const c = await setup();
+  assert.equal((await c.call("PUT", "/collections/posts", { key: "posts", label: "Posts", dates: true, titleField: "title", slugSource: "title", fields: [{ key: "title", label: "Title", type: "text" }, { key: "body", label: "Body", type: "text", required: true }] })).status, 200);
+  c.db.prepare("insert into schedule (id, kind, ref, runAt, status, attempts, error, updatedAt) values ('j1', 'entry.publish', ?, ?, 'failed', 3, 'boom', ?)").run(c.id, Date.now(), Date.now());
+  const list = (await c.call("GET", "/attention", undefined, c.member)).body as { id: string; total: number; items: { id: string; detail: string }[] }[];
+  assert.deepEqual(list.map((k) => k.id), ["invalid", "failed"]);
+  assert.ok(list[0].items.some((i) => i.id === c.id && /Body/.test(i.detail)));
+  assert.deepEqual(list[1].items.map((i) => [i.id, i.detail]), [[c.id, "boom"]]);
+  assert.equal((await c.call("POST", "/health/dismiss", { check: "failed", id: c.id })).status, 204);
+  assert.equal((((await c.call("GET", "/attention")).body as { id: string; total: number }[]).find((k) => k.id === "failed")!).total, 0);
+});
+
+test("deploy status: shows what is running (deploy or a real workflow run), then an unread failure, and clears when read", async () => {
+  const c = await setup(), real = globalThis.fetch;
+  assert.equal((await c.call("GET", "/deploy/status")).body.state, "idle");
+  const now = Date.now();
+  c.db.prepare("insert into settings (key, value) values ('deploy.busy', ?)").run(JSON.stringify({ channel: "live", since: new Date(now - 10 * 60_000).toISOString() }));
+  assert.equal((await c.call("GET", "/deploy/status")).body.state, "idle", "an abandoned in-progress marker expires");
+  c.db.prepare("delete from settings where key = 'deploy.busy'").run();
+  c.db.prepare("insert into schedule (id, kind, ref, runAt, status, attempts, updatedAt) values ('d1', 'deploy.auto', 'preview', ?, 'pending', 0, ?)").run(now + 20_000, now);
+  const sending = (await c.call("GET", "/deploy/status")).body;
+  assert.equal(sending.state, "deploying"); assert.equal(sending.channel, "preview"); assert.equal(sending.since, new Date(now).toISOString());
+  c.db.prepare("update schedule set status = 'done' where id = 'd1'").run();
+  c.db.prepare("insert into schedule (id, kind, ref, runAt, status, attempts, updatedAt) values ('c1', 'ci.check', 'abc', ?, 'pending', 0, ?)").run(now + 60_000, now);
+  await c.call("PUT", "/settings", { repo: "o/r", token: "ghp_test", liveMethod: "github" });
+  const site = (await c.call("GET", "/settings/site")).body;
+  assert.deepEqual([site.targets.live.method, site.targets.live.repo, site.targets.preview.method], ["github", "o/r", "none"]);
+  c.db.prepare("insert into settings (key, value) values ('deploy.busy', ?)").run(JSON.stringify({ channel: "live", since: new Date(now).toISOString() }));
+  const committing = (await c.call("GET", "/deploy/status")).body;
+  assert.equal(committing.state, "deploying"); assert.equal(committing.method, "github"); assert.equal(committing.repo, "o/r");
+  c.db.prepare("delete from settings where key = 'deploy.busy'").run();
+  try {
+    globalThis.fetch = (async () => Response.json({ workflow_runs: [] })) as never;
+    assert.equal((await c.call("GET", "/deploy/status")).body.state, "idle", "no workflows on the repo: waiting for a build that isn't there");
+    globalThis.fetch = (async () => Response.json({ workflow_runs: [{ id: 1, name: "Build", status: "in_progress", conclusion: null, html_url: "https://github.test/run/1" }] })) as never;
+    const building = (await c.call("GET", "/deploy/status")).body;
+    assert.equal(building.state, "building"); assert.equal(building.channel, "live"); assert.equal(building.ref, "abc"); assert.ok(building.since); assert.equal(building.link, "https://github.com/o/r/commit/abc");
+    assert.equal(building.repo, "o/r"); assert.deepEqual(building.runs, [{ name: "Build", url: "https://github.test/run/1" }]);
+    globalThis.fetch = (async () => new Response("no", { status: 403 })) as never;
+    assert.equal((await c.call("GET", "/deploy/status")).body.state, "idle", "no Actions permission: don't claim a build");
+  } finally { globalThis.fetch = real; }
+  c.db.prepare("update schedule set status = 'done' where id = 'c1'").run();
+  c.db.prepare("insert into notifications (id, at, kind, ref, level, title, link) values ('n1', ?, 'ci', 'abc', 'error', 'Site build failed', 'https://example.test/run')").run(Date.now());
+  const failed = (await c.call("GET", "/deploy/status")).body;
+  assert.equal(failed.state, "failed"); assert.equal(failed.title, "Site build failed"); assert.equal(failed.link, "https://example.test/run");
+  c.db.prepare("update notifications set readAt = ? where id = 'n1'").run(Date.now());
+  assert.equal((await c.call("GET", "/deploy/status")).body.state, "idle");
+});
+
+test("a manual deploy shows as deploying while its request runs, and clears when it finishes", async () => {
+  const t = await setup(), real = globalThis.fetch;
+  let release!: () => void; const gate = new Promise<void>((r) => (release = r));
+  globalThis.fetch = (async () => { await gate; return new Response("ok"); }) as never;
+  try {
+    await t.call("PUT", "/settings", { liveMethod: "hook", liveHook: "https://hook.test/live" });
+    await t.call("POST", `/entries/${t.id}/publish`);
+    const pending = t.call("POST", "/publish");
+    let row: unknown;
+    for (let i = 0; i < 100 && !row; i++) { await new Promise((r) => setTimeout(r, 10)); row = t.db.prepare("select value from settings where key = 'deploy.busy'").get(); }
+    assert.ok(row, "the deploy marks itself while running");
+    const status = (await t.call("GET", "/deploy/status")).body;
+    assert.equal(status.state, "deploying"); assert.equal(status.channel, "live"); assert.equal(status.method, "hook"); assert.equal(status.host, "hook.test"); assert.ok(status.since);
+    release();
+    assert.equal((await pending).status, 200);
+    assert.equal((await t.call("GET", "/deploy/status")).body.state, "idle");
+    assert.equal(t.db.prepare("select value from settings where key = 'deploy.busy'").get(), undefined);
+  } finally { globalThis.fetch = real; }
+});
+
 test("health: an entry whose image file has gone from storage is listed, and a present one isn't", async () => {
   const t = testEnv();
   await t.call("POST", "/collections", { key: "media", label: "Media", titleField: "alt", fields: [{ key: "image", label: "Image", type: "file" }, { key: "alt", label: "Alt text", type: "text" }] });
