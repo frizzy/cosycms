@@ -8,7 +8,6 @@
   import { refreshCounts, store } from "./store.svelte";
   import { toast } from "./toast.svelte";
   import { ask } from "./confirm.svelte";
-  import LiveIcon from "./LiveIcon.svelte";
   import ClockIcon from "./ClockIcon.svelte";
   import { typing } from "./keys";
   import { langName } from "./locales";
@@ -287,6 +286,10 @@
   }
   const aria = (key: string) => (sort === key ? (dir === "asc" ? "ascending" : "descending") : "none");
   const label = (e: Entry) => (titled ? entryLabel(col.fields, e.data, e.slug, col.titleField) : e.slug);
+  const initial = (e: Entry) => (label(e).trim()[0] ?? "?").toUpperCase();
+  const st = (e: Entry) => (!e.published ? "dft" : e.pending ? "chg" : "pub");
+  const stLabel = (e: Entry) => (!e.published ? "Draft" : e.pending ? "Changed" : "Published");
+  const stTitle = (e: Entry) => (!e.published ? "Not published yet" : e.pending ? "Published, with changes in the draft that aren't live yet" : "Has a published version");
   const soon = (e: Entry) => e.schedule && (e.schedule.failed ? "Schedule failed: " + e.schedule.error : "Goes live " + when(e.schedule.at));
   const off = (e: Entry) => e.takeDown && (e.takeDown.failed ? "Take-down failed: " + e.takeDown.error : "Comes off " + when(e.takeDown.at));
   const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -351,8 +354,14 @@
       {#each shown as e (e.id)}
         <div class="gwrap"><input type="checkbox" class="pick" aria-label="Select {label(e)}" checked={isPicked(e)} onchange={() => toggle(e)} />
         <a class="gtile" href="#/{collection}/{e.id}" title={label(e)}>
-          {#if e.thumb}<img src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="noimg"></span>{/if}
-          <span class="cap"><span class="ell">{label(e)}</span>{#if e.langs}<span class="tl" title={e.langs.map((l) => `${langName(l.locale)}${l.status === "draft" ? " (draft)" : ""}`).join(", ")}>{e.langs.map((l) => l.locale).join(" ")}</span>{/if}{#if e.schedule}<span class="sched" class:failed={e.schedule.failed} title={soon(e)}><ClockIcon /></span>{/if}{#if e.takeDown}<span class="sched" class:failed={e.takeDown.failed} title={off(e)}><ClockIcon /></span>{/if}{#if e.published}<span class:edited={e.pending} title={e.pending ? "Published, with draft changes" : "Published"}><LiveIcon /></span>{/if}</span>
+          {#if e.thumb}<img src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="noimg" aria-hidden="true">{initial(e)}</span>{/if}
+          <span class="cap"><span class="ell">{label(e)}</span></span>
+          <span class="gmeta">
+            <span class="st {st(e)}" title={stTitle(e)}>{stLabel(e)}</span>
+            {#if e.langs}<span class="tl" title={e.langs.map((l) => `${langName(l.locale)}${l.status === "draft" ? " (draft)" : ""}`).join(", ")}>{e.langs.map((l) => l.locale).join(" ")}</span>{/if}
+            {#if e.schedule}<span class="sched" class:failed={e.schedule.failed} title={soon(e)}><ClockIcon /></span>{/if}
+            {#if e.takeDown}<span class="sched" class:failed={e.takeDown.failed} title={off(e)}><ClockIcon /></span>{/if}
+          </span>
         </a>
         <button type="button" class="rowmore" aria-label="Actions for {label(e)}" aria-haspopup="menu" aria-expanded={rowMenu === e.id} onclick={(ev) => { ev.stopPropagation(); rowMenu = rowMenu === e.id ? null : e.id; }}>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
@@ -385,7 +394,7 @@
         <tr id="row-{e.id}" class:picked={isPicked(e)} class:cur={cur === e.id} class:menu-open={rowMenu === e.id}>
           <td class="c-pick"><input type="checkbox" class="pick" aria-label="Select {label(e)}" checked={isPicked(e)} onchange={() => toggle(e)} /></td>
           <td class="name"><div class="cell">
-            {#if col.thumbField}{#if e.thumb}<img class="thumb" src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="thumb none" aria-hidden="true"></span>{/if}{/if}
+            {#if col.thumbField}{#if e.thumb}<img class="thumb" src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="thumb none" aria-hidden="true">{initial(e)}</span>{/if}{/if}
             <a class="ell" href="#/{collection}/{e.id}" title={label(e)}>{label(e)}</a>
             {#if e.langs}<span class="langs">{#each e.langs as l (l.id)}<a class="loc" class:draft={l.status === "draft"} class:cur={l.id === e.id} href="#/{collection}/{l.id}" title="{langName(l.locale)}: {l.status === "draft" ? "draft" : l.pending ? "published, with draft changes" : "published"}{l.behind ? `. The ${langName(store.locales?.default ?? "")} version was saved after this one` : ""}">{l.locale}{#if l.behind}{" · review"}{/if}</a>{/each}{#each store.locales?.list.filter((x) => !e.langs?.some((l) => l.locale === x)) ?? [] as x (x)}<button type="button" class="loc add" title="Add the {langName(x)} version" onclick={() => add(e, x)}>+ {x}</button>{/each}</span>{:else if store.locales && !locale}<span class="loc" title={langName(e.locale)}>{e.locale}</span>{/if}{#if e.behind}<span class="loc" title="The {langName(store.locales?.default ?? '')} version was saved after this one">review</span>{/if}
             {#if e.schedule}<span class="sched" class:failed={e.schedule.failed} title={soon(e)}><ClockIcon />{e.schedule.failed ? "Schedule failed" : when(e.schedule.at)}</span>{/if}
@@ -400,7 +409,7 @@
               <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" /></svg>
             </button>
           </div></td>
-          <td class="c-status">{#if e.published}<span class:edited={e.pending} title={e.pending ? "Published, with changes in the draft that aren't live yet" : "Has a published version"}><LiveIcon />{e.pending ? "Changed" : "Published"}</span>{:else}Draft{/if}{#if e.review}<span class="rv" title={e.review === "asked" ? "A review has been asked for" : "An owner approved this version"}>{e.review === "asked" ? "In review" : "Approved"}</span>{/if}</td><td class="c-updated">{when(e.updatedAt)}</td>
+          <td class="c-status"><span class="st {st(e)}" title={stTitle(e)}>{stLabel(e)}</span>{#if e.review}<span class="rv" title={e.review === "asked" ? "A review has been asked for" : "An owner approved this version"}>{e.review === "asked" ? "In review" : "Approved"}</span>{/if}</td><td class="c-updated">{when(e.updatedAt)}</td>
         </tr>
       {:else}
         <tr><td colspan="4" class="empty">

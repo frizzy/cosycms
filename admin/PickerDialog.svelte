@@ -89,7 +89,7 @@
           <button type="button" class="pick" class:selected={selected.includes(e.id)} aria-pressed={multiple ? selected.includes(e.id) : undefined}
             aria-label={labelOf(e)} onclick={() => choose(e.id)}>
             {#if fileField}
-              {#if thumb(e)}<img src={thumb(e)} alt="" loading="lazy" />{:else}<div class="noimg"></div>{/if}
+              {#if thumb(e)}<img src={thumb(e)} alt="" loading="lazy" />{:else}<div class="noimg" aria-hidden="true">{(labelOf(e).trim()[0] ?? "?").toUpperCase()}</div>{/if}
               <span>{labelOf(e)}</span>
             {:else}{labelOf(e)} <small class="muted">{e.slug}</small>{/if}
           </button>

@@ -25,7 +25,6 @@
   import AiDraft from "./AiDraft.svelte";
   import type { TemplateDef } from "../src/templates";
   import SparkleIcon from "./SparkleIcon.svelte";
-  import LiveIcon from "./LiveIcon.svelte";
   import { isEmpty } from "./util";
   let { collection, id }: { collection: string; id?: string } = $props();
 
@@ -382,7 +381,7 @@
   }
 </script>
 
-{#snippet state()}{#if id && !loading}<span class="livestate" class:edited={pending || dirty}>{#if published}<LiveIcon />{pending || dirty ? "Published · draft has changes" : "Published"}{:else}Draft{/if}</span>{/if}{/snippet}
+{#snippet state()}{#if id && !loading}<span class="livestate"><span class="st {!published ? 'dft' : pending || dirty ? 'chg' : 'pub'}" title={!published ? "Not published yet" : dirty ? "Published, with unsaved changes" : pending ? "Published, with changes in the draft that aren't live yet" : "Has a published version"}>{!published ? "Draft" : pending || dirty ? "Changed" : "Published"}</span></span>{/if}{/snippet}
 <div class="crumbs"><span class="muted">{c.label}</span>{@render state()}<span class="spacer"></span>{#if id}<a class="icon-btn quiet" href="#/activity/{id}" aria-label="History" title="History"><HistoryIcon /></a>{/if}{#if !c.single}<a class="icon-btn quiet" href="#/{collection}" aria-label="Back to {c.label}" title="Back to {c.label}"><BackIcon /></a>{/if}</div>
 {#if sched}
   <p class="notice sched" class:failed={sched.failed}>

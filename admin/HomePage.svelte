@@ -22,7 +22,9 @@
   $effect(() => { if (owner) api.schedule().then((r) => (queued = r.filter((j) => (j.kind === "entry.publish" || j.kind === "entry.unpublish") && j.status !== "failed")), () => {}); });
 
   const title = (e: Entry) => { const c = col(e); return c ? entryLabel(c.fields, e.data, e.slug, c.titleField) : e.slug; };
+  const initial = (e: Entry) => (title(e).trim()[0] ?? "?").toUpperCase();
   const status = (e: Entry) => (!e.published ? "Draft" : e.pending ? "Changed" : "Published");
+  const st = (e: Entry) => (!e.published ? "dft" : e.pending ? "chg" : "pub");
   const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   const modKey = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘K" : "Ctrl K";
   // One list for everything that is waiting on a person: review requests, failed scheduled changes, and entries whose fields don't match.
@@ -36,13 +38,13 @@
   {@const lead = recent.some((x) => col(x)?.thumbField)} <!-- rows without a picture keep the space, so titles line up -->
   {@const c = col(e)}
   <li><a href="#/{e.collection}/{e.id}">
-    {#if c?.thumbField}{#if e.thumb}<img src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="ph"></span>{/if}{:else if lead}<span class="gap"></span>{/if}
+    {#if c?.thumbField}{#if e.thumb}<img src={blobUrl(e.thumb)} alt="" loading="lazy" />{:else}<span class="ph" aria-hidden="true">{initial(e)}</span>{/if}{:else if lead}<span class="gap"></span>{/if}
     <span class="grow">
       <span class="title">{title(e)}</span>
     </span>
     {#if e.schedule}<span class="sched" class:failed={e.schedule.failed} title={e.schedule.failed ? "Schedule failed" : `Goes live ${when(e.schedule.at)}`}><ClockIcon /></span>{/if}
     {#if e.takeDown}<span class="sched" class:failed={e.takeDown.failed} title={e.takeDown.failed ? "Take-down failed" : `Comes off ${when(e.takeDown.at)}`}><ClockIcon /></span>{/if}
-    <span class="meta">{c?.label ?? e.collection} · {status(e)} · {when(e.updatedAt)}</span>
+    <span class="meta">{c?.label ?? e.collection} <span class="st {st(e)}">{status(e)}</span> {when(e.updatedAt)}</span>
   </a></li>
 {/snippet}
 
