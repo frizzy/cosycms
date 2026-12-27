@@ -11,7 +11,7 @@ A headless CMS on Cloudflare Workers / workerd: D1 (SQLite) + R2, Hono + drizzle
 - `pnpm dev` runs the Worker locally on :8787 (Miniflare state in `.wrangler/`). `pnpm dev:admin` is Vite for the admin alone.
 - `node --test "src/**/*.test.ts" "scripts/*.test.mjs"` is the whole suite (about 220 tests, in-memory SQLite through `src/testenv.ts`; requests go through the real app).
 - `pnpm check` is svelte-check plus tsc: expect 0 errors and 10 known warnings. `pnpm build:admin` builds the admin.
-- Migrations are numbered SQL files in `migrations/`; add a new file, never edit an applied one.
+- Migrations are numbered SQL files in `migrations/`; add a new file, never edit an applied one. The local dev DB doesn't pick them up by itself: after a pull run `npx wrangler d1 migrations apply cosycms --local` (the Docker CMD applies them at startup). Miniflare's D1 doesn't fail loudly on a missing column — it hands back the column name as the value — so a stale local DB makes new code 500 in confusing ways.
 
 ## Working rules the owner has set
 
