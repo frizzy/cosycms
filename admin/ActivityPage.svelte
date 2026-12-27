@@ -15,6 +15,7 @@
     "block.save": "saved the block", "block.delete": "deleted the block", "template.save": "saved the template", "template.delete": "deleted the template", "settings.save": "changed the settings:",
     "provider.save": "set up sign-in with", "provider.remove": "removed sign-in with",
     "ai.run": "ran a language model action:", import: "imported content", "review.request": "asked for a review of", "review.approve": "approved", "review.changes": "asked for changes to", "person.invite": "invited", "person.role": "changed the role of", "person.remove": "removed",
+    "2fa.enable": "turned on two-factor sign-in", "2fa.disable": "turned off two-factor sign-in", "2fa.recovery": "made new recovery codes", "2fa.reset": "cleared two-factor for",
   };
   let items = $state<Activity[]>([]), total = $state(0), loading = $state(true), error = $state("");
   async function load(more = false) {

@@ -27,6 +27,10 @@
   const st = (e: Entry) => (!e.published ? "dft" : e.pending ? "chg" : "pub");
   const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   const modKey = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘K" : "Ctrl K";
+  // A nudge to set up two-factor, gone for good once dismissed (Settings > Security does the real thing).
+  const HINT = "cosy-two-factor-hint";
+  let hintDone = $state(localStorage.getItem(HINT) === "1");
+  const hideHint = () => { hintDone = true; localStorage.setItem(HINT, "1"); };
   // One list for everything that is waiting on a person: review requests, failed scheduled changes, and entries whose fields don't match.
   const attentionItems = $derived([
     ...toReview.map((r) => ({ key: `r-${r.id}`, href: `#/${r.collection}/${r.id}`, title: r.label, detail: r.note ? `“${r.note}”` : "Review requested", meta: `Review · asked by ${r.requestedByName} · ${when(r.at)}` })),
@@ -55,6 +59,13 @@
 {:else if loading}<div class="stack" aria-busy="true" aria-label="Loading"><div class="skel" style="height:44px"></div><div class="skel" style="height:44px"></div></div>
 {:else}
   {#if owner && store.setup && !store.setup.complete && !store.setup.hidden}<SetupChecklist card />{/if}
+  {#if !store.me?.totp && !hintDone}
+    <section class="hits-group twofa">
+      <h2>One more lock on your account</h2>
+      <p>Two-factor sign-in asks for a code from your authenticator app beside your password, so a stolen password alone can't sign in. It takes a minute: <a href="#/settings/security">Settings > Security</a>.</p>
+      <button type="button" class="ghost" onclick={hideHint}>Not now</button>
+    </section>
+  {/if}
   {#if attentionItems.length}
     <section class="hits-group">
       <h2>Needs attention{#if attention.some((c) => c.total)} <a class="more" href="#/health">Open Health</a>{/if}</h2>
@@ -91,3 +102,7 @@
   {/if}
   <p class="muted tip">Tip: press Ctrl or ⌘ + K anywhere to search and jump around.</p>
 {/if}
+
+<style>
+  .twofa p { margin: .25rem 0 .75rem; }
+</style>

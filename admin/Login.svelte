@@ -13,8 +13,9 @@
   let email = $state(""), setupToken = $state(""), password = $state(""), error = $state(""), busy = $state(false);
   let info = $state<Awaited<ReturnType<typeof api.authInfo>>>();
   let invitee = $state("");
+  let pending = $state(false), code = $state(""); // the password was right; the code step is what's left
   $effect(() => {
-    api.authInfo().then((i) => (info = i), (e) => (error = e.message));
+    api.authInfo().then((i) => { info = i; pending = i.mfaPending; }, (e) => (error = e.message));
     if (secret) api.invitee(secret).then((i) => (invitee = i.email), (e) => (error = e.message));
   });
 
@@ -22,15 +23,26 @@
     e.preventDefault();
     busy = true; error = "";
     try {
-      if (secret) await api.acceptInvite(secret, password);
+      let done = true;
+      if (pending) await api.verifyTwoFactor(code);
+      else if (secret) await api.acceptInvite(secret, password);
       else if (info?.needsSetup) await api.setup(email, password, setupToken);
-      else await api.login(email, password);
-      password = "";
-      const to = secret ? "/" : safe(next);
-      if (to) location.href = to; // back to the app that asked, or out of the invite link
-      else store.me = await api.me();
+      else {
+        const r = await api.login(email, password);
+        if (r?.mfa) { pending = true; password = ""; done = false; } // the code step takes over this form
+      }
+      if (done) {
+        password = "";
+        const to = secret ? "/" : safe(next);
+        if (to) location.href = to; // back to the app that asked, or out of the invite link
+        else store.me = await api.me();
+      }
     } catch (err) { error = (err as Error).message; }
     busy = false;
+  }
+  async function startOver() {
+    await api.logout().catch(() => {}); // the challenge goes with it
+    pending = false; code = ""; password = ""; error = "";
   }
   async function setupWith(id: string) {
     busy = true; error = "";
@@ -46,7 +58,12 @@
 {:else}
   <form class="login" onsubmit={submit}>
     <h1><Logo size={32} /></h1>
-    {#if secret}
+    {#if pending}
+      <p>Enter the code from your authenticator app, or a recovery code.</p>
+      <label>Code <input bind:value={code} autocomplete="one-time-code" required /></label>
+      <button type="submit" disabled={busy || !code.trim()}>Verify</button>
+      <button type="button" class="ghost" onclick={startOver} disabled={busy}>Use a different account</button>
+    {:else if secret}
       <p>{invitee ? `Choose a password for ${invitee}.` : "Checking your invite…"}</p>
     {:else if info.needsSetup}
       <p>Welcome. Create the owner account to get started.</p>
@@ -56,17 +73,17 @@
     {:else}
       <label>Email <input type="email" bind:value={email} autocomplete="username" required /></label>
     {/if}
-    {#if !secret || invitee}
+    {#if !pending && (!secret || invitee)}
       <label>Password <input type="password" bind:value={password} autocomplete={secret || info.needsSetup ? "new-password" : "current-password"} minlength={secret || info.needsSetup ? 10 : undefined} required /></label>
       <button type="submit" disabled={busy || (info.needsSetup && info.setup === "blocked")}>{secret ? "Set password" : info.needsSetup ? "Create account" : "Sign in"}</button>
     {/if}
     <p class="hint" aria-live="polite">{#if error}<span class="error">{error}</span>{/if}</p>
-    {#if info.needsSetup && !secret && info.providers.length}
+    {#if info.needsSetup && !secret && !pending && info.providers.length}
       <div class="stack">
         {#each info.providers as p (p.id)}<button type="button" class="ghost" disabled={busy || info.setup === "blocked"} onclick={() => setupWith(p.id)}>Create owner with {p.name}</button>{/each}
       </div>
     {/if}
-    {#if !secret && !info.needsSetup && info.providers.length}
+    {#if !secret && !info.needsSetup && !pending && info.providers.length}
       <div class="stack">
         {#each info.providers as p (p.id)}<a class="button ghost" href={social(p.id)}>Continue with {p.name}</a>{/each}
       </div>

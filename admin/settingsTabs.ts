@@ -4,6 +4,7 @@ export type SettingsTab = { id: string; label: string; group: string; desc: stri
 export const settingsTabs = (owner: boolean, setup = false): SettingsTab[] => [
   ...(owner && setup ? [{ id: "setup", label: "Setup", group: "Start", desc: "The steps left to get the site up and running." }] : []),
   { id: "profile", label: "Profile", group: "You", desc: "Your name, email and picture." },
+  { id: "security", label: "Security", group: "You", desc: "Two-factor sign-in: a code from your app beside your password." },
   { id: "appearance", label: "Appearance", group: "You", desc: "The admin's look, remembered in this browser." },
   ...(owner ? [
     { id: "publishing", label: "Publishing", group: "Publishing", desc: "Where your live and preview sites get their content, and how." },

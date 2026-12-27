@@ -52,8 +52,8 @@ export type SettingsInput = { liveMethod?: Method; previewMethod?: Method; liveA
 
 export type CollectionInput = { key?: string; label: string; slugSource?: string | null; titleField?: string | null; thumbField?: string | null; format?: "json" | "markdown" | "mdx" | null; folder?: string | null; bodyField?: string | null; urlTemplate?: string | null; single?: boolean; dates?: boolean; requireReview?: boolean; fields: Field[] };
 
-export type Me = { id: string; email: string; role: "owner" | "member"; name?: string | null; avatar?: string | null };
-export type Person = { id: string; name?: string | null; avatar?: string | null; email: string; role: "owner" | "member"; hasPassword: boolean };
+export type Me = { id: string; email: string; role: "owner" | "member"; name?: string | null; avatar?: string | null; totp?: boolean };
+export type Person = { id: string; name?: string | null; avatar?: string | null; email: string; role: "owner" | "member"; hasPassword: boolean; twoFactor: boolean };
 export type Provider = { id: string; name: string; help: string; clientId: string; hasSecret: boolean; error?: string; source: "settings" | "environment" | null; callback: string };
 export type Hit = Entry & { match: { title: string; snippet: string | null } }; // title and snippet have the matched words between \u0001 and \u0002
 export type Notice = { id: string; at: string; kind: string; level: "error" | "success" | "info"; title: string; body: string | null; link: string | null; readAt: string | null };
@@ -105,8 +105,9 @@ async function lines<T>(url: string, body: unknown, onText: (raw: string) => voi
 
 export const api = {
   me: async (): Promise<Me | null> => { const r = await fetch("/api/session"); return r.ok ? r.json() : null; },
-  authInfo: () => call<{ needsSetup: boolean; setup: "local" | "token" | "blocked"; providers: { id: string; name: string }[] }>("/auth"),
-  login: (email: string, password: string) => call<void>("/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+  authInfo: () => call<{ needsSetup: boolean; setup: "local" | "token" | "blocked"; providers: { id: string; name: string }[]; mfaPending: boolean }>("/auth"),
+  // The password is only half a sign-in when two-factor is on: the answer says so, and the code step follows.
+  login: (email: string, password: string) => call<{ mfa?: boolean } | undefined>("/login", { method: "POST", body: JSON.stringify({ email, password }) }),
   setup: (email: string, password: string, setupToken?: string) => call<void>("/setup", { method: "POST", body: JSON.stringify({ email, password, setupToken }) }),
   setupSocial: async (provider: string, setupToken?: string) => {
     const res = await fetch(`/auth/${provider}/setup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ setupToken }) });
@@ -129,6 +130,14 @@ export const api = {
   setAppsEnabled: (enabled: boolean) => call<void>("/settings/apps", { method: "PUT", body: JSON.stringify({ enabled }) }),
   disconnect: (id: string) => call<void>(`/connections/${id}`, { method: "DELETE" }),
   logout: () => call<void>("/logout", { method: "POST" }),
+  // Two-factor sign-in (Settings > Security). The secret and the recovery codes are each shown once.
+  twoFactor: () => call<{ enabled: boolean; pending: boolean; recoveryLeft: number }>("/auth/2fa"),
+  twoFactorSetup: () => call<{ secret: string; otpauth: string }>("/auth/2fa/setup", { method: "POST" }),
+  twoFactorEnable: (code: string) => call<{ codes: string[] }>("/auth/2fa/enable", { method: "POST", body: JSON.stringify({ code }) }),
+  twoFactorDisable: (p: { password?: string; code?: string }) => call<void>("/auth/2fa/disable", { method: "POST", body: JSON.stringify(p) }),
+  twoFactorRecovery: (p: { password?: string; code?: string }) => call<{ codes: string[] }>("/auth/2fa/recovery", { method: "POST", body: JSON.stringify(p) }),
+  verifyTwoFactor: (code: string) => call<void>("/auth/2fa/verify", { method: "POST", body: JSON.stringify({ code }) }),
+  resetTwoFactor: (id: string) => call<void>(`/people/${id}/two-factor/reset`, { method: "POST" }),
   replacePreview: (b: { find: string; replace: string; matchCase: boolean; wholeWord: boolean; keepCase: boolean; collections: string[] }) => call<ReplacePreview>("/replace/preview", { method: "POST", body: JSON.stringify(b) }),
   replaceApply: (b: { find: string; replace: string; matchCase: boolean; wholeWord: boolean; keepCase: boolean; collections: string[]; ids: string[] }) => call<{ changed: number; matches: number; undo: string[]; skipped: { id: string; collection: string; label: string; error: string }[] }>("/replace/apply", { method: "POST", body: JSON.stringify(b) }),
   health: (hidden = false) => call<HealthCheck[]>(hidden ? "/health?hidden=1" : "/health"),

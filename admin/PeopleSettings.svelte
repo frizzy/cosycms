@@ -20,6 +20,10 @@
     if (!(await ask({ title: `Remove ${p.email}?`, message: "They are signed out everywhere and their connected apps stop working.", confirm: "Remove", danger: true }))) return;
     try { await api.removePerson(p.id); toast("Removed"); await load(); } catch (e) { error = (e as Error).message; }
   }
+  async function clearTwoFactor(p: Person) {
+    if (!(await ask({ title: `Clear two-factor for ${p.email}?`, message: "They keep their password and can set two-factor up again after signing in.", confirm: "Clear two-factor", danger: true }))) return;
+    try { await api.resetTwoFactor(p.id); toast("Two-factor cleared"); await load(); } catch (e) { error = (e as Error).message; }
+  }
 </script>
 
 <section class="stack">
@@ -36,9 +40,12 @@
       <li>
         <Avatar avatar={p.avatar} size={36} />
         <div class="who"><strong>{p.name || p.email}</strong>
-          <small class="muted">{p.name ? `${p.email} · ` : ""}{p.role}{p.hasPassword ? "" : " · invited, no password yet"}</small></div>
+          <small class="muted">{p.name ? `${p.email} · ` : ""}{p.role}{p.hasPassword ? "" : " · invited, no password yet"}{p.twoFactor ? " · two-factor on" : ""}</small></div>
         <div class="acts">
           <button type="button" class="ghost" onclick={() => reinvite(p)}>New password link</button>
+          {#if p.twoFactor}
+            <button type="button" class="ghost" onclick={() => clearTwoFactor(p)}>Clear two-factor</button>
+          {/if}
           {#if p.id !== store.me?.id}
             <button type="button" class="ghost" onclick={() => setRole(p, p.role === "owner" ? "member" : "owner")}>{p.role === "owner" ? "Make member" : "Make owner"}</button>
             <button type="button" class="danger" onclick={() => removePerson(p)}>Remove</button>

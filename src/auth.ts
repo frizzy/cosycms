@@ -8,6 +8,8 @@ import { z } from "zod";
 import { clients, tokens, users } from "./schema.ts";
 import { bump, clientOf, tooMany, wait } from "./ratelimit.ts";
 import { hashPassword, verifyPassword } from "./passwords.ts";
+import { seal, unseal } from "./seal.ts";
+import { hashRecovery, newRecoveryCodes, newSecret, normalizeCode, otpauthUrl, verifyTotp } from "./totp.ts";
 import { loadAppsEnabled } from "./settings.ts";
 import { authorizeUrl, configured, isProvider, verifiedEmail, type ProviderEnv } from "./providers.ts";
 import { logActivity, type Event } from "./activity.ts";
@@ -16,12 +18,13 @@ import { clearProvider, loadProviders, providerStatus, saveProvider } from "./se
 // People sign in with email + password or a social account. The browser gets a session cookie; MCP clients and other apps
 // get OAuth 2.1 tokens (authorization code + PKCE, dynamic client registration) that the same middleware accepts.
 // Every token belongs to a user, so removing a user cuts off everything they signed in or connected.
-export type AuthEnv = { Bindings: { DB: D1Database; SETUP_TOKEN?: string; SETTINGS_KEY?: string } & ProviderEnv; Variables: { user: { id: string; email: string; role: "owner" | "member"; name?: string | null; avatar?: string | null; app?: boolean; via?: string; canPublish?: boolean } } };
-type Kind = "session" | "code" | "access" | "refresh" | "invite" | "state";
+export type AuthEnv = { Bindings: { DB: D1Database; SETUP_TOKEN?: string; SETTINGS_KEY?: string } & ProviderEnv; Variables: { user: { id: string; email: string; role: "owner" | "member"; name?: string | null; avatar?: string | null; app?: boolean; via?: string; canPublish?: boolean; totp?: boolean } } };
+type Kind = "session" | "code" | "access" | "refresh" | "invite" | "state" | "mfa";
 
 const MIN = 60_000;
-export const TTL: Record<Kind, number> = { session: 14 * 24 * 60 * MIN, code: 10 * MIN, access: 60 * MIN, refresh: 30 * 24 * 60 * MIN, invite: 7 * 24 * 60 * MIN, state: 10 * MIN };
+export const TTL: Record<Kind, number> = { session: 14 * 24 * 60 * MIN, code: 10 * MIN, access: 60 * MIN, refresh: 30 * 24 * 60 * MIN, invite: 7 * 24 * 60 * MIN, state: 10 * MIN, mfa: 5 * MIN };
 const COOKIE = "cosy_session";
+const COOKIE_MFA = "cosy_mfa"; // the password is right, the code isn't yet: a short-lived challenge, not a session
 const MAX_CLIENTS = 200; // shortcut: registration is open (the protocol requires it), so cap it; prune old clients when it bites
 
 const b64url = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -66,7 +69,7 @@ async function take(env: AuthEnv["Bindings"], kind: Kind, secret: string) {
 async function userOf(env: AuthEnv["Bindings"], id: string | null | undefined) {
   if (!id) return undefined;
   const [u] = await db(env).select().from(users).where(eq(users.id, id));
-  return u && { id: u.id, email: u.email, role: u.role, name: u.name, avatar: u.avatar };
+  return u && { id: u.id, email: u.email, role: u.role, name: u.name, avatar: u.avatar, totp: !!u.totpEnabled };
 }
 
 const secure = (c: { req: { url: string } }) => new URL(c.req.url).protocol === "https:";
@@ -100,6 +103,9 @@ export const ownerOnly: MiddlewareHandler<AuthEnv> = async (c, next) => (c.get("
 
 /** Publishing is for people: a connected app (an LLM through MCP, say) can write drafts but never make anything live. */
 export const humanOnly: MiddlewareHandler<AuthEnv> = async (c, next) => (c.get("user").app ? c.json({ error: "Connected apps can save drafts, but only a person can publish." }, 403) : next());
+
+/** Sign-in and two-factor management belong to a person at a keyboard, never a connected app. */
+const personOnly: MiddlewareHandler<AuthEnv> = async (c, next) => (c.get("user").app ? c.json({ error: "Only a person can do that. Open cosyCMS in a browser and sign in." }, 403) : next());
 
 /** Going live (publish, unpublish, deploy, approve): a person, or a connected app whose person allowed it when connecting. The person's own role still applies on top. */
 export const publisher: MiddlewareHandler<AuthEnv> = async (c, next) => (c.get("user").canPublish ? next() : c.json({ error: "This connection can save drafts but not publish or deploy. Disconnect it in Settings > Connected apps and connect again with \"Also let it publish and deploy\" ticked." }, 403));
@@ -152,7 +158,9 @@ const sameSecret = async (a: string, b: string) => { // compare digests so lengt
 // What the login screen needs to know: is there anyone yet, and which social buttons to show.
 authRoutes.get("/api/auth", async (c) => {
   const [{ n }] = await db(c.env).select({ n: count() }).from(users);
-  return c.json({ needsSetup: n === 0, setup: setupMode(c), providers: configured(await loadProviders(c.env.DB, c.env)) });
+  // A password already proved, waiting on its code: the sign-in page keeps showing the code step across a reload.
+  const challenge = getCookie(c, COOKIE_MFA);
+  return c.json({ needsSetup: n === 0, setup: setupMode(c), providers: configured(await loadProviders(c.env.DB, c.env)), mfaPending: !!(challenge && (await peek(c.env, "mfa", challenge))) });
 });
 
 /** Null when this request may create the owner, otherwise the reason it may not. */
@@ -199,6 +207,41 @@ authRoutes.post("/api/login", async (c) => {
     for (const [k, n] of keys) await bump(c.env.DB, k, n, 600);
     return c.json({ error: "Wrong email or password." }, 401);
   }
+  if (u.totpEnabled) {
+    // Password was right; the code step is a short-lived challenge, not a session yet.
+    setCookie(c, COOKIE_MFA, await issue(c.env, "mfa", { userId: u.id }), { ...COOKIE_BASE, secure: secure(c), path: "/", maxAge: TTL.mfa / 1000 });
+    return c.json({ mfa: true });
+  }
+  await startSession(c, u.id);
+  return c.body(null, 204);
+});
+
+// The second step of a sign-in with two-factor on: the password (or provider) step already happened and left a
+// challenge cookie; the code from the app — or a recovery code — spends it for a session.
+authRoutes.post("/api/auth/2fa/verify", async (c) => {
+  const slow = await throttle(c, "2fa-verify", 20); if (slow) return slow;
+  const body = z.object({ code: z.string().min(3).max(32) }).safeParse(await c.req.json().catch(() => ({})));
+  const challenge = getCookie(c, COOKIE_MFA);
+  const row = challenge ? await peek(c.env, "mfa", challenge) : undefined;
+  const [u] = row?.userId ? await db(c.env).select().from(users).where(eq(users.id, row.userId)) : [];
+  if (!row || !u?.totpEnabled || !u.totpSecret || !body.success) return c.json({ error: "That sign-in expired or was cancelled. Sign in again." }, 401);
+  if (!c.env.SETTINGS_KEY) return c.json({ error: "The server's SETTINGS_KEY is missing, so two-factor can't be checked. An owner needs to set it (wrangler secret put SETTINGS_KEY)." }, 503);
+  const code = normalizeCode(body.data.code);
+  let ok = false;
+  try { ok = await verifyTotp(await unseal(u.totpSecret, c.env.SETTINGS_KEY, `totp:${u.id}`), code); } catch { ok = false; }
+  if (!ok && u.totpRecovery) {
+    // A recovery code stands in for the app; each one is spent the moment it works.
+    const stored = JSON.parse(u.totpRecovery) as string[];
+    const i = stored.indexOf(await hashRecovery(code));
+    if (i >= 0) {
+      stored.splice(i, 1);
+      await db(c.env).update(users).set({ totpRecovery: stored.length ? JSON.stringify(stored) : null }).where(eq(users.id, u.id));
+      ok = true;
+    }
+  }
+  if (!ok) return c.json({ error: "That code isn't right. Use the code your app shows now, or a recovery code." }, 401);
+  await db(c.env).delete(tokens).where(eq(tokens.hash, row.hash));
+  deleteCookie(c, COOKIE_MFA, { path: "/" });
   await startSession(c, u.id);
   return c.body(null, 204);
 });
@@ -207,6 +250,9 @@ authRoutes.post("/api/logout", async (c) => {
   const s = getCookie(c, COOKIE);
   if (s) await take(c.env, "session", s);
   deleteCookie(c, COOKIE, { path: "/" });
+  const m = getCookie(c, COOKIE_MFA); // a sign-in waiting on its code ends here too
+  if (m) await take(c.env, "mfa", m);
+  deleteCookie(c, COOKIE_MFA, { path: "/" });
   return c.body(null, 204);
 });
 
@@ -263,6 +309,11 @@ authRoutes.get("/auth/:provider/callback", async (c) => {
   const [u] = await db(c.env).select().from(users).where(eq(users.email, email));
   const userId = u?.id ?? (row.data?.setup ? await createOwner(c.env, email, null) : undefined);
   if (!userId) return problem(`There's no account for ${email}. Ask the owner to invite you.`, 403);
+  if (u?.totpEnabled) {
+    // The provider proved the email; two-factor still asks for the code, on the sign-in page.
+    setCookie(c, COOKIE_MFA, await issue(c.env, "mfa", { userId }), { ...COOKIE_BASE, secure: secure(c), path: "/", maxAge: TTL.mfa / 1000 });
+    return c.redirect(`/login?next=${encodeURIComponent(row.data?.next ?? "/")}`);
+  }
   await startSession(c, userId);
   return c.redirect(row.data?.next ?? "/");
 });
@@ -403,7 +454,7 @@ accountRoutes.delete("/connections/:id", async (c) => {
 const inviteLink = async (c: { env: AuthEnv["Bindings"]; req: { url: string } }, userId: string) => `${new URL(c.req.url).origin}/invite/${await issue(c.env, "invite", { userId })}`;
 
 accountRoutes.get("/people", ownerOnly, async (c) =>
-  c.json((await db(c.env).select().from(users).orderBy(users.createdAt)).map((u) => ({ id: u.id, email: u.email, role: u.role, name: u.name, avatar: u.avatar, hasPassword: !!u.passwordHash }))));
+  c.json((await db(c.env).select().from(users).orderBy(users.createdAt)).map((u) => ({ id: u.id, email: u.email, role: u.role, name: u.name, avatar: u.avatar, hasPassword: !!u.passwordHash, twoFactor: !!u.totpEnabled }))));
 
 accountRoutes.post("/people", ownerOnly, humanOnly, async (c) => {
   const input = z.object({ email: z.email().transform((e) => e.toLowerCase()) }).safeParse(await c.req.json().catch(() => ({})));
@@ -441,5 +492,95 @@ accountRoutes.delete("/people/:id", ownerOnly, humanOnly, async (c) => {
   await db(c.env).delete(tokens).where(eq(tokens.userId, id));
   await db(c.env).delete(users).where(eq(users.id, id));
   if (gone) await log(c, { action: "person.remove", label: gone.email });
+  return c.body(null, 204);
+});
+
+// ---- two-factor (Settings > Security) -------------------------------------------------------------------------------
+const myUser = async (c: Context<AuthEnv>) => (await db(c.env).select().from(users).where(eq(users.id, c.get("user").id)))[0];
+const totpName = (id: string) => `totp:${id}`; // the seal name binds each person's secret to their own row
+
+// The status the Security page shows: on or off, a setup started but not finished, recovery codes left.
+accountRoutes.get("/auth/2fa", personOnly, async (c) => {
+  const u = await myUser(c);
+  return c.json({ enabled: !!u?.totpEnabled, pending: !u?.totpEnabled && !!u?.totpSecret, recoveryLeft: u?.totpRecovery ? (JSON.parse(u.totpRecovery) as string[]).length : 0 });
+});
+
+// A fresh secret, shown once and sealed at rest; the QR code is the otpauth address made from it in the browser.
+accountRoutes.post("/auth/2fa/setup", personOnly, async (c) => {
+  const u = await myUser(c);
+  if (!u) return c.json({ error: "No such account." }, 404);
+  if (u.totpEnabled) return c.json({ error: "Two-factor is already on. Turn it off first to start again." }, 409);
+  if (!c.env.SETTINGS_KEY) return c.json({ error: "The server has no SETTINGS_KEY, so the secret can't be stored safely. An owner needs to set one (wrangler secret put SETTINGS_KEY)." }, 503);
+  const secret = newSecret();
+  await db(c.env).update(users).set({ totpSecret: await seal(secret, c.env.SETTINGS_KEY, totpName(u.id)) }).where(eq(users.id, u.id));
+  return c.json({ secret, otpauth: otpauthUrl(u.email, secret) });
+});
+
+// Finishing: the code from the app proves the secret works; ten recovery codes come out once.
+accountRoutes.post("/auth/2fa/enable", personOnly, async (c) => {
+  const slow = await throttle(c, `2fa-enable:${c.get("user").id}`, 10); if (slow) return slow;
+  const u = await myUser(c);
+  const body = z.object({ code: z.string().min(3).max(32) }).safeParse(await c.req.json().catch(() => ({})));
+  if (!u?.totpSecret) return c.json({ error: "Start the setup first." }, 409);
+  if (u.totpEnabled) return c.json({ error: "Two-factor is already on." }, 409);
+  if (!body.success) return c.json({ error: "Enter the six-digit code your app shows." }, 400);
+  if (!c.env.SETTINGS_KEY) return c.json({ error: "The server's SETTINGS_KEY is missing, so the saved secret can't be read. An owner needs to set it (wrangler secret put SETTINGS_KEY)." }, 503);
+  let ok = false;
+  try { ok = await verifyTotp(await unseal(u.totpSecret, c.env.SETTINGS_KEY, totpName(u.id)), normalizeCode(body.data.code)); }
+  catch (e) { return c.json({ error: `The saved secret can't be read: ${(e as Error).message}` }, 503); }
+  if (!ok) return c.json({ error: "That code isn't right. Use the code your app shows now." }, 400);
+  const codes = newRecoveryCodes();
+  await db(c.env).update(users).set({ totpEnabled: true, totpRecovery: JSON.stringify(await Promise.all(codes.map(hashRecovery))) }).where(eq(users.id, u.id));
+  await log(c, { action: "2fa.enable" });
+  return c.json({ codes });
+});
+
+// Turning it off (or asking for fresh recovery codes) needs proof it's you: your password, if you have one,
+// or a current code. Someone who lost their phone and their password needs an owner to clear it for them (Settings > People).
+const PROVE = z.object({ password: z.string().optional(), code: z.string().min(3).max(32).optional() });
+async function proved(c: Context<AuthEnv>, u: { id: string; passwordHash: string | null; totpSecret: string | null; totpRecovery: string | null }, p: { password?: string; code?: string }) {
+  if (p.password && u.passwordHash && (await verifyPassword(p.password, u.passwordHash))) return true;
+  if (!p.code) return false;
+  const code = normalizeCode(p.code);
+  if (u.totpSecret && c.env.SETTINGS_KEY) {
+    try { if (await verifyTotp(await unseal(u.totpSecret, c.env.SETTINGS_KEY, totpName(u.id)), code)) return true; } catch { /* fall through to the recovery codes */ }
+  }
+  // A recovery code counts as proof too; it isn't spent here, since turning two-factor off retires it anyway.
+  return !!u.totpRecovery && (JSON.parse(u.totpRecovery) as string[]).includes(await hashRecovery(code));
+}
+
+accountRoutes.post("/auth/2fa/disable", personOnly, async (c) => {
+  const slow = await throttle(c, `2fa-disable:${c.get("user").id}`, 10); if (slow) return slow;
+  const u = await myUser(c);
+  const body = PROVE.safeParse(await c.req.json().catch(() => ({})));
+  if (!u?.totpEnabled) return c.json({ error: "Two-factor is already off." }, 409);
+  if (!body.success || (!body.data.password && !body.data.code)) return c.json({ error: "Enter your password, or a code from your app." }, 400);
+  if (!(await proved(c, u, body.data))) return c.json({ error: "That password or code isn't right." }, 403);
+  await db(c.env).update(users).set({ totpSecret: null, totpEnabled: false, totpRecovery: null }).where(eq(users.id, u.id));
+  await log(c, { action: "2fa.disable" });
+  return c.body(null, 204);
+});
+
+// Fresh recovery codes replace the old set; the old ones stop working at the switch.
+accountRoutes.post("/auth/2fa/recovery", personOnly, async (c) => {
+  const slow = await throttle(c, `2fa-recovery:${c.get("user").id}`, 10); if (slow) return slow;
+  const u = await myUser(c);
+  const body = PROVE.safeParse(await c.req.json().catch(() => ({})));
+  if (!u?.totpEnabled) return c.json({ error: "Turn two-factor on first." }, 409);
+  if (!body.success || (!body.data.password && !body.data.code)) return c.json({ error: "Enter your password, or a code from your app." }, 400);
+  if (!(await proved(c, u, body.data))) return c.json({ error: "That password or code isn't right." }, 403);
+  const codes = newRecoveryCodes();
+  await db(c.env).update(users).set({ totpRecovery: JSON.stringify(await Promise.all(codes.map(hashRecovery))) }).where(eq(users.id, u.id));
+  await log(c, { action: "2fa.recovery" });
+  return c.json({ codes });
+});
+
+// Lost the phone and the password? An owner clears a person's two-factor setup; the password (or an invite link) still gets them in.
+accountRoutes.post("/people/:id/two-factor/reset", ownerOnly, personOnly, async (c) => {
+  const id = c.req.param("id");
+  const u = await userOf(c.env, id);
+  if (!u) return c.json({ error: "No such person." }, 404);
+  await db(c.env).update(users).set({ totpSecret: null, totpEnabled: false, totpRecovery: null }).where(eq(users.id, id));
+  await log(c, { action: "2fa.reset", label: u.email });
   return c.body(null, 204);
 });

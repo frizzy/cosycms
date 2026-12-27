@@ -9,7 +9,7 @@ test("settings tabs are grouped, described and open at Setup while it is shown",
   assert.equal(settingsHome(owner), "setup");
   assert.equal(settingsHome(settingsTabs(true, false)), "profile");
   assert.deepEqual(settingsGroups(settingsTabs(false)).map((g) => [g.name, g.tabs.map((t) => t.id)]), [
-    ["You", ["profile", "appearance"]],
+    ["You", ["profile", "security", "appearance"]],
     ["Integrations", ["apps"]],
   ]);
 });

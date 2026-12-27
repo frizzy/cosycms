@@ -11,6 +11,7 @@
   import LanguageSettings from "./LanguageSettings.svelte";
   import ContentApiSettings from "./ContentApiSettings.svelte";
   import ProfileSettings from "./ProfileSettings.svelte";
+  import TwoFactorSettings from "./TwoFactorSettings.svelte";
   import AppearanceSettings from "./AppearanceSettings.svelte";
   import ModelSettings from "./ModelSettings.svelte";
   import { settingsHome, settingsTabs } from "./settingsTabs";
@@ -24,7 +25,7 @@
   const owner = $derived(store.me?.role === "owner");
   const tabs = $derived(settingsTabs(owner, !!store.setup && !store.setup.complete));
   // the help page that explains a section, when there is one
-  const HELP: Record<string, string> = { publishing: "publishing", "content-api": "delivery-api", languages: "languages", models: "language-models", history: "backups-and-history", backups: "backups-and-history" };
+  const HELP: Record<string, string> = { publishing: "publishing", "content-api": "delivery-api", languages: "languages", models: "language-models", history: "backups-and-history", backups: "backups-and-history", security: "two-factor" };
   const current = $derived(tabs.find((t) => t.id === section)?.id ?? settingsHome(tabs));
   const tab = $derived(tabs.find((t) => t.id === current)!);
 </script>
@@ -35,6 +36,7 @@
 </header>
 {#if current === "setup"}<SetupChecklist />
 {:else if current === "profile"}<ProfileSettings />
+{:else if current === "security"}<TwoFactorSettings />
 {:else if current === "publishing"}<PublishSettings />
 {:else if current === "signin"}<SignInSettings />
 {:else if current === "people"}<PeopleSettings />

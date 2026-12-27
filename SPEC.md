@@ -113,8 +113,8 @@ Definitions, editable in the admin.
 
 ### 3.4 People and sign-in
 
-- `users`: id, email (unique, lowercased), `role` (owner or member), `passwordHash` (null until a password is set; invited people may have none), `name`, `avatar` (a preset id or the storage key of an uploaded image), `createdAt`.
-- `tokens`: hashed secret as primary key, `kind` (session, code, access, refresh, invite, state), `userId`, `clientId` (the OAuth client, null for browser sessions), `data` (small string map: codes carry the PKCE challenge, redirect address and the publish permission; access and refresh tokens carry the publish permission; state carries where to go after sign-in), `expiresAt`. Lifetimes: session 14 days, code 10 minutes, access 60 minutes, refresh 30 days, invite 7 days, state 10 minutes. Expired rows are deleted opportunistically whenever a token is issued.
+- `users`: id, email (unique, lowercased), `role` (owner or member), `passwordHash` (null until a password is set; invited people may have none), `name`, `avatar` (a preset id or the storage key of an uploaded image), two-factor: `totpSecret` (the authenticator secret, sealed with the server key), `totpEnabled`, `totpRecovery` (SHA-256 hashes of the one-time recovery codes), `createdAt`.
+- `tokens`: hashed secret as primary key, `kind` (session, code, access, refresh, invite, state, mfa), `userId`, `clientId` (the OAuth client, null for browser sessions), `data` (small string map: codes carry the PKCE challenge, redirect address and the publish permission; access and refresh tokens carry the publish permission; state carries where to go after sign-in; mfa carries the person waiting on their two-factor code), `expiresAt`. Lifetimes: session 14 days, code 10 minutes, access 60 minutes, refresh 30 days, invite 7 days, state 10 minutes, mfa 5 minutes. Expired rows are deleted opportunistically whenever a token is issued.
 - `clients`: OAuth clients that registered themselves (dynamic client registration): id, display name, allowed redirect addresses. Public clients only; PKCE replaces a client secret.
 
 ### 3.5 History, jobs, signals
@@ -360,6 +360,7 @@ A fresh instance has no users. Setup creates the first owner: allowed from local
 - **Social**: GitHub and Google. The owner saves each provider's client id and secret in settings (or the server has them in its environment); a provider appears only when both exist. The only thing taken from a provider is a **verified** email, which must match an existing (invited) user. Unknown emails are refused.
 - **Invites**: the owner adds a person by email with a role and gets a single-use link valid 7 days, which lets them set a password (or they just sign in socially). Owners can re-issue a link, change a role, or remove a person (their tokens go with them). A person cannot change their own role, so there is always at least one owner.
 - **Session**: a random secret in an HttpOnly, SameSite Lax cookie, hashed in the database, 14 days.
+- **Two-factor (TOTP)**: off until a person turns it on in Settings > Security. The authenticator secret (20 random bytes, base32) is sealed with the server key and shown once at setup; the app's six-digit code is checked against the current and next 30-second steps (RFC 6238, HMAC-SHA1). A right password leaves a five-minute challenge (a hashed token, not a session) that the code — or one of ten one-time recovery codes, stored hashed and spent on use — completes into a session. Turning it off or replacing the recovery codes needs the password or a current code; an owner can clear it for someone who lost their phone (Settings > People). Guessing at sign-in is throttled per address. Connected apps never reach any of it.
 - **Profile**: name, avatar (a preset pixel creature or an uploaded image, validated), password change.
 
 ### 9.4 OAuth and MCP
@@ -454,7 +455,7 @@ Recent changes across collections (or a Next step button to create the first ent
 ### 12.1 Structure
 
 - **Top bar**: product name, global search and command palette (opens with a shortcut), Deploy button (shown only when the channel has something to deploy to), schedule, notifications bell, theme toggle, person menu.
-- **Side menu**: Overview, collections in the owner's order with badges for what needs attention, then Media, tools (health, links, find and replace), help. While Settings is open the menu lists settings sections in groups: Start (Setup, owners while the checklist is shown), You (Profile, Appearance), Publishing (Publishing, Languages, Content API, Webhooks), Integrations (Connected apps, Language models, Template actions), Site (Sign-in, People, Notifications, History, Search, Backups, Import/export). Owners see all; members see You and Integrations (Profile, Appearance, Connected apps). Health thresholds live on the Health page.
+- **Side menu**: Overview, collections in the owner's order with badges for what needs attention, then Media, tools (health, links, find and replace), help. While Settings is open the menu lists settings sections in groups: Start (Setup, owners while the checklist is shown), You (Profile, Security, Appearance), Publishing (Publishing, Languages, Content API, Webhooks), Integrations (Connected apps, Language models, Template actions), Site (Sign-in, People, Notifications, History, Search, Backups, Import/export). Owners see all; members see You and Integrations (Profile, Security, Appearance, Connected apps). Health thresholds live on the Health page.
 - **Routing**: hash routes so every screen is addressable. Help pages are the repository's Markdown files rendered read-only, with this instance's address substituted in.
 
 ### 12.2 Key screens and flows
@@ -491,7 +492,7 @@ The original has about 220 automated tests running against an in-memory SQLite b
 - Languages: grouping, staleness fingerprint, fallbacks in links and references, collision warning.
 - Publishing: rendering of every field type to JSON, Markdown and MDX; link and picture resolution; incremental diff; files API parity with a deploy.
 - Delivery API: sort, filter, include, search, redirects, ETag/304, public-key origin check, token in address refused.
-- Auth: setup modes, password rules and equal-time failure, invites, social email matching, OAuth with PKCE, refresh rotation, consent with and without the publish tick, the tick surviving a refresh, reconnect replacing old tokens, publish routes refused for drafts-only apps, owner-only and settings routes refused for any app, a member's app bound by the approval rule, the apps switch.
+- Auth: setup modes, password rules and equal-time failure, invites, social email matching, OAuth with PKCE, refresh rotation, consent with and without the publish tick, the tick surviving a refresh, reconnect replacing old tokens, publish routes refused for drafts-only apps, owner-only and settings routes refused for any app, a member's app bound by the approval rule, the apps switch, two-factor: setup, the code step at sign-in, recovery codes spent once, turning off with proof, an owner clearing it.
 - Webhooks: signing, template validation, retry schedule, single claim per delivery, secret replacement.
 - Markdown round trips: nothing dropped, raw nodes verbatim, MDX components.
 - Search: ranking, prefix matching, index rebuild.

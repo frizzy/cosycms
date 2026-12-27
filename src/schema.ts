@@ -67,7 +67,7 @@ export const collections = sqliteTable("collections", {
 // Sign-in and OAuth. Only the SHA-256 of a secret is stored, so a leaked database can't be replayed.
 export const tokens = sqliteTable("tokens", {
   hash: text().primaryKey(),
-  kind: text({ enum: ["session", "code", "access", "refresh", "invite", "state"] }).notNull(),
+  kind: text({ enum: ["session", "code", "access", "refresh", "invite", "state", "mfa"] }).notNull(),
   userId: text(), // whose token this is; everything a user holds goes when the user does
   clientId: text(), // OAuth client the token was issued to; null for browser sessions
   data: text({ mode: "json" }).$type<Record<string, string>>(), // codes: challenge + redirectUri; state: where to go after sign-in
@@ -88,6 +88,11 @@ export const users = sqliteTable("users", {
   email: text().notNull().unique(), // lowercased
   role: text({ enum: ["owner", "member"] }).notNull(),
   passwordHash: text(),
+  // Two-factor sign-in (Settings > Security, see src/totp.ts): the authenticator secret sealed with SETTINGS_KEY,
+  // whether it's on, and the hashes of the one-time recovery codes (spent ones are removed).
+  totpSecret: text(),
+  totpEnabled: integer({ mode: "boolean" }).notNull().default(false),
+  totpRecovery: text(),
   name: text(), // what they like to be called; shown instead of the email where there is room
   avatar: text(), // a preset id (see src/avatars.ts) or the storage key of an uploaded image
   createdAt: integer({ mode: "timestamp_ms" }).notNull(),
