@@ -34,8 +34,10 @@
 
 <header><h1>Find and replace</h1></header>
 <form class="fr" onsubmit={search}>
-  <label>Find<input bind:value={find} required maxlength="200" /></label>
-  <label>Replace with<input bind:value={replace} maxlength="1000" /></label>
+  <div class="fr-inputs">
+    <label>Find<input bind:value={find} required maxlength="200" /></label>
+    <label>Replace with<input bind:value={replace} maxlength="1000" /></label>
+  </div>
   <div class="fr-opts">
     <label class="check"><input type="checkbox" bind:checked={matchCase} /> Match case</label>
     <label class="check"><input type="checkbox" bind:checked={wholeWord} /> Whole words only</label>

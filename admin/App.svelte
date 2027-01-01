@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type DeployStatus } from "./api";
+  import { api, type DeployStatus, type Notice } from "./api";
   import { store, resetSession, refreshCollections, refreshCounts, refreshUnread, poll, alertsOn, refreshPeople, refreshSetup, isDeployBusy, deployLabel, deployTargetText } from "./store.svelte";
   import EntryList from "./EntryList.svelte";
   import BlockList from "./BlockList.svelte";
@@ -132,6 +132,30 @@
   const col = $derived(store.collections.find((c) => c.key === a));
 
   let acctOpen = $state(false), acctEl = $state<HTMLElement>();
+  let bellOpen = $state(false), bellEl = $state<HTMLElement>(), notices = $state<Notice[]>([]), bellLoading = $state(false);
+  async function toggleBell() {
+    acctOpen = false;
+    bellOpen = !bellOpen;
+    if (!bellOpen) return;
+    bellLoading = true;
+    try { const r = await api.notices(); notices = r.items.slice(0, 6); store.unread = r.unread; } catch { /* ignore */ }
+    bellLoading = false;
+  }
+  async function readOne(n: Notice) {
+    if (n.readAt) return;
+    try {
+      await api.readNotices(n.id);
+      n.readAt = new Date().toISOString();
+      store.unread = Math.max(0, (store.unread ?? 1) - 1);
+    } catch { /* ignore */ }
+  }
+  async function readAll() {
+    try {
+      await api.readNotices();
+      notices = notices.map((x) => ({ ...x, readAt: x.readAt ?? new Date().toISOString() }));
+      store.unread = 0;
+    } catch { /* ignore */ }
+  }
   let deploy: DeployDialog, palette: Palette, shortcuts: ShortcutsDialog;
   $effect(() => { document.title = store.unread ? `(${store.unread}) cosyCMS` : "cosyCMS"; });
   const modKey = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘K" : "Ctrl K";
@@ -147,7 +171,7 @@
   };
 </script>
 
-<svelte:window onpointerdown={(e) => { if (acctOpen && acctEl && !acctEl.contains(e.target as Node)) acctOpen = false; }} onkeydown={(e) => { if (e.key === "Escape") { menuOpen = false; acctOpen = false; } if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && store.me) { e.preventDefault(); palette.show(); } if (e.key === "?" && store.me && !typing(e)) shortcuts.show(); }} />
+<svelte:window onpointerdown={(e) => { if (acctOpen && acctEl && !acctEl.contains(e.target as Node)) acctOpen = false; if (bellOpen && bellEl && !bellEl.contains(e.target as Node)) bellOpen = false; }} onkeydown={(e) => { if (e.key === "Escape") { menuOpen = false; acctOpen = false; bellOpen = false; } if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && store.me) { e.preventDefault(); palette.show(); } if (e.key === "?" && store.me && !typing(e)) shortcuts.show(); }} />
 {#if store.me === undefined}
   <div class="stack" aria-busy="true" aria-label="Loading"><div class="skel" style="height:40px"></div></div>
 {:else if !store.me}
@@ -164,10 +188,40 @@
     </button>
   {/if}
   <a href="#/schedule/calendar" class="icon-btn quiet" class:on={a === "schedule"} aria-label="Calendar" title="Calendar"><CalendarIcon /></a>
-  <a href="#/notifications" class="icon-btn quiet tb-bell" class:on={a === "notifications"} aria-label="Notifications{store.unread ? `, ${store.unread} unread` : ""}" title="Notifications"><BellIcon />{#if store.unread}<span class="tb-badge">{store.unread > 9 ? "9+" : store.unread}</span>{/if}</a>
+  <div class="acct" bind:this={bellEl}>
+    <button type="button" class="icon-btn quiet tb-bell" class:on={bellOpen || a === "notifications"} aria-label="Notifications{store.unread ? `, ${store.unread} unread` : ""}" aria-haspopup="menu" aria-expanded={bellOpen} title="Notifications" onclick={toggleBell}><BellIcon />{#if store.unread}<span class="tb-badge">{store.unread > 9 ? "9+" : store.unread}</span>{/if}</button>
+    {#if bellOpen}
+      <div class="tb-pop notif-pop" role="dialog" aria-label="Notifications">
+        <div class="np-head">
+          <strong>Notifications</strong>
+          {#if store.unread}<button type="button" class="link" onclick={readAll}>Mark all read</button>{/if}
+        </div>
+        {#if bellLoading && !notices.length}
+          <p class="muted np-empty">Loading…</p>
+        {:else if !notices.length}
+          <p class="muted np-empty">No notifications yet.</p>
+        {:else}
+          <ul class="np-list">
+            {#each notices as n (n.id)}
+              <li class:unread={!n.readAt} class:err={n.level === "error"}>
+                <button type="button" class="np-item" onclick={() => readOne(n)}>
+                  <span class="np-title">{#if !n.readAt}<span class="np-dot" aria-hidden="true"></span>{/if}{n.title}</span>
+                  {#if n.body}<span class="np-body">{n.body}</span>{/if}
+                  <span class="np-meta">{new Date(n.at).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}</span>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <div class="np-foot">
+          <a href="#/notifications" class="navrow" onclick={() => (bellOpen = false)}>All notifications</a>
+        </div>
+      </div>
+    {/if}
+  </div>
   <ThemeToggle />
   <div class="acct" bind:this={acctEl}>
-    <button type="button" class="icon-btn quiet" aria-label="Account" aria-haspopup="menu" aria-expanded={acctOpen} title={store.me.name || store.me.email} onclick={() => (acctOpen = !acctOpen)}><Avatar avatar={store.me.avatar} /></button>
+    <button type="button" class="icon-btn quiet" aria-label="Account" aria-haspopup="menu" aria-expanded={acctOpen} title={store.me.name || store.me.email} onclick={() => { bellOpen = false; acctOpen = !acctOpen; }}><Avatar avatar={store.me.avatar} /></button>
     {#if acctOpen}
       <div class="tb-pop" role="menu" onclick={() => (acctOpen = false)} onkeydown={() => {}} tabindex="-1">
         <div class="who"><strong>{store.me.name || store.me.email}</strong>{#if store.me.name}<span class="muted">{store.me.email}</span>{/if}<span class="muted">{owner ? "Owner" : "Member"}</span></div>
@@ -220,7 +274,7 @@
       {/if}
     </div>
   </nav>
-  <main class:wide={!!col || a === "collections" || a === "blocks" || a === "templates"}>
+  <main class:wide={!!col || a === "collections" || a === "blocks" || a === "templates" || a === "schedule" || a === "health" || a === "media-health" || a === "link-check" || a === "replace" || a === "activity" || a === "trash"}>
     {#if !store.loaded}
       <div class="stack" aria-busy="true" aria-label="Loading"><div class="skel" style="height:40px"></div><div class="skel" style="height:180px"></div></div>
     {:else if store.error}

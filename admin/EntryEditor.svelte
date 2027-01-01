@@ -160,7 +160,7 @@
   $effect(() => { seenAt; if (id) { api.usage(id).then((r) => { usage = r.items; links = r.links; edited = r.edited; }, () => {}); api.linkCheck(id).then((r) => (broken = r), () => {}); } }); // seenAt changes on every save, so this refreshes then too
   $effect(() => { seenAt; if (id && store.locales) api.translations(id).then((t) => (translations = t), () => {}); });
   // `ai`: also fill the new draft with a translation made by the language model. If that fails the draft is still there, as a copy.
-  let working = $state("");
+  let working = $state(""), workingBtn = $state("");
   let showOrig = $state(false), origEntry = $state<Entry | null>(null), origBusy = $state(false);
   async function toggleOrig(origId: string) {
     if (showOrig) { showOrig = false; return; }
@@ -180,26 +180,26 @@
   async function translate(to: string, ai = false) {
     if (!id) return;
     if (dirty) { error = "Save your changes first, so the new version starts from them."; return; }
-    error = ""; working = ai ? `Translating to ${langName(to)}…` : "";
+    error = ""; working = ai ? `Translating to ${langName(to)}…` : `Adding ${langName(to)} draft…`; workingBtn = `${ai ? "tr" : "add"}:${to}`;
     try {
       const e = await api.translate(id, to);
       if (ai) await api.aiTranslate(e.id, "all").catch((x) => toast(`Added the draft as a copy. ${(x as Error).message}`));
       refreshCounts(); toast(`Added a ${langName(to)} draft`); location.hash = `#/${collection}/${e.id}`;
     } catch (e) { error = (e as Error).message; }
-    working = "";
+    working = ""; workingBtn = "";
   }
   // On a translation: write it from the original (every text field), or bring it up to date with what changed in the original.
   async function aiTranslate(mode: "all" | "changes") {
     if (!id) return;
     if (dirty) { error = "Save your changes first."; return; }
     if (mode === "all" && !(await ask({ title: "Translate this draft?", message: `The text in this draft is replaced by a translation of the ${langName(store.locales?.default ?? "")} version, made by ${store.aiTranslate}. Undo it from Activity.`, confirm: "Translate" }))) return;
-    error = ""; working = mode === "all" ? "Translating…" : "Updating the translation…";
+    error = ""; working = mode === "all" ? "Translating…" : "Updating the translation…"; workingBtn = mode === "all" ? "draft" : "auto";
     try {
       const e = await api.aiTranslate(id, mode);
       adopt(e); rev++; await tick(); rebase(); translations = await api.translations(id);
       toast(e.updated.length ? `${mode === "all" ? "Translated" : "Updated"} ${e.updated.length} field${e.updated.length === 1 ? "" : "s"}` : "Nothing needed changing");
     } catch (e) { error = (e as Error).message; }
-    working = "";
+    working = ""; workingBtn = "";
   }
   // What a chat with the model is told about the page: the other fields, as they are now.
   $effect(() => { store.pageContext = () => `${c.label}${locale ? ` (${langName(locale)})` : ""}\n${pageSummary(c.fields, data)}`; return () => { store.pageContext = undefined; }; });
@@ -447,18 +447,17 @@
                   {@const t = translations?.find((x) => x.locale === l)}
                   {#if l === locale}<span class="lang on" aria-current="true">{langName(l)}</span>
                   {:else if t}<a class="lang" href="#/{collection}/{t.id}">{langName(l)}{t.status === "draft" ? " (draft)" : ""}{t.behind ? " · review" : ""}</a>
-                  {:else if translations}<button type="button" class="lang add" disabled={!!working} onclick={() => translate(l)}>Add {langName(l)}</button>{#if store.aiTranslate}<button type="button" class="lang add" disabled={!!working} onclick={() => translate(l, true)}>Translate to {langName(l)}</button>{/if}{/if}
+                  {:else if translations}<button type="button" class="lang add" class:btn-busy={workingBtn === `add:${l}`} disabled={!!working} onclick={() => translate(l)}>Add {langName(l)}</button>{#if store.aiTranslate}<button type="button" class="lang add" class:btn-busy={workingBtn === `tr:${l}`} disabled={!!working} onclick={() => translate(l, true)}>Translate to {langName(l)}</button>{/if}{/if}
                 {/each}
-                {#if store.aiTranslate && locale !== store.locales.default && translations}<button type="button" class="lang add" disabled={!!working} onclick={() => aiTranslate("all")}>Translate this draft</button>{/if}
+                {#if store.aiTranslate && locale !== store.locales.default && translations}<button type="button" class="lang add" class:btn-busy={workingBtn === "draft"} disabled={!!working} onclick={() => aiTranslate("all")}>Translate this draft</button>{/if}
                 {#if locale !== store.locales.default}{@const refOrig = translations?.find((x) => x.locale === store.locales?.default)}{#if refOrig}<button type="button" class="lang add" onclick={() => toggleOrig(refOrig.id)}>{showOrig ? `Hide ${langName(refOrig.locale)}` : `Compare ${langName(refOrig.locale)}`}</button>{/if}{/if}
-                {#if working}<p class="shimmer" role="status">{working}</p>{/if}
                 {#if translations?.find((x) => x.id === id)?.behind}{@const orig = translations.find((x) => x.locale === store.locales?.default)}
                   <div class="notice behind">
                     <p>The {langName(store.locales?.default ?? "")} version was saved after this one was made{#if orig}&nbsp;(<a href="#/{collection}/{orig.id}">open it</a>){/if}.</p>
                     <div class="inline">
                       <button type="button" class="ghost" onclick={seeSource}>See what changed</button>
                       <button type="button" class="ghost" onclick={markReviewed}>This is up to date</button>
-                      {#if store.aiTranslate}<button type="button" disabled={!!working} onclick={() => aiTranslate("changes")} title="Changes only what the original changed, using {store.aiTranslate}">Auto update</button>{/if}
+                      {#if store.aiTranslate}<button type="button" class:btn-busy={workingBtn === "auto"} disabled={!!working} onclick={() => aiTranslate("changes")} title="Changes only what the original changed, using {store.aiTranslate}">Auto update</button>{/if}
                     </div>
                   </div>
                 {/if}

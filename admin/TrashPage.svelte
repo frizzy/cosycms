@@ -24,13 +24,21 @@
 {:else if loading}<p class="muted" aria-busy="true">Loading…</p>
 {:else if !items.length}<p class="muted">Nothing deleted lately.</p>
 {:else}
-  <ol class="activity trash">
+  <ul class="objlist">
     {#each items as t (t.id)}
-      <li>
-        <time datetime={t.at}>{when(t.at)}</time>
-        <span class="what"><strong>{t.label}</strong> <span class="muted">in {colLabel(t.collection)}, deleted by {person(t.actor).name}</span>
-          <button type="button" class="ghost undo" style="display:block; margin-top:.4rem" onclick={() => restore(t)}>Restore</button></span>
+      <li class="obj-row">
+        <div class="obj-main">
+          <strong>{t.label}</strong>
+          <span class="muted" style="font-size:.85rem">in {colLabel(t.collection)} · deleted by {person(t.actor).name} · <time datetime={t.at}>{when(t.at)}</time></span>
+        </div>
+        <button type="button" class="ghost" onclick={() => restore(t)}>Restore</button>
       </li>
     {/each}
-  </ol>
+  </ul>
 {/if}
+
+<style>
+  .objlist { list-style:none; margin:0; padding:0; display:grid; gap:.5rem; }
+  .obj-row { display:flex; align-items:center; justify-content:space-between; gap:.75rem; flex-wrap:wrap; padding:.7rem .9rem; border:1px solid var(--line); border-radius:var(--radius); background:var(--surface); }
+  .obj-main { display:grid; gap:.2rem; min-width:0; flex:1; overflow-wrap:anywhere; }
+</style>
