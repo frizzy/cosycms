@@ -336,7 +336,7 @@
 
 {#if sel.length}
   <div class="bulkbar" role="toolbar" aria-label="Actions for the selection">
-    <strong>{progress ? `Working… ${progress}` : `${sel.length.toLocaleString()} selected`}</strong>
+    <strong>{#if progress}<span class="shimmer">Working… {progress}</span>{:else}{`${sel.length.toLocaleString()} selected`}{/if}</strong>
     {#if total > (rows?.length ?? 0) && !pickedAll && !unused}<button type="button" class="ghost" disabled={working} onclick={selectMatching}>Select all {total.toLocaleString()} matching</button>
     {:else if sel.length < allShown().length}<button type="button" class="ghost" disabled={working} onclick={() => (sel = allShown())}>Select all loaded</button>{/if}
     <span class="spacer"></span>

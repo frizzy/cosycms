@@ -75,7 +75,7 @@
   <input bind:this={input} type="file" hidden accept={Object.keys(IMAGE_TYPES).join(",")}
     onchange={(e) => { pick(e.currentTarget.files?.[0]); e.currentTarget.value = ""; }} />
 </div>
-<div class="hint" aria-live="polite">{#if busy}Optimising and uploading…{:else if placing}<span class="muted">Click the image where the subject should stay centered.</span>{:else if error}<span class="error">{error}</span>{:else if info}<span class="muted">{info}</span>{/if}</div>
+<div class="hint" aria-live="polite">{#if busy}<span class="shimmer">Optimising and uploading…</span>{:else if placing}<span class="muted">Click the image where the subject should stay centered.</span>{:else if error}<span class="error">{error}</span>{:else if info}<span class="muted">{info}</span>{/if}</div>
 
 <style>
   .zoom { position: relative; }

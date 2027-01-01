@@ -93,7 +93,7 @@
   <header><h1 id="dp-title">{preview ? "Update preview" : "Deploy"}</h1><button type="button" class="icon-btn close" aria-label="Close" onclick={() => dlg.close()}><CloseIcon /></button></header>
 
   {#if checking}
-    <p class="muted" aria-busy="true">Checking what's running…</p>
+    <p class="shimmer" aria-busy="true">Checking what's running…</p>
   {:else if live || liveDone}
     <div class="deploystate">
       {#if live?.state === "building"}

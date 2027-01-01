@@ -104,7 +104,7 @@
       <p class="hint" aria-live="polite">
         {#if stalled}<span class="error">The server hasn't answered. Check that its every-minute job is running, then test again.</span>
         {:else if bk.test?.state === "pending"}<span class="muted">Queued. The server picks it up within a minute…</span>
-        {:else if bk.test?.state === "running"}<span class="muted">Testing…</span>
+        {:else if bk.test?.state === "running"}<span class="shimmer">Testing…</span>
         {:else if bk.test?.state === "ok"}<span class="ok">✓ It worked.</span> <span class="muted">{ago(bk.test.at)}. {bk.test.detail}</span>
         {:else if bk.test?.state === "failed"}<span class="error">✗ {bk.test.detail}</span>{/if}
       </p>

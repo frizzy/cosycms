@@ -149,6 +149,7 @@ td .cell a.ell:hover, td .cell a.ell:focus-visible, .lc a:hover, .lc a:focus-vis
 /* Loading placeholders keep the page the same shape while data arrives. */
 .stack { display:grid; gap:1rem; }
 .skel { border-radius:var(--radius); background:linear-gradient(90deg, var(--line) 25%, var(--surface) 50%, var(--line) 75%); background-size:200% 100%; animation:shimmer 1.4s linear infinite; }
+.shimmer { background:linear-gradient(90deg, var(--muted) 25%, var(--fg) 50%, var(--muted) 75%); background-size:200% 100%; -webkit-background-clip:text; background-clip:text; color:transparent; animation:shimmer 1.6s linear infinite; }
 @keyframes shimmer { to { background-position:-200% 0; } }
 
 /* Toasts answer an action, so they get a short entrance. */
@@ -170,7 +171,7 @@ td .cell a.ell:hover, td .cell a.ell:focus-visible, .lc a:hover, .lc a:focus-vis
   .cols { grid-template-columns:1fr; } .toasts { bottom:4.5rem; }
 }
 @keyframes blink { 50% { opacity:0; } }
-@media (prefers-reduced-motion: reduce) { .skel, .toast, nav a.active::after { animation:none; } * { transition:none !important; } }
+@media (prefers-reduced-motion: reduce) { .skel, .shimmer, .toast, nav a.active::after { animation:none; } .shimmer { background:none; color:var(--muted); } * { transition:none !important; } }
 header > span { display:flex; align-items:center; gap:1rem; }
 
 /* Image upload */

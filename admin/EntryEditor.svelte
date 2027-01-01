@@ -458,7 +458,7 @@
                 {/each}
                 {#if store.aiTranslate && locale !== store.locales.default && translations}<button type="button" class="lang add" disabled={!!working} onclick={() => aiTranslate("all")}>Translate this draft</button>{/if}
                 {#if locale !== store.locales.default}{@const refOrig = translations?.find((x) => x.locale === store.locales?.default)}{#if refOrig}<button type="button" class="lang add" onclick={() => toggleOrig(refOrig.id)}>{showOrig ? `Hide ${langName(refOrig.locale)}` : `Compare ${langName(refOrig.locale)}`}</button>{/if}{/if}
-                {#if working}<p class="muted" role="status">{working}</p>{/if}
+                {#if working}<p class="shimmer" role="status">{working}</p>{/if}
                 {#if translations?.find((x) => x.id === id)?.behind}{@const orig = translations.find((x) => x.locale === store.locales?.default)}
                   <div class="notice behind">
                     <p>The {langName(store.locales?.default ?? "")} version was saved after this one was made{#if orig}&nbsp;(<a href="#/{collection}/{orig.id}">open it</a>){/if}.</p>

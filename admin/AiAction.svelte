@@ -66,7 +66,7 @@
 {#if job}
   <dialog bind:this={dlg} use:portal aria-labelledby="ai-title" oncancel={(e) => { e.preventDefault(); if (!job?.working) job = null; }}>
     <header><h1 id="ai-title">{job.label}</h1></header>
-    {#if job.working}<p class="cd-status" role="status">Working on it…</p>
+    {#if job.working}<p class="cd-status shimmer" role="status">Working on it…</p>
     {:else if job.error}<p class="error">{job.error}</p>
     {:else}
       <p class="cd-status">Suggested by {job.by}. Nothing changes until you use it.</p>
