@@ -53,7 +53,7 @@
         <small class="muted">Add a static <code>/preview</code> page on your site to render saved drafts inside the editor preview iframe. Serve it with <code>Content-Security-Policy: frame-ancestors {location.origin}</code> and <code>Referrer-Policy: no-referrer</code>.</small>
         <div class="inline">
           <button type="button" class="ghost" onclick={async () => { try { await navigator.clipboard.writeText(await api.sitePreviewSpec()); toast("Site preview spec copied"); } catch (e) { toast((e as Error).message, "error"); } }}>Copy site spec</button>
-          <a class="ghost" href="/api/preview/site-spec" download>Download site-preview-spec.md</a>
+          <a class="ghost" href="/api/preview-spec" download>Download site-preview-spec.md</a>
         </div>
       </div>
     {/if}

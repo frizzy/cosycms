@@ -939,7 +939,7 @@ app.post("/entries/:id/preview-token", async (c) => {
   const iframeUrl = siteOrigin ? `${siteOrigin}/preview#url=${encodeURIComponent(dataUrl)}` : null;
   return c.json({ token, expiresAt, dataUrl, iframeUrl, siteOrigin });
 });
-app.get("/preview/site-spec", humanOnly, async (c) => {
+app.get("/preview-spec", humanOnly, async (c) => {
   const cmsOrigin = new URL(c.req.url).origin;
   const siteOrigin = (await getSiteOrigin(c.env.DB)) ?? "https://your-site.example.com";
   return new Response(sitePreviewSpec(cmsOrigin, siteOrigin), {

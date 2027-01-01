@@ -100,3 +100,12 @@ test("preview: unknown item returns 404 with CORS header", async () => {
   assert.equal(res.headers.get("access-control-allow-origin"), "https://site.example.com");
   assert.equal(res.headers.get("cache-control"), "no-store");
 });
+
+test("preview: site spec download returns markdown with configured origins", async () => {
+  const { t } = await seedSite();
+  const res = await t.raw("/api/preview-spec", { headers: { cookie: `cosy_session=${t.owner}` } });
+  assert.equal(res.status, 200);
+  const md = await res.text();
+  assert.ok(md.includes("https://site.example.com"));
+  assert.ok(md.includes("frame-ancestors http://localhost"));
+});

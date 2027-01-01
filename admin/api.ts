@@ -268,7 +268,7 @@ export const api = {
   previewOnSite: (id: string) => call<Entry>(`/entries/${id}/preview`, { method: "POST" }),
   stopPreviewOnSite: (id: string) => call<Entry>(`/entries/${id}/preview`, { method: "DELETE" }),
   previewToken: (id: string) => call<{ token: string; expiresAt: string; dataUrl: string; iframeUrl: string | null; siteOrigin: string | null }>(`/entries/${id}/preview-token`, { method: "POST" }),
-  sitePreviewSpec: async () => { const r = await fetch("/api/preview/site-spec"); if (!r.ok) throw new Error("Failed to load preview spec."); return r.text(); },
+  sitePreviewSpec: async () => { const r = await fetch("/api/preview-spec"); if (!r.ok) throw new Error("Failed to load preview spec."); return r.text(); },
   publishEntry: (id: string) => call<Entry>(`/entries/${id}/publish`, { method: "POST" }),
   unpublishEntry: (id: string) => call<Entry>(`/entries/${id}/unpublish`, { method: "POST" }),
   revertEntry: (id: string) => call<Entry>(`/entries/${id}/revert`, { method: "POST" }),
