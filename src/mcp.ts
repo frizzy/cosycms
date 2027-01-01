@@ -7,7 +7,7 @@ import { MAX_IMAGE_BYTES } from "./images.ts";
 
 // A small MCP server (Streamable HTTP, stateless, JSON replies). Tools don't re-implement anything: each one calls the
 // same /api routes the admin uses, with the caller's own credentials, so validation and permissions are identical.
-type Api = { fetch(r: Request, env: unknown): Response | Promise<Response> };
+type Api = { fetch(r: Request, env: unknown, execCtx?: any): Response | Promise<Response> };
 type Call = (method: string, path: string, body?: unknown | Uint8Array) => Promise<{ ok: boolean; body: any }>;
 type Tool = { name: string; description: string; properties: Record<string, unknown>; required?: string[]; hint?: "read" | "write" | "destroy"; publish?: boolean; run(a: any, call: Call): Promise<unknown> };
 // publish: needs the person's say-so for this connection (ticked when connecting); without it the tool is not offered
@@ -254,13 +254,16 @@ export const mcpHandler = (api: Api) => async (c: Context) => {
   const headers: Record<string, string> = { "content-type": "application/json" };
   for (const h of ["authorization", "cookie"]) if (c.req.header(h)) headers[h] = c.req.header(h)!;
   const call: Call = async (method, path, body) => {
-    const res = await api.fetch(new Request(origin + path, { method, headers: body instanceof Uint8Array ? { ...headers, "content-type": "application/octet-stream" } : headers, body: body === undefined ? undefined : body instanceof Uint8Array ? (body as Uint8Array<ArrayBuffer>) : JSON.stringify(body) }), c.env);
+    let execCtx: unknown;
+    try { execCtx = c.executionCtx; } catch { /* no execution context in unit tests */ }
+    const res = await api.fetch(new Request(origin + path, { method, headers: body instanceof Uint8Array ? { ...headers, "content-type": "application/octet-stream" } : headers, body: body === undefined ? undefined : body instanceof Uint8Array ? (body as Uint8Array<ArrayBuffer>) : JSON.stringify(body) }), c.env, execCtx);
     const parsed = res.status === 204 ? undefined : await res.json().catch(() => undefined);
     return { ok: res.ok, body: parsed };
   };
   let msg: any;
   try { msg = await c.req.json(); } catch { return c.json(err(null, -32700, "Parse error"), 400); }
   const batch = Array.isArray(msg);
+  if (batch && msg.length > 20) return c.json(err(null, -32600, "Batch too large (max 20)"), 400);
   const replies = (await Promise.all((batch ? msg : [msg]).map((m: any) => handle(m, call, !!(c.get("user") as { canPublish?: boolean } | undefined)?.canPublish).catch((e) => err(m?.id ?? null, -32603, String(e.message ?? e)))))).filter(Boolean);
   if (!replies.length) return c.body(null, 202);
   return c.json(batch ? replies : replies[0]);

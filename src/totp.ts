@@ -97,5 +97,5 @@ export async function hashRecovery(code: string): Promise<string> {
 
 /** The otpauth:// address every authenticator app reads; the QR code at setup is this text, drawn in the browser. */
 export function otpauthUrl(email: string, secret: string): string {
-  return `otpauth://totp/cosyCMS:${email}?secret=${secret}&issuer=cosyCMS&algorithm=SHA1&digits=6&period=30`;
+  return `otpauth://totp/cosyCMS:${encodeURIComponent(email)}?secret=${encodeURIComponent(secret)}&issuer=cosyCMS&algorithm=SHA1&digits=6&period=30`;
 }

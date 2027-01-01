@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { csrf } from "hono/csrf";
+import { HTTPException } from "hono/http-exception";
 import { drizzle } from "drizzle-orm/d1";
 import { getTableColumns } from "drizzle-orm";
 import { and, asc, count, desc, eq, gt, gte, inArray, lt, isNull, like, ne, or, sql } from "drizzle-orm";
@@ -184,7 +185,7 @@ app.get("/blobs/:file", async (c) => {
   if (!o) return c.json({ error: "not found" }, 404);
   return new Response(o.body, { headers: {
     "content-type": o.contentType, "content-length": String(o.size),
-    "cache-control": "public, max-age=31536000, immutable",
+    "cache-control": "private, max-age=31536000, immutable",
     "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox",
   } });
 });
@@ -241,9 +242,12 @@ app.put("/blocks/:key", ownerOnly, async (c) => {
 });
 
 app.delete("/blocks/:key", ownerOnly, async (c) => {
-  const used = await usersOfBlock(c, c.req.param("key"));
+  const key = c.req.param("key");
+  const used = await usersOfBlock(c, key);
   if (used.length) return c.json({ error: `This block is allowed in a field of: ${used.join(", ")}. Remove it there first.` }, 409);
-  const [gone] = await db(c).delete(blocks).where(eq(blocks.key, c.req.param("key"))).returning();
+  const tpls = (await db(c).select().from(templates)).filter((t) => docBlockNames(t.body as never).includes(key)).map((t) => t.label);
+  if (tpls.length) return c.json({ error: `This block is used in template${tpls.length === 1 ? "" : "s"}: ${tpls.join(", ")}. Remove it there first.` }, 409);
+  const [gone] = await db(c).delete(blocks).where(eq(blocks.key, key)).returning();
   if (gone) await log(c, { action: "block.delete", label: gone.label });
   return c.body(null, 204);
 });
@@ -317,6 +321,8 @@ app.delete("/collections/:key", ownerOnly, async (c) => {
   const key = c.req.param("key");
   const users = (await db(c).select().from(collections)).filter((o) => o.key !== key && o.fields.some((f) => (f.type === "reference" && f.collection === key) || (f.type === "richtext" && f.imageLibrary === key)));
   if (users.length) return c.json({ error: `collection is used by a field in: ${users.map((o) => o.label).join(", ")}` }, 409);
+  const blockUsers = (await db(c).select().from(blocks)).filter((b) => b.props.some((p) => p.type === "images" && p.library === key));
+  if (blockUsers.length) return c.json({ error: `collection is used by a block: ${blockUsers.map((b) => b.label).join(", ")}` }, 409);
   const [{ n }] = await db(c).select({ n: count() }).from(entries).where(eq(entries.collection, key));
   if (n) return c.json({ error: `collection has ${n} entr${n === 1 ? "y" : "ies"}; delete them first` }, 409);
   const [gone] = await db(c).delete(collections).where(eq(collections.key, key)).returning();
@@ -444,7 +450,7 @@ app.get("/entries/search", async (c) => {
     : sort === "title" ? (col.titleField ? sql`lower(coalesce(nullif(trim(${path(col.titleField)}), ''), ${entries.slug}))` : sql`${entries.slug}`)
     : sql`${entries.updatedAt}`;
   const [{ total }] = await db(c).select({ total: count() }).from(entries).where(where);
-  const items = await db(c).select().from(entries).where(where).orderBy(sort === "relevance" ? sql`${key} asc` : dir === "asc" ? sql`${key} asc` : sql`${key} desc`, entries.id).limit(limit).offset(offset); // bm25 is lower for better matches
+  const items = await db(c).select().from(entries).where(where).orderBy(sort === "relevance" && fts ? sql`${key} asc` : sort === "relevance" ? desc(entries.updatedAt) : dir === "asc" ? sql`${key} asc` : sql`${key} desc`, entries.id).limit(limit).offset(offset); // bm25 is lower for better matches
   const shaped = await withThumbs(c, col, items);
   if (!grouped || locale) return c.json({ items: shaped, total });
   // the languages each page exists in, whether or not they matched
@@ -545,6 +551,12 @@ app.post("/activity/:id/undo", async (c) => {
   const ok = await parseEntry(c, { collection: a.collection, slug: a.before.slug, data: a.before.data }, false); // e.g. an image it used may be gone by now
   if (!ok.value) return c.json(ok.error, 400);
   const [cur] = await db(c).select().from(entries).where(eq(entries.id, a.entryId));
+  if (!cur) {
+    const langs = await loadLocales(c.env.DB), loc = a.before.locale ?? "";
+    if (langs ? !langs.list.includes(loc) : loc) return c.json({ error: "That entry's language is no longer set up." }, 409);
+    const [col] = await db(c).select({ single: collections.single }).from(collections).where(eq(collections.key, a.collection));
+    if (col?.single && (await db(c).select({ n: count() }).from(entries).where(and(eq(entries.collection, a.collection), eq(entries.locale, loc))))[0].n) return c.json({ error: "This single-entry collection already has an entry." }, 409);
+  }
   try {
     const [res] = cur
       ? await db(c).update(entries).set({ slug: ok.value.slug, data: ok.value.data, pending: differs(cur.live, ok.value.slug, ok.value.data), updatedAt: new Date() }).where(eq(entries.id, cur.id)).returning()
@@ -558,6 +570,7 @@ app.post("/activity/:id/undo", async (c) => {
 // Live check for the editor. The unique index still has the final say at save time.
 app.get("/slug-available", async (c) => {
   const { collection = "", slug = "", except, locale = "" } = c.req.query();
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)) return c.json({ available: false });
   const [row] = await db(c).select({ id: entries.id }).from(entries).where(and(eq(entries.collection, collection), eq(entries.locale, locale), eq(entries.slug, slug)));
   if (!row || row.id === except) return c.json({ available: true });
   // Slugs only contain [a-z0-9-], so the base is safe to use in LIKE.
@@ -975,7 +988,7 @@ app.get("/media-health", ownerOnly, async (c) => {
   const everyone = await db(c).select().from(entries), groupOf = (e: Row) => e.translationGroup ?? e.id;
   // An image is used if any of its language versions is: entries point at one, and publish the version in their own language.
   const usedIds = new Set((await c.env.DB.prepare("select distinct dst from refs").all<{ dst: string }>()).results.map((r) => r.dst));
-  const byId = new Map(everyone.map((e) => [e.id, e])), usedGroups = new Set(everyone.filter((e) => usedIds.has(e.id)).map(groupOf)), used = { has: (id: string) => usedIds.has(id) || usedGroups.has(groupOf(byId.get(id)!)) };
+  const byId = new Map(everyone.map((e) => [e.id, e])), usedGroups = new Set(everyone.filter((e) => usedIds.has(e.id)).map(groupOf)), used = { has: (id: string) => { const row = byId.get(id); return usedIds.has(id) || (row ? usedGroups.has(groupOf(row)) : false); } };
   // Published entries in a language that show an image with no version in that language get the default language's (and its alt text).
   const have = publishedIn(everyone), need = new Map<string, Set<string>>();
   for (const r of (await c.env.DB.prepare("select r.src, r.dst from refs r").all<{ src: string; dst: string }>()).results) {
@@ -1206,7 +1219,7 @@ app.post("/import", humanOnly, ownerOnly, async (c) => {
   const taken = new Set(have.entries.map((e) => `${e.collection}\u0000${e.locale}\u0000${e.slug}`)), add: (typeof entries.$inferInsert)[] = [], now = new Date();
   for (const e of file.data.entries) {
     const path = `${e.collection}\u0000${e.locale}\u0000${e.slug}`, what = `${e.collection}/${e.slug}${e.locale ? ` (${e.locale})` : ""}`;
-    const why = !known.has(e.collection) ? "no such collection" : have.entries.some((x) => x.id === e.id) ? "already here" : taken.has(path) ? "that address is taken" : (have.langs ? e.locale && !have.langs.list.includes(e.locale) : e.locale) ? "its language isn't set up" : "";
+    const why = !known.has(e.collection) ? "no such collection" : have.entries.some((x) => x.id === e.id) || add.some((x) => x.id === e.id) ? "already here" : taken.has(path) ? "that address is taken" : (have.langs ? !e.locale || !have.langs.list.includes(e.locale) : e.locale) ? "its language isn't set up" : "";
     if (why) { skipped.push({ what, why }); continue; }
     taken.add(path);
     add.push({ id: e.id, collection: e.collection, slug: e.slug, status: "draft", data: e.data, keepCase: e.keepCase ?? null, locale: e.locale, translationGroup: e.translationGroup && ids.has(e.translationGroup) ? e.translationGroup : null, updatedAt: now });
@@ -1408,17 +1421,22 @@ const talkOk = (m: z.infer<typeof Turns>) => m.at(-1)!.role === "user" && m.redu
 // The answer as it is written, one JSON line at a time; `finish` adds to the closing line (what the whole answer means).
 const answerStream = (d1: D1Database, who: Parameters<typeof logActivity>[1], opened: { by: string; pieces: AsyncIterable<string> }, log: { label: string; detail?: string }, finish: (raw: string) => object) => {
   const enc = new TextEncoder(), line = (o: unknown) => enc.encode(JSON.stringify(o) + "\n");
+  let cancelled = false;
   return new Response(new ReadableStream({ async start(ctl) {
     let raw = "";
     try {
-      for await (const t of opened.pieces) { raw += t; ctl.enqueue(line({ t: "delta", text: t })); }
+      for await (const t of opened.pieces) {
+        if (cancelled) break;
+        raw += t; ctl.enqueue(line({ t: "delta", text: t }));
+      }
+      if (cancelled) return;
       if (!raw.trim()) throw new Error(`${opened.by} sent back nothing. Try again.`);
       raw = raw.trim();
       ctl.enqueue(line({ t: "done", raw, ...finish(raw), by: opened.by }));
       await logActivity(d1, who, { action: "ai.run", label: `${log.label} (${opened.by})`, detail: log.detail });
-    } catch (e) { ctl.enqueue(line({ t: "error", error: (e as Error).message })); }
-    ctl.close();
-  } }), { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
+    } catch (e) { if (!cancelled) ctl.enqueue(line({ t: "error", error: (e as Error).message })); }
+    if (!cancelled) ctl.close();
+  }, cancel() { cancelled = true; } }), { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
 };
 app.post("/ai/chat", humanOnly, async (c) => {
   const b = z.object({ text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), context: z.string().max(6000).optional(), image: PictureIn.optional(), messages: Turns }).safeParse(await c.req.json().catch(() => null));
@@ -1808,6 +1826,12 @@ app.get("/schedule/published", async (c) => {
 
 // Sign-in and OAuth routes come first (reachable signed out); everything else under /api needs a session or an access token.
 const root = new Hono<Env>();
+root.onError((err, c) => {
+  if (err instanceof HTTPException) return err.getResponse();
+  if (err instanceof SyntaxError) return c.json({ error: "Invalid JSON body." }, 400);
+  console.error(err);
+  return c.json({ error: "Internal server error." }, 500);
+});
 // CSRF protection for cookie-authenticated mutations on /api/* (requests with Bearer tokens are exempt: browsers never attach them automatically).
 const cookieCsrf = csrf();
 root.use("/api/*", async (c, next) => {
@@ -1816,15 +1840,16 @@ root.use("/api/*", async (c, next) => {
 });
 root.route("/", authRoutes);
 // Scripts on the server (not signed-in people) call these with the TICK_TOKEN: the scheduler's tick every minute, and the backup script's report.
-const automationDenied = (c: { env: Env["Bindings"]; req: { header(n: string): string | undefined }; json(b: unknown, s: 404 | 401): Response }) => {
+const automationDenied = async (c: { env: Env["Bindings"]; req: { header(n: string): string | undefined }; json(b: unknown, s: 404 | 401): Response }) => {
   const want = c.env.TICK_TOKEN, got = c.req.header("authorization")?.replace(/^Bearer /, "") ?? "";
   if (!want) return c.json({ error: "not found" }, 404);
-  if (got.length !== want.length || [...want].reduce((d, ch, i) => d | (ch.charCodeAt(0) ^ got.charCodeAt(i)), 0)) return c.json({ error: "unauthorized" }, 401);
+  const [hw, hg] = await Promise.all([sha256(want), sha256(got)]);
+  if ([...hw].reduce((d, ch, i) => d | (ch.charCodeAt(0) ^ hg.charCodeAt(i)), 0)) return c.json({ error: "unauthorized" }, 401);
   return null;
 };
 // The host's scripts read the destination as shell assignments (scripts/backup-lib.sh). Asking for it also claims a queued test, so only one run takes it.
 root.get("/api/backup/job", async (c) => {
-  const denied = automationDenied(c);
+  const denied = await automationDenied(c);
   if (denied) return denied;
   const dest = await loadDest(c.env.DB, c.env).catch(() => null), test = await getTest(c.env.DB);
   const testing = !!dest && test?.state === "pending";
@@ -1832,7 +1857,7 @@ root.get("/api/backup/job", async (c) => {
   return c.text(jobScript(dest, dest ? await getPassword(c.env.DB, c.env).catch(() => null) : null, testing));
 });
 root.post("/api/backup/test-result", async (c) => {
-  const denied = automationDenied(c);
+  const denied = await automationDenied(c);
   if (denied) return denied;
   const b = z.object({ ok: z.boolean(), detail: z.string().max(400).optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: "expected { ok, detail? }" }, 400);
@@ -1840,7 +1865,7 @@ root.post("/api/backup/test-result", async (c) => {
   return c.body(null, 204);
 });
 root.post("/api/backup/pubkey", async (c) => {
-  const denied = automationDenied(c);
+  const denied = await automationDenied(c);
   if (denied) return denied;
   const b = z.object({ key: z.string().regex(/^ssh-ed25519 [A-Za-z0-9+/=]+( [^\r\n]{0,100})?$/) }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: "expected an ed25519 public key" }, 400);
@@ -1850,9 +1875,9 @@ root.post("/api/backup/pubkey", async (c) => {
 root.all("/api/v1/*", (c) => serveContent(c.env, c.req.raw));
 root.get("/api/content", (c) => contentResponse(c.env, c.req.raw));
 root.get("/api/content/blob/:file", (c) => contentResponse(c.env, c.req.raw));
-root.post("/api/tick", async (c) => automationDenied(c) ?? c.json(await tick(c.env)));
+root.post("/api/tick", async (c) => (await automationDenied(c)) ?? c.json(await tick(c.env)));
 root.post("/api/backup/report", async (c) => {
-  const denied = automationDenied(c);
+  const denied = await automationDenied(c);
   if (denied) return denied;
   const b = z.object({ ok: z.boolean(), detail: z.string().max(300).optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: "expected { ok, detail? }" }, 400);

@@ -191,7 +191,7 @@ const consent = (p: Params, name: string, email: string) => page(`<h1>Connect to
 // Registered before the API's requireAuth, so these are reachable while signed out.
 export const authRoutes = new Hono<AuthEnv>();
 
-const Credentials = z.object({ email: z.email().transform((e) => e.toLowerCase()), password: z.string().min(1) });
+const Credentials = z.object({ email: z.email().transform((e) => e.toLowerCase()), password: z.string().min(1).max(200) });
 const NewPassword = z.string().min(10, "Use at least 10 characters.").max(200);
 
 // Who may create the owner: anyone on localhost; anywhere else only someone who knows SETUP_TOKEN (and with it unset, nobody).

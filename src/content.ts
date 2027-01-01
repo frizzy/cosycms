@@ -28,14 +28,25 @@ export async function createToken(d1: D1Database, label: string, channel: Channe
 
 export const revokeToken = async (d1: D1Database, id: string) => { await drizzle(d1).delete(settings).where(eq(settings.key, PREFIX + id)); };
 
+const safeEq = async (a: string, b: string) => {
+  const [ha, hb] = await Promise.all([sha256(a), sha256(b)]);
+  let d = 0;
+  for (let i = 0; i < ha.length; i++) d |= ha.charCodeAt(i) ^ hb.charCodeAt(i);
+  return d === 0;
+};
+
 /** The token a request carries, if it is a good one: a secret one in the Authorization header, or a public key in the header or as ?key=. */
 export async function tokenOf(d1: D1Database, req: Request): Promise<{ channel: Channel; origins?: string[] } | null> {
   const header = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "", given = header || new URL(req.url).searchParams.get("key") || "";
-  if (given.startsWith("cosy_p_")) { const t = (await listTokens(d1)).find((x) => x.key === given); return t ? { channel: "live", origins: t.origins ?? [] } : null; }
+  if (given.startsWith("cosy_p_")) {
+    const list = await listTokens(d1);
+    for (const x of list) if (x.key && (await safeEq(x.key, given))) return { channel: "live", origins: x.origins ?? [] };
+    return null;
+  }
   if (!given.startsWith("cosy_c_") || !header) return null; // a secret token in an address would end up in logs and histories
-  const hash = await sha256(given);
-  const t = (await listTokens(d1)).find((x) => x.hash === hash);
-  return t ? { channel: t.channel } : null;
+  const hash = await sha256(given), list = await listTokens(d1);
+  for (const x of list) if (x.hash && (await safeEq(x.hash, hash))) return { channel: x.channel };
+  return null;
 }
 const channelOf = async (d1: D1Database, req: Request) => { const t = await tokenOf(d1, req); return t && !t.origins ? t.channel : null; }; // the file API takes secret tokens only
 

@@ -109,7 +109,11 @@ export async function completeStream(conn: Using, apiKey: string | undefined, sy
         for (const line of done ? lines.concat(buf) : lines) { const t = piece(line); if (t) { written += t.length; yield t; } }
         if (done) return;
       }
-    } finally { const g = estimate(asked, written); await addUsage(who, conn, { in: seen.in ?? g.in, out: seen.out ?? g.out }); } // also when the reader stops early
+    } finally {
+      await reader.cancel().catch(() => {});
+      const g = estimate(asked, written);
+      await addUsage(who, conn, { in: seen.in ?? g.in, out: seen.out ?? g.out });
+    } // also when the reader stops early
   })();
 }
 
