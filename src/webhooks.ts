@@ -55,7 +55,7 @@ export async function callHook(h: Hook, payload: unknown, ms = 4000): Promise<st
   try { body = h.body ? filled(h.body, payload) : JSON.stringify(payload); if (h.body) JSON.parse(body); } catch { return "its message template doesn't make JSON"; }
   try {
     assertPublicUrl(h.url);
-    const res = await fetch(h.url, { method: "POST", headers: { "content-type": "application/json", "user-agent": "cosycms-webhook", "x-cosy-delivery": (payload as { delivery?: string }).delivery ?? crypto.randomUUID(), ...(h.secret ? { "x-cosy-signature": await sign(h.secret, body) } : {}) }, body, redirect: "error", signal: AbortSignal.timeout(ms) });
+    const res = await fetch(h.url, { method: "POST", headers: { "content-type": "application/json", "user-agent": "cosycms-webhook", "x-cosy-delivery": (payload as { delivery?: string }).delivery ?? crypto.randomUUID(), ...(h.secret ? { "x-cosy-signature": await sign(h.secret, body) } : {}) }, body, redirect: "manual", signal: AbortSignal.timeout(ms) });
     await res.body?.cancel().catch(() => {});
     return res.status >= 200 && res.status < 300 ? "" : `answered ${res.status}`;
   } catch (e) { return (e as Error).name === "TimeoutError" ? "took too long" : (e as Error).message; }

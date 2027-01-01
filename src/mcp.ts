@@ -127,7 +127,7 @@ const TOOLS: Tool[] = [
         if (a.base64) bytes = Uint8Array.from(atob(String(a.base64).replace(/^data:[^,]*,/, "")), (ch) => ch.charCodeAt(0));
         else {
           const u = assertPublicUrl(a.url ?? "");
-          const res = await fetch(u, { redirect: "error", signal: AbortSignal.timeout(15000) });
+          const res = await fetch(u, { redirect: "manual", signal: AbortSignal.timeout(15000) });
           if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new Error("fetch failed"); }
           bytes = await readBodyCapped(res, MAX_IMAGE_BYTES);
         }

@@ -59,13 +59,14 @@ type Image = { mime: string; base64: string };
 async function open(conn: Using, apiKey: string | undefined, system: string, user: string, image: Image | undefined, history: Turn[], stream: boolean) {
   const base = baseOf(conn);
   assertModelUrl(base);
-  const json = (body: unknown, headers: Record<string, string>) => ({ method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), redirect: "error" as const, signal: AbortSignal.timeout(stream ? 120_000 : 25_000) });
+  const json = (body: unknown, headers: Record<string, string>) => ({ method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), redirect: "manual" as const, signal: AbortSignal.timeout(stream ? 120_000 : 25_000) });
   const msgs = [{ role: "system", content: system }, ...history, image && conn.provider === "ollama" ? { role: "user", content: user, images: [image.base64] } : { role: "user", content: image ? [{ type: "text", text: user }, { type: "image_url", image_url: { url: `data:${image.mime};base64,${image.base64}` } }] : user }];
   const [url, init] = conn.provider === "anthropic" ? [`${base}/v1/messages`, json({ model: conn.model, max_tokens: 4096, stream, system, messages: [...history, { role: "user", content: image ? [{ type: "image", source: { type: "base64", media_type: image.mime, data: image.base64 } }, { type: "text", text: user }] : user }] }, { "x-api-key": apiKey ?? "", "anthropic-version": "2023-06-01" })]
     : conn.provider === "ollama" ? [`${base}/api/chat`, json({ model: conn.model, stream, think: false, messages: msgs }, {})]
     : [`${base}/chat/completions`, json({ model: conn.model, stream, messages: msgs }, apiKey ? { authorization: `Bearer ${apiKey}` } : {})];
   let res: Response;
   try { res = await fetch(url, init); } catch (e) { throw new Error(`Couldn't reach ${conn.name} (${(e as Error).name === "TimeoutError" ? "it took too long" : (e as Error).message}).`); }
+  if (res.status >= 300 && res.status < 400) { await res.body?.cancel().catch(() => {}); throw new Error(`${conn.name} redirected (${res.status}); use the final address directly.`); }
   if (res.status === 401 || res.status === 403) throw new Error(`${conn.name} refused its API key.`);
   if (!res.ok) {
     const b = (await res.json().catch(() => null)) as { error?: { message?: string } | string } | null;

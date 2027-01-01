@@ -115,8 +115,9 @@ export async function listModels(c: { provider: ProviderKey; baseUrl: string; ap
   const [path, headers] = c.provider === "anthropic" ? ["/v1/models", { "x-api-key": c.apiKey ?? "", "anthropic-version": "2023-06-01" }]
     : c.provider === "ollama" ? ["/api/tags", {}] : ["/models", c.apiKey ? { authorization: `Bearer ${c.apiKey}` } : {}];
   let res: Response;
-  try { res = await fetch(base + path, { headers, redirect: "error", signal: AbortSignal.timeout(10_000) }); }
+  try { res = await fetch(base + path, { headers, redirect: "manual", signal: AbortSignal.timeout(10_000) }); }
   catch (e) { throw new Error(`Couldn't reach ${base} from the server (${(e as Error).message}).${c.provider === "ollama" ? " The address has to work from where cosycms runs, not from your computer." : ""}`); }
+  if (res.status >= 300 && res.status < 400) { await res.body?.cancel().catch(() => {}); throw new Error(`${base} redirected (${res.status}); use the final address directly.`); }
   if (res.status === 401 || res.status === 403) throw new Error("The server refused the API key.");
   if (!res.ok) throw new Error(`${base} answered ${res.status}.`);
   const body = (await res.json().catch(() => null)) as { data?: { id: string }[]; models?: { name: string }[] } | null;
