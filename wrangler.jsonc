@@ -4,7 +4,7 @@
   "main": "src/index.ts",
   "observability": { "enabled": true },
   "compatibility_date": "2026-11-01",
-  "compatibility_flags": ["nodejs_als"], // AsyncLocalStorage: a language model call knows who asked (src/usage.ts)
+  "compatibility_flags": ["nodejs_als", "fetch_redirect_error"], // AsyncLocalStorage (src/usage.ts) + redirect: "error" SSRF guard
   "workers_dev": false,
   "triggers": { "crons": ["* * * * *"] }, // the scheduler tick, every minute (see src/schedule.ts)
   "assets": { "directory": "admin/dist", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/oauth/*", "/auth/*", "/mcp", "/.well-known/*"] },
