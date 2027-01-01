@@ -121,6 +121,26 @@
     } catch (e) { error = (e as Error).message; }
   }
   function move(i: number, d: number) { [rows[i], rows[i + d]] = [rows[i + d], rows[i]]; }
+  let dragArm = $state<number | null>(null), dragIdx = $state<number | null>(null), overIdx = $state<number | null>(null);
+  function onDragStart(e: DragEvent, i: number) {
+    if (dragArm !== i) { e.preventDefault(); return; }
+    dragIdx = i;
+    if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); }
+  }
+  function onDragOver(e: DragEvent, i: number) {
+    if (dragIdx === null || dragIdx === i) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    overIdx = i;
+  }
+  function onDrop(e: DragEvent, i: number) {
+    e.preventDefault();
+    if (dragIdx === null || dragIdx === i) { onDragEnd(); return; }
+    const [item] = rows.splice(dragIdx, 1);
+    rows.splice(i, 0, item);
+    onDragEnd();
+  }
+  function onDragEnd() { dragArm = null; dragIdx = null; overIdx = null; }
 
   async function save(ev: SubmitEvent) {
     ev.preventDefault(); error = ""; busy = true;
@@ -166,7 +186,9 @@
           <button type="button" class="icon-btn" aria-label="Add field" title="Add field" onclick={() => rows.push(blank())}><PlusIcon /></button>
         </div>
         {#each rows as row, i (row.uid)}
-      <fieldset class="fieldrow">
+      <fieldset class="fieldrow" class:dragging={dragIdx === i} class:drop-target={overIdx === i && dragIdx !== null && dragIdx !== i}
+        draggable={dragArm === i} ondragstart={(e) => onDragStart(e, i)} ondragover={(e) => onDragOver(e, i)}
+        ondragleave={() => { if (overIdx === i) overIdx = null; }} ondrop={(e) => onDrop(e, i)} ondragend={onDragEnd}>
         <div class="cols">
           <label>Label <input bind:value={row.label} required
             oninput={() => row.isNew && !row.touched && (row.key = camelKey(row.label))} /></label>
@@ -256,6 +278,14 @@
           </label>
         {/if}
         <div class="inline">
+          <span class="drag-handle" role="button" tabindex="-1" aria-label="Drag to reorder" title="Drag to reorder"
+            onpointerdown={() => (dragArm = i)} onpointerup={() => { if (dragIdx === null) dragArm = null; }}>
+            <svg width="12" height="16" viewBox="0 0 12 16" fill="currentColor" aria-hidden="true">
+              <circle cx="3.5" cy="3" r="1.25" /><circle cx="8.5" cy="3" r="1.25" />
+              <circle cx="3.5" cy="8" r="1.25" /><circle cx="8.5" cy="8" r="1.25" />
+              <circle cx="3.5" cy="13" r="1.25" /><circle cx="8.5" cy="13" r="1.25" />
+            </svg>
+          </span>
           {#if canRequire(row)}<label class="check"><input type="checkbox" bind:checked={row.required} />Required</label>{/if}
           <span class="spacer"></span>
           <button type="button" class="icon-btn" disabled={i === 0} onclick={() => move(i, -1)} aria-label="Move up" title="Move up"><ChevronIcon dir="up" size={14} /></button>
@@ -351,6 +381,11 @@
   .side-card :global(:is(input:not([type=checkbox]):not([type=radio]), select, textarea):hover:not(:disabled)) { background-color: var(--field-hover); }
   .side-h { font-size: .8rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0; }
   .danger-icon:hover { color: var(--danger); }
+  .drag-handle { display: inline-flex; align-items: center; justify-content: center; width: 1.5rem; height: 1.75rem; color: var(--muted); cursor: grab; border-radius: 6px; user-select: none; touch-action: none; }
+  .drag-handle:hover { color: var(--fg); background: var(--field-hover); }
+  .drag-handle:active { cursor: grabbing; }
+  :global(.fieldrow.dragging) { opacity: .45; }
+  :global(.fieldrow.drop-target) { outline: 2px solid var(--accent); outline-offset: -1px; }
   @media (max-width: 960px) {
     .cb-grid { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
     .cb-side { position: static; }

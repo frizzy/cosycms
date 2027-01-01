@@ -34,6 +34,13 @@
   const storedFilter = () => { try { return localStorage.getItem(FKEY) ?? ""; } catch { return ""; } };
   let chosenFilter = $state(storedFilter());
   $effect(() => { chosenFilter = storedFilter(); });
+  $effect(() => {
+    const req = store.listFilter;
+    if (req && req.collection === collection) {
+      setFilter(req.filter);
+      store.listFilter = undefined;
+    }
+  });
   const filter = $derived(filters.some((f) => f.value === chosenFilter) ? chosenFilter : "");
   function setFilter(v: string) { chosenFilter = v; try { v ? localStorage.setItem(FKEY, v) : localStorage.removeItem(FKEY); } catch {} }
 

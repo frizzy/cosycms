@@ -220,7 +220,7 @@
     const clean = cleanData(), sentSlug = slug, sentUp = publishAt, sentDown = unpublishAt;
     saving = true;
     try {
-      const body = { collection, slug: sentSlug, data: clean, ...(!id && store.locales ? { locale } : {}), ...(Object.keys(keepCase).length ? { keepCase } : {}), ...(c.dates ? { publishAt: sentUp || null, unpublishAt: sentDown || null } : {}) };
+      const body = { collection, slug: sentSlug, data: clean, ...(id && seenAt ? { expectedUpdatedAt: seenAt } : {}), ...(!id && store.locales ? { locale } : {}), ...(Object.keys(keepCase).length ? { keepCase } : {}), ...(c.dates ? { publishAt: sentUp || null, unpublishAt: sentDown || null } : {}) };
       let target = id, saved: Record<string, unknown> = {};
       if (id) { const e = await api.update(id, body); seenAt = e.updatedAt; liveSlug = e.liveSlug; saved = e.data; kept = e.keepCase ?? {}; ({ published, pending, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt, previewUntil } = e); }
       else { const e = await api.create(body); target = createdId = e.id; sched = e.schedule; saved = e.data; kept = e.keepCase ?? {}; }

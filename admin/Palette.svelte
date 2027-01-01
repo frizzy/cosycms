@@ -10,19 +10,35 @@
   let { onDeploy, onShortcuts }: { onDeploy: (to?: "preview") => void; onShortcuts: () => void } = $props();
   type Item = { id: string; label: string; hint: string; go: () => void };
   let dlg = $state<HTMLDialogElement>(), input = $state<HTMLInputElement>(), shown = $state(false);
-  let q = $state(""), hits = $state<Hit[]>([]), sel = $state(0);
+  let q = $state(""), hits = $state<Hit[]>([]), sel = $state(0), openHash = $state("");
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
   const owner = $derived(store.me?.role === "owner");
 
-  export function show(initial = "") { q = initial; hits = []; sel = 0; recent = recents(); shown = true; }
+  export function show(initial = "") { q = initial; hits = []; sel = 0; recent = recents(); openHash = location.hash; shown = true; }
   function close() { shown = false; }
   $effect(() => { if (shown && dlg && !dlg.open) { dlg.showModal(); input?.focus(); } });
 
   // Pages and actions, filtered by the words typed.
   const to = (hash: string) => () => { location.hash = hash; };
+  const goFilter = (col: string, filter: string) => () => { store.listFilter = { collection: col, filter }; location.hash = `#/${col}`; };
+  const activeCol = $derived.by(() => {
+    const seg = openHash.replace(/^#\/?/, "").split("/")[0];
+    return store.collections.find((c) => c.key === seg && !c.single);
+  });
   const pages = $derived<Item[]>([
     { id: "ov", label: "Overview", hint: "Page", go: to("#/") },
     ...store.collections.map((c) => ({ id: `c-${c.key}`, label: c.label, hint: "Collection", go: to(`#/${c.key}`) })),
+    ...store.collections.filter((c) => !c.single && ((store.counts[c.key]?.drafts ?? 0) + (store.counts[c.key]?.edited ?? 0)) > 0).map((c) => {
+      const n = (store.counts[c.key]?.drafts ?? 0) + (store.counts[c.key]?.edited ?? 0);
+      return { id: `att-${c.key}`, label: `Needs publishing: ${c.label}`, hint: `${n} waiting`, go: goFilter(c.key, "attention") };
+    }),
+    ...(activeCol ? [
+      { id: `f-all-${activeCol.key}`, label: `Filter ${activeCol.label}: All`, hint: "Filter", go: goFilter(activeCol.key, "") },
+      { id: `f-att-${activeCol.key}`, label: `Filter ${activeCol.label}: Needs publishing`, hint: "Filter", go: goFilter(activeCol.key, "attention") },
+      { id: `f-draft-${activeCol.key}`, label: `Filter ${activeCol.label}: Drafts`, hint: "Filter", go: goFilter(activeCol.key, "draft") },
+      { id: `f-edited-${activeCol.key}`, label: `Filter ${activeCol.label}: Changed`, hint: "Filter", go: goFilter(activeCol.key, "edited") },
+      { id: `f-review-${activeCol.key}`, label: `Filter ${activeCol.label}: Waiting for review`, hint: "Filter", go: goFilter(activeCol.key, "review") },
+    ] : []),
     ...store.collections.filter((c) => !c.single).map((c) => ({ id: `n-${c.key}`, label: `New entry in ${c.label}`, hint: "Create", go: to(`#/${c.key}/new`) })),
     ...(store.deploy ? [{ id: "deploy", label: "Deploy to the site", hint: "Action", go: () => onDeploy() }] : []),
     ...(store.preview ? [{ id: "preview", label: "Update preview", hint: "Action", go: () => onDeploy("preview") }] : []),
