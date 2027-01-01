@@ -2,6 +2,14 @@ node_modules
 .wrangler
 admin/dist
 .dev.vars
+.env
+.env.*
 data
+data.before-restore-*
+certs
+.backup.*
+.restore.*
+.git
+CLAUDE.local.md
 Dockerfile
 compose.yaml

@@ -25,7 +25,10 @@
     try {
       let done = true;
       if (pending) await api.verifyTwoFactor(code);
-      else if (secret) await api.acceptInvite(secret, password);
+      else if (secret) {
+        const r = await api.acceptInvite(secret, password);
+        if (r?.mfa) { pending = true; password = ""; done = false; }
+      }
       else if (info?.needsSetup) await api.setup(email, password, setupToken);
       else {
         const r = await api.login(email, password);
@@ -54,7 +57,7 @@
 
 <div class="corner"><ThemeToggle /></div>
 {#if !info}
-  <p class="login muted" aria-busy="true">Loading…</p>
+  <p class="login muted" aria-busy={!error}>{#if error}<span class="error">{error}</span>{:else}Loading…{/if}</p>
 {:else}
   <form class="login" onsubmit={submit}>
     <h1><Logo size={32} /></h1>

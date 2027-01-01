@@ -76,12 +76,12 @@
     {:else}
       <form class="stack" onsubmit={prove}>
         <p>{mode === "off"
-          ? "Prove it's you to turn two-factor off: your password, if you have one, or a code from your app (a recovery code works too)."
-          : "Prove it's you to get a fresh set of recovery codes: your password, if you have one, or a code from your app."}</p>
-        <label>Password <input type="password" bind:value={password} autocomplete="current-password" /></label>
-        <label>Code <input bind:value={code} autocomplete="one-time-code" /></label>
+          ? "Enter a current code from your app (or a recovery code) to turn two-factor off."
+          : "Enter a current code from your app (or a recovery code) to get a fresh set of recovery codes."}</p>
+        <label>Code <input bind:value={code} autocomplete="one-time-code" required /></label>
+        <label>Password (optional) <input type="password" bind:value={password} autocomplete="current-password" /></label>
         <div class="inline">
-          <button type="submit" disabled={busy || (!password && !code.trim())}>Go on</button>
+          <button type="submit" disabled={busy || !code.trim()}>Go on</button>
           <button type="button" class="ghost" onclick={cancel}>Cancel</button>
         </div>
       </form>

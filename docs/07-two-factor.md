@@ -20,11 +20,13 @@ Use a recovery code to sign in, then set two-factor up again in Settings > Secur
 
 ## Turning it off
 
-Settings > Security > **Turn off**. You'll be asked for your password, or a code from your app, so that nobody else holding your session can weaken it.
+Settings > Security > **Turn off**. You'll be asked for a current code from your app (or a recovery code), so that nobody holding your session or password alone can weaken it.
 
 ## Notes
 
 - Everyone can turn two-factor on for themselves, members included; it's your account, your choice.
-- Turning it off, or replacing the recovery codes, asks for your password or a current code first.
+- Turning it off, or replacing the recovery codes, asks for a current code from your app or a recovery code (never your password alone).
+- Resetting a password through an invite link still asks for your two-factor code and signs out existing sessions.
+- An owner can clear two-factor for someone else in Settings > People (never their own), which also signs out that person's existing sessions.
 - Connected apps never see or change any of this.
 - The secret is stored encrypted on the server, and only your account can use it.

@@ -24,7 +24,7 @@ export class Hub {
     let me: ReadableStreamDefaultController<Uint8Array>;
     const body = new ReadableStream<Uint8Array>({
       start: (c) => { me = c; this.streams.add(c); c.enqueue(enc.encode("retry: 3000\n: connected\n\n")); this.beat ??= setInterval(() => this.send(": keep-alive\n\n"), 25_000); },
-      cancel: () => { this.streams.delete(me); },
+      cancel: () => { this.streams.delete(me); if (!this.streams.size && this.beat) { clearInterval(this.beat); this.beat = undefined; } },
     });
     return new Response(body, { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
   }

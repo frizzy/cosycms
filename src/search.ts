@@ -55,12 +55,17 @@ export async function reindexTemplate(d1: D1Database, key: string, body: unknown
 }
 export const unindexTemplate = (d1: D1Database, key: string) => reindexTemplate(d1, key, null);
 
-/** Throws the index away and builds it again from the given entries and templates. */
+/** Rebuilds the index in place (upserts first, then prunes orphans) so concurrent deletes never see an empty refs table. */
 export async function rebuild(d1: D1Database, cols: Map<string, Col>, entries: Indexable[], templates: { key: string; body: unknown }[]) {
-  const stmts: D1PreparedStatement[] = [d1.prepare("delete from search_doc"), d1.prepare("delete from refs")];
-  for (const e of entries) stmts.push(...upsert(d1, e, cols.get(e.collection)).filter((_, i) => i !== 1)); // nothing to clear per entry after the delete above
-  for (const t of templates) stmts.push(...idsIn(t.body).map((id) => d1.prepare("insert or ignore into refs(src, dst) values (?, ?)").bind(`template:${t.key}`, id)));
+  const stmts: D1PreparedStatement[] = [];
+  for (const e of entries) stmts.push(...upsert(d1, e, cols.get(e.collection)));
+  for (const t of templates) stmts.push(d1.prepare("delete from refs where src = ?").bind(`template:${t.key}`), ...idsIn(t.body).map((id) => d1.prepare("insert or ignore into refs(src, dst) values (?, ?)").bind(`template:${t.key}`, id)));
   for (let i = 0; i < stmts.length; i += 80) await d1.batch(stmts.slice(i, i + 80)); // shortcut: a few thousand entries rebuild in seconds; chunk across requests beyond that
+  const keepDocs = JSON.stringify(entries.map((e) => e.id)), keepRefs = JSON.stringify([...entries.map((e) => e.id), ...templates.map((t) => `template:${t.key}`)]);
+  await d1.batch([
+    d1.prepare("delete from search_doc where entry not in (select value from json_each(?))").bind(keepDocs),
+    d1.prepare("delete from refs where src not in (select value from json_each(?))").bind(keepRefs),
+  ]);
 }
 
 /** Ranked matches: title words count most, then tags, slug, body. Collections in `last` (image libraries: short captions would crowd out real content) come after the rest. `title` has the matched words marked; `snip` is a body excerpt when the body matched. */

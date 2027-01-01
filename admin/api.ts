@@ -116,7 +116,7 @@ export const api = {
     return { url: body.url };
   },
   invitee: (secret: string) => call<{ email: string }>(`/invite/${secret}`),
-  acceptInvite: (secret: string, password: string) => call<void>(`/invite/${secret}`, { method: "POST", body: JSON.stringify({ password }) }),
+  acceptInvite: (secret: string, password: string) => call<{ mfa?: boolean } | undefined>(`/invite/${secret}`, { method: "POST", body: JSON.stringify({ password }) }),
   people: () => call<Person[]>("/people"),
   invite: (email: string) => call<{ invite: string }>("/people", { method: "POST", body: JSON.stringify({ email }) }),
   reinvite: (id: string) => call<{ invite: string }>(`/people/${id}/invite`, { method: "POST" }),

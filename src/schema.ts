@@ -93,6 +93,7 @@ export const users = sqliteTable("users", {
   totpSecret: text(),
   totpEnabled: integer({ mode: "boolean" }).notNull().default(false),
   totpRecovery: text(),
+  totpLastStep: integer(), // last accepted TOTP 30-second step, to block replay within the drift window
   name: text(), // what they like to be called; shown instead of the email where there is room
   avatar: text(), // a preset id (see src/avatars.ts) or the storage key of an uploaded image
   createdAt: integer({ mode: "timestamp_ms" }).notNull(),

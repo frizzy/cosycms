@@ -20,6 +20,8 @@
   // Opening while something is already running (or failed) shows that first, and follows it until it finishes, instead of starting another build.
   let checking = $state(false), live = $state<DeployStatus | null>(null), liveDone = $state(false), liveTimer: ReturnType<typeof setInterval> | undefined;
   const stopLive = () => { if (liveTimer) { clearInterval(liveTimer); liveTimer = undefined; } };
+  $effect(() => () => { stopLive(); watchId++; });
+  let buildId = 0;
   function startLive() {
     stopLive(); live = store.deployStatus ?? null; liveDone = false;
     if (!live || live.state === "idle") { live = null; liveDone = true; return; }
@@ -60,9 +62,13 @@
     if (me === watchId) ciWatch = false;
   }
   async function runBuild() {
+    const mine = ++buildId;
     stage = "building"; error = ""; built = undefined; sent = 0;
-    try { built = await api.build(channel); stage = built.error ? "failed" : "ready"; error = built.error ?? ""; }
-    catch (e) { error = (e as Error).message; stage = "failed"; }
+    try {
+      const r = await api.build(channel);
+      if (mine !== buildId) return;
+      built = r; stage = built.error ? "failed" : "ready"; error = built.error ?? "";
+    } catch (e) { if (mine === buildId) { error = (e as Error).message; stage = "failed"; } }
   }
   async function send() {
     stage = "deploying"; error = ""; sent = 0; warnings = []; watchId++; ci = undefined; ciError = ""; ciWatch = false;

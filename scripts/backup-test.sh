@@ -1,15 +1,17 @@
 #!/bin/sh
 # Runs a destination test the owner asked for in Settings > Backups: writes a small file to the off-server destination, reads it back,
 # removes it, and reports. Called every minute from tick.sh; with nothing queued it costs one request and exits.
+set -eu
+umask 077
 APP=${APP:-$(cd "$(dirname "$0")/.." && pwd)}
-URL=${APP_URL:-https://localhost:${PORT:-8787}}
 . "$APP/scripts/backup-lib.sh"
+URL=${APP_URL:-$URL}
 load_destination
 [ "$COSY_TEST" = 1 ] || exit 0
 
 report() { # ok detail
   DETAIL=$(printf %s "$2" | tr -d '\000-\037"\\' | cut -c1-300)
-  curl -fsSk -m 20 -o /dev/null -X POST -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" -d "{\"ok\":$1,\"detail\":\"$DETAIL\"}" "$URL/api/backup/test-result" || true
+  curl_auth -fsSk -m 20 -o /dev/null -X POST -H "content-type: application/json" -d "{\"ok\":$1,\"detail\":\"$DETAIL\"}" "$URL/api/backup/test-result" || true
 }
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 STEP="preparing"

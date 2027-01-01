@@ -16,7 +16,7 @@ export const caseLike = (match: string, repl: string) =>
   : /^\p{Lu}/u.test(match) ? repl.charAt(0).toUpperCase() + repl.slice(1) : repl;
 
 const CONTEXT = 40, MAX_HITS = 5; // characters either side of a match in a preview; snippets kept per entry (the count covers all)
-type Doc = { text?: string; content?: Doc[] };
+type Doc = { type?: string; text?: string; content?: Doc[] };
 
 export function replaceIn(fields: Field[], data: Record<string, unknown>, o: Opts) {
   const re = matcher(o), out: Record<string, unknown> = { ...data }, hits: Hit[] = [];
@@ -29,7 +29,14 @@ export function replaceIn(fields: Field[], data: Record<string, unknown>, o: Opt
     if (hits.length < MAX_HITS) { const at = text.search(re); hits.push({ field: f.key, label: f.label, pre: text.slice(Math.max(0, at - CONTEXT), at), match: first[0], repl: out1(first[0]), post: text.slice(at + first[0].length, at + first[0].length + CONTEXT) }); }
     return text.replace(re, (m) => out1(m)); // a function: "$&" in the replacement is plain text
   };
-  const walk = (n: Doc, f: Field) => { if (typeof n.text === "string") n.text = swap(n.text, f); n.content?.forEach((c) => walk(c, f)); };
+  const walk = (n: Doc, f: Field) => {
+    if (typeof n.text === "string") n.text = swap(n.text, f);
+    if (n.content) {
+      n.content.forEach((c) => walk(c, f));
+      // ProseMirror forbids empty text nodes (RangeError when opening the entry in the editor).
+      n.content = n.content.filter((c) => !(c.type === "text" && c.text === ""));
+    }
+  };
   for (const f of fields) {
     const v = data[f.key];
     if ((f.type === "text" || f.type === "textarea") && typeof v === "string") out[f.key] = swap(v, f);

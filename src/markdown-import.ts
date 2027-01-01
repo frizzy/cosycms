@@ -45,6 +45,16 @@ function merge(nodes: Node[]) {
   return out;
 }
 
+/** Only safe link schemes are imported into ProseMirror link marks (blocks javascript:, data:, vbscript:, etc.; allows relative paths). */
+const safeHref = (href: string) => {
+  const s = href.replace(/[\x00-\x1f\x7f]/g, "").trim();
+  if (!s) return false;
+  if (s.startsWith(LIBRARY_PREFIX)) return true;
+  if (s.startsWith("//")) return false;
+  const scheme = s.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/)?.[1]?.toLowerCase();
+  return !scheme || ["http", "https", "mailto", "tel"].includes(scheme);
+};
+
 function inl(tokens: Token[] = [], marks: Mark[] = []): Node[] {
   return merge(tokens.flatMap((t): Node[] => {
     switch (t.type) {
@@ -60,6 +70,7 @@ function inl(tokens: Token[] = [], marks: Mark[] = []): Node[] {
         const x = t as Tokens.Link;
         // A linked image can't hold a link mark in the editor, so the whole thing is kept as written.
         if (x.tokens?.length === 1 && x.tokens[0].type === "image") return [rawInline(x.raw)];
+        if (!safeHref(x.href)) return inl(x.tokens, marks);
         return inl(x.tokens, [...marks, { type: "link", attrs: { href: x.href, title: x.title ?? null } }]);
       }
       default: return t.raw ? [rawInline(t.raw)] : []; // inline HTML and anything unknown

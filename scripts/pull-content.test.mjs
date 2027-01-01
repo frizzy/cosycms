@@ -26,5 +26,9 @@ test("pull writes files and images, skips what it has, removes what the CMS drop
   assert.equal(await stat(join(out, "assets/a/x.jpg")).then(() => true, () => false), false);
   state.body = { channel: "live", files: [{ path: "../escape.md", content: "x" }], images: [] };
   await assert.rejects(run(), /outside/);
+  state.body = { channel: "live", files: [], images: [{ path: "assets/x.jpg", url: "@attacker.example/x" }] };
+  await assert.rejects(run(), /non-local/);
+  state.body = { channel: "live", files: [], images: [{ path: "assets/x.jpg", url: "//attacker.example/x" }] };
+  await assert.rejects(run(), /non-local/);
   await assert.rejects(pull({ url: "https://cms.test", token: "cosy_c_t", out, fetchFn: async () => new Response("{}", { status: 401 }) }), /401/);
 });

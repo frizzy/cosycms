@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { csrf } from "hono/csrf";
 import { drizzle } from "drizzle-orm/d1";
 import { getTableColumns } from "drizzle-orm";
 import { and, asc, count, desc, eq, gt, gte, inArray, lt, isNull, like, ne, or, sql } from "drizzle-orm";
@@ -18,7 +19,7 @@ import { EVENTS, bodyError, callHook, deliveries, emit, loadHooks, retryHooks, s
 import { changedKeys, historyLimits, logActivity, pruneHistory, type Event } from "./activity.ts";
 import { fieldChanges } from "./diff.ts";
 import { BlockDef, blockLibraries } from "./blocks.ts";
-import { CollectionCreate, CollectionDef, dataSchema, entryLabel, fileFieldOf, nextFreeSlug, shapeChanges, slugBase, type Field } from "./fields.ts";
+import { CollectionCreate, CollectionDef, dataSchema, entryLabel, fileFieldOf, folderError, nextFreeSlug, shapeChanges, slugBase, type Field } from "./fields.ts";
 import { bodyLimit } from "hono/body-limit";
 import { githubCheck, githubFailedStep, githubRuns, githubTarget } from "./github.ts";
 import { r2Store } from "./blobs.ts";
@@ -44,11 +45,11 @@ import { BUILTIN_ACTIONS, MAX_CHAT, MAX_TEXT, chatStream, draftStream, parseDraf
 import { splitDraft } from "./aichat.ts";
 import { PROVIDERS, TASKS, connectionKey, listModels, loadModels, saveModels } from "./models.ts";
 
-type Env = { Bindings: { DB: D1Database; BLOBS: R2Bucket; SETTINGS_KEY?: string; GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPO?: string; GITHUB_BRANCH?: string; GITHUB_DIR?: string; TICK_TOKEN?: string; HUB?: DurableObjectNamespace }; Variables: { user: { id: string; email: string; role: "owner" | "member"; app?: boolean; via?: string } } };
+type Env = { Bindings: { DB: D1Database; BLOBS: R2Bucket; SETTINGS_KEY?: string; GITHUB_CLIENT_ID?: string; GITHUB_CLIENT_SECRET?: string; GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string; GITHUB_TOKEN?: string; GITHUB_REPO?: string; GITHUB_BRANCH?: string; GITHUB_DIR?: string; TICK_TOKEN?: string; HUB?: DurableObjectNamespace }; Variables: { user: { id: string; email: string; role: "owner" | "member"; app?: boolean; via?: string; canPublish?: boolean } } };
 const app = new Hono<Env>().basePath("/api");
-// Every change to entries or notifications tells the open admins to look again (src/hub.ts); registered first so it wraps every route below.
-const LIVE = /\/(entries|notifications|import|trash)(\/|$)/; // changes that move the bell, a review badge or an entry
-app.use("*", async (c, next) => { await next(); if (c.req.method !== "GET" && c.res.status < 400 && LIVE.test(c.req.path)) soon(c)(() => ping(c.env) ?? Promise.resolve()); });
+// Every change to entries, notifications, undo or replace tells the open admins to look again (src/hub.ts); presence heartbeats are excluded so editing doesn't broadcast to every tab.
+const LIVE = /\/(entries|notifications|import|trash)(\/|$)|\/activity\/[^/]+\/undo$|\/replace\/apply$/;
+app.use("*", async (c, next) => { await next(); if (c.req.method !== "GET" && c.res.status < 400 && LIVE.test(c.req.path) && !c.req.path.endsWith("/presence")) soon(c)(() => ping(c.env) ?? Promise.resolve()); });
 
 const Input = z.object({
   collection: z.string(),
@@ -306,6 +307,7 @@ app.put("/collections/:key", ownerOnly, async (c) => {
   if (changed.length) return c.json({ error: `type or single/multi can't change for: ${changed.join(", ")}. Add a new field instead.` }, 400);
   // Optional settings are set to null, not undefined, so that clearing them actually clears the column.
   const [row] = await db(c).update(collections).set({ ...input.data, slugSource: input.data.slugSource ?? null, titleField: input.data.titleField ?? null, urlTemplate: input.data.urlTemplate ?? null, thumbField: input.data.thumbField ?? null, dates: input.data.dates ?? false, requireReview: input.data.requireReview ?? false, stats: input.data.stats ?? false, format: input.data.format ?? null, folder: input.data.folder ?? null, bodyField: input.data.bodyField ?? null, single: input.data.single ?? false, updatedAt: new Date() }).where(eq(collections.key, old.key)).returning();
+  if (old.titleField !== row.titleField || JSON.stringify(old.fields) !== JSON.stringify(row.fields)) await db(c).delete(settings).where(eq(settings.key, "index.ready"));
   await log(c, { action: "collection.save", collection: old.key, label: row.label, detail: "changed" });
   return c.json(row);
 });
@@ -326,14 +328,18 @@ app.get("/entries", async (c) => {
   return c.json((await db(c).select().from(entries).where(and(collection ? eq(entries.collection, collection) : undefined, slug ? eq(entries.slug, slug) : undefined, locale ? eq(entries.locale, locale) : undefined))).map(shape));
 });
 
+// D1 caps bound SQL parameters at 100 per statement; json_each(?) passes any number of ids as one parameter.
+const inJson = (col: unknown, ids: string[]) => sql`${col} in (select value from json_each(${JSON.stringify(ids)}))`;
+
 // What is scheduled for each entry, so lists and the editor can show it: when it goes live, and whether the attempt failed.
 async function attach<T extends { id: string; updatedAt?: Date }>(c: { env: Env["Bindings"] }, items: T[]) {
-  const jobs = items.length ? (await db(c).select().from(schedule).where(and(inArray(schedule.kind, ["entry.publish", "entry.unpublish"]), inArray(schedule.ref, items.map((e) => e.id))))).filter((j) => j.status !== "done") : [];
+  const ids = items.map((e) => e.id);
+  const jobs = ids.length ? (await db(c).select().from(schedule).where(and(inArray(schedule.kind, ["entry.publish", "entry.unpublish"]), inJson(schedule.ref, ids)))).filter((j) => j.status !== "done") : [];
   const pick = (kind: string) => new Map(jobs.filter((j) => j.kind === kind).map((j) => [j.ref, { at: j.runAt.toISOString(), failed: j.status === "failed", error: j.error ?? undefined }]));
-  const up = pick("entry.publish"), down = pick("entry.unpublish"), behind = await behindOf(c, items.map((e) => e.id));
+  const up = pick("entry.publish"), down = pick("entry.unpublish"), behind = await behindOf(c, ids);
   // Review state: an open request, or an owner's approval of the version as saved now (a later save ends it).
-  const ids = items.map((e) => e.id), asked = new Set(ids.length ? (await db(c).select({ id: reviews.entryId }).from(reviews).where(inArray(reviews.entryId, ids))).map((r) => r.id) : []);
-  const okAt = new Map(ids.length ? (await db(c).select().from(approvals).where(inArray(approvals.entryId, ids))).map((a) => [a.entryId, a.draftAt.getTime()]) : []);
+  const asked = new Set(ids.length ? (await db(c).select({ id: reviews.entryId }).from(reviews).where(inJson(reviews.entryId, ids))).map((r) => r.id) : []);
+  const okAt = new Map(ids.length ? (await db(c).select().from(approvals).where(inJson(approvals.entryId, ids))).map((a) => [a.entryId, a.draftAt.getTime()]) : []);
   const review = (e: T) => asked.has(e.id) ? "asked" : e.updatedAt && okAt.get(e.id) === e.updatedAt.getTime() ? "approved" : undefined;
   return items.map((e) => ({ ...e, schedule: up.get(e.id), takeDown: down.get(e.id), ...(behind.has(e.id) ? { behind: true } : {}), ...(review(e) ? { review: review(e) } : {}) }));
 }
@@ -354,6 +360,7 @@ async function indexEntry(c: { env: Env["Bindings"] }, e: Indexable) {
   await reindex(c.env.DB, col, e);
 }
 async function rebuildIndex(c: { env: Env["Bindings"] }) {
+  await db(c).delete(settings).where(eq(settings.key, "index.ready"));
   const cols = await db(c).select().from(collections);
   await rebuildAll(c.env.DB, new Map(cols.map((k) => [k.key, k])), await db(c).select().from(entries), await db(c).select().from(templates));
   await db(c).insert(settings).values({ key: "index.ready", value: INDEX_VERSION }).onConflictDoUpdate({ target: settings.key, set: { value: INDEX_VERSION } });
@@ -382,7 +389,7 @@ async function thumbsOf(c: { env: Env["Bindings"] }, col: { fields: Field[]; thu
   const ids = [...new Set(items.flatMap((e) => first(e) ?? []))];
   const [target] = await db(c).select().from(collections).where(eq(collections.key, tf.collection));
   const ff = target?.fields.find((f) => f.type === "file");
-  const found = ids.length && ff ? await db(c).select().from(entries).where(inArray(entries.id, ids)) : [];
+  const found = ids.length && ff ? await db(c).select().from(entries).where(inJson(entries.id, ids)) : [];
   const keys = new Map(found.map((r) => [r.id, (r.data[ff!.key] as { key?: string } | undefined)?.key]));
   return items.map((e) => ({ ...e, thumb: keys.get(first(e) ?? "") }));
 }
@@ -421,7 +428,7 @@ app.get("/entries/matching", async (c) => {
   const [{ total }] = await db(c).select({ total: count() }).from(entries).where(where);
   const reps = await db(c).select({ id: entries.id, group: entries.translationGroup }).from(entries).where(where).orderBy(desc(entries.updatedAt), entries.id).limit(SELECT_ALL_MAX);
   // a page stands for all its languages: the ids are every language of each
-  const ids = grouped && reps.length ? (await db(c).select({ id: entries.id }).from(entries).where(inArray(sql`coalesce(${entries.translationGroup}, ${entries.id})`, reps.map((r) => r.group ?? r.id)))).map((r) => r.id) : reps.map((r) => r.id);
+  const ids = grouped && reps.length ? (await db(c).select({ id: entries.id }).from(entries).where(inJson(sql`coalesce(${entries.translationGroup}, ${entries.id})`, reps.map((r) => r.group ?? r.id)))).map((r) => r.id) : reps.map((r) => r.id);
   return c.json({ ids, total });
 });
 
@@ -440,7 +447,7 @@ app.get("/entries/search", async (c) => {
   const shaped = await withThumbs(c, col, items);
   if (!grouped || locale) return c.json({ items: shaped, total });
   // the languages each page exists in, whether or not they matched
-  const sibs = items.length ? await db(c).select({ id: entries.id, locale: entries.locale, status: entries.status, pending: entries.pending, g: entries.translationGroup }).from(entries).where(inArray(sql`coalesce(${entries.translationGroup}, ${entries.id})`, items.map((e) => e.translationGroup ?? e.id))) : [];
+  const sibs = items.length ? await db(c).select({ id: entries.id, locale: entries.locale, status: entries.status, pending: entries.pending, g: entries.translationGroup }).from(entries).where(inJson(sql`coalesce(${entries.translationGroup}, ${entries.id})`, items.map((e) => e.translationGroup ?? e.id))) : [];
   const behind = await behindOf(c, sibs.map((x) => x.id));
   return c.json({ items: shaped.map((e) => ({ ...e, langs: sibs.filter((x) => (x.g ?? x.id) === e.group).map((x) => ({ id: x.id, locale: x.locale, status: x.status, pending: x.pending, ...(behind.has(x.id) ? { behind: true } : {}) })) })), total });
 });
@@ -570,6 +577,8 @@ app.post("/entries", async (c) => {
   const [col] = await db(c).select({ single: collections.single, dates: collections.dates }).from(collections).where(eq(collections.key, input.value.collection));
   const langs = await loadLocales(c.env.DB), locale = langs ? input.value.locale ?? langs.default : "";
   if (langs ? !langs.list.includes(locale) : input.value.locale) return c.json({ error: langs ? `${locale} isn't one of the site's languages.` : "The site has no languages set up." }, 400);
+  if (!c.get("user").canPublish && (input.value.publishAt || input.value.unpublishAt))
+    return c.json({ error: "This connection can save drafts but not schedule publishing or unpublishing." }, 403);
   const row = { ...input.value, locale, id: crypto.randomUUID(), updatedAt: new Date(), publishAt: col?.dates && input.value.publishAt ? new Date(input.value.publishAt) : null, unpublishAt: col?.dates && input.value.unpublishAt ? new Date(input.value.unpublishAt) : null };
   if (col?.single && (await db(c).select({ n: count() }).from(entries).where(and(eq(entries.collection, row.collection), eq(entries.locale, locale))))[0].n) return c.json({ error: `This collection holds a single entry${locale ? ` per language` : ""}. Edit that one instead.` }, 409);
   try { await db(c).insert(entries).values(row); }
@@ -590,6 +599,8 @@ app.put("/entries/:id", async (c) => {
   const given = input.value.publishAt, publishAt = !col?.dates ? null : given === undefined ? old.publishAt : given ? new Date(given) : null;
   if (old.live && publishAt?.getTime() !== old.publishAt?.getTime()) return c.json({ error: "The go-live time is locked while the entry is published. Unpublish it first to change it." }, 409);
   const givenOff = input.value.unpublishAt, unpublishAt = !col?.dates ? null : givenOff === undefined ? old.unpublishAt : givenOff ? new Date(givenOff) : null;
+  if (!c.get("user").canPublish && (publishAt?.getTime() !== old.publishAt?.getTime() || unpublishAt?.getTime() !== old.unpublishAt?.getTime()))
+    return c.json({ error: "This connection can save drafts but not schedule publishing or unpublishing." }, 403);
   if (publishAt && unpublishAt && unpublishAt <= publishAt) return c.json({ error: "The take-down time must be after the go-live time." }, 400);
   const { locale: _, ...given_ } = input.value; // the language is set when the entry is made
   const row = { ...given_, publishAt, unpublishAt, updatedAt: new Date(), pending: differs(old.live, input.value.slug, input.value.data) };
@@ -606,7 +617,7 @@ app.put("/entries/:id", async (c) => {
 });
 
 // Find and replace over drafts. Preview lists what would change; apply redoes the search for the chosen entries, saves each as a normal draft edit (in Activity, so it can be undone) and returns the activity ids.
-const ReplaceIn = z.object({ find: z.string().min(1).max(200), replace: z.string().max(1000), matchCase: z.boolean().default(false), wholeWord: z.boolean().default(false), keepCase: z.boolean().default(false), collections: z.array(z.string().max(100)).max(200).optional(), ids: z.array(z.string().max(100)).max(5000).optional() });
+const ReplaceIn = z.object({ find: z.string().min(1).max(200), replace: z.string().max(1000), matchCase: z.boolean().default(false), wholeWord: z.boolean().default(false), keepCase: z.boolean().default(false), collections: z.array(z.string().max(100)).max(200).optional(), ids: z.array(z.string().max(100)).max(200).optional() });
 const PREVIEW_ENTRIES = 200;
 app.post("/replace/preview", ownerOnly, async (c) => {
   const b = ReplaceIn.safeParse(await c.req.json().catch(() => null));
@@ -624,10 +635,10 @@ app.post("/replace/preview", ownerOnly, async (c) => {
 });
 app.post("/replace/apply", ownerOnly, humanOnly, async (c) => {
   const b = ReplaceIn.safeParse(await c.req.json().catch(() => null));
-  if (!b.success || !b.data.ids?.length) return c.json({ error: "Choose the entries to change." }, 400);
+  if (!b.success || !b.data.ids?.length) return c.json({ error: "Choose the entries to change (up to 200 at a time)." }, 400);
   const cols = new Map((await db(c).select().from(collections)).map((k) => [k.key, k])), chosen = new Set(b.data.ids), rows = (await db(c).select().from(entries)).filter((e) => chosen.has(e.id));
   const undo: string[] = [], skipped: { id: string; collection: string; label: string; error: string }[] = [];
-  let matches = 0;
+  let matches = 0, touchedPreview = false;
   for (const e of rows) {
     const col = cols.get(e.collection);
     if (!col) continue;
@@ -635,11 +646,13 @@ app.post("/replace/apply", ownerOnly, humanOnly, async (c) => {
     if (!r.count) continue;
     const ok = dataSchema(col, e.keepCase ?? {}).safeParse(r.data);
     if (!ok.success) { skipped.push({ id: e.id, collection: e.collection, label, error: `${ok.error.issues[0].path.join(".") || "value"}: ${ok.error.issues[0].message}` }); continue; } // e.g. the new text is too long for a field
-    const [res] = await db(c).update(entries).set({ data: r.data, updatedAt: new Date(), pending: differs(e.live, e.slug, r.data) }).where(eq(entries.id, e.id)).returning();
+    const [res] = await db(c).update(entries).set({ data: ok.data, updatedAt: new Date(), pending: differs(e.live, e.slug, ok.data) }).where(eq(entries.id, e.id)).returning();
     undo.push(await log(c, { action: "entry.save", collection: res.collection, entryId: res.id, label, detail: changedKeys(e.data, res.data).join(", "), before: { slug: e.slug, data: e.data } }));
+    if (res.previewUntil && res.previewUntil > new Date()) touchedPreview = true;
     await indexEntry(c, res);
     matches += r.count;
   }
+  if (touchedPreview) await autoDeploy(c);
   return c.json({ changed: undo.length, matches, undo, skipped });
 });
 
@@ -802,7 +815,7 @@ async function validApproval(c: { env: Env["Bindings"] }, row: Row) {
 }
 // An owner who sets a go-live time in a collection that asks for review is approving what they saved: the scheduler publishes as nobody in particular, so it needs that approval.
 async function approveIfScheduledByOwner(c: Ctx, row: Row) {
-  if (c.get("user").role !== "owner" || !row.publishAt || row.publishAt <= new Date()) return;
+  if (c.get("user").role !== "owner" || !c.get("user").canPublish || !row.publishAt || row.publishAt <= new Date()) return;
   const [col] = await db(c).select({ r: collections.requireReview }).from(collections).where(eq(collections.key, row.collection));
   if (col?.r) await approve(c, row, c.get("user").email);
 }
@@ -813,7 +826,7 @@ async function needsApproval(c: { env: Env["Bindings"] }, row: Row, email: strin
   if (who?.role === "owner") return null;
   return (await validApproval(c, row)) ? null : "This collection needs an owner's approval before a member can publish. Ask for a review; once an owner approves this version, publish it.";
 }
-async function publishRow(c: { env: Env["Bindings"] }, row: Row, who: { email: string; via?: string }, via = "") {
+async function publishRow(c: { env: Env["Bindings"] }, row: Row, who: { email: string; via?: string }, via = "", defer = false) {
   const now = new Date();
   if (row.publishAt && row.publishAt > now) return { error: { error: `This entry is set to go live ${row.publishAt.toISOString().replace("T", " ").slice(0, 16)} UTC, so it can't be published yet. It publishes itself then; to publish now, set the go-live time to now or clear it.` } };
   const ok = await parseEntry(c, { collection: row.collection, slug: row.slug, data: row.data }, false);
@@ -827,8 +840,8 @@ async function publishRow(c: { env: Env["Bindings"] }, row: Row, who: { email: s
   await indexEntry(c, res); // the published version counts as a use of what it points at
   const label = await labelOf(c, res);
   await logActivity(c.env.DB, who, { action: "entry.publish", collection: res.collection, entryId: res.id, label, detail: (row.live ? "changes" : "first time") + via });
-  await emit(c.env.DB, c.env, "entry.publish", { id: res.id, collection: res.collection, slug: res.slug, label }, who.email, soon(c));
-  if (via !== " (scheduled)") await autoDeploy(c); // a scheduled publish deploys by itself
+  await emit(c.env.DB, c.env, "entry.publish", { id: res.id, collection: res.collection, slug: res.slug, label }, who.email, defer ? undefined : soon(c));
+  if (!defer && via !== " (scheduled)") await autoDeploy(c); // a scheduled publish deploys by itself
   return { res };
 }
 
@@ -838,6 +851,10 @@ async function setPreview(c: Ctx, id: string, on: boolean) {
   const [row] = await db(c).select().from(entries).where(eq(entries.id, id));
   if (!row) return { error: "not found", code: 404 as const };
   if (on && (await loadDeploy(c.env.DB, c.env, "preview")).method === "none") return { error: "Set up the preview channel in Settings, Publishing first.", code: 400 as const };
+  if (on) {
+    const ok = await parseEntry(c, { collection: row.collection, slug: row.slug, data: row.data }, false);
+    if (!ok.value) return { error: "Fix this entry's fields before putting it on preview.", code: 400 as const };
+  }
   const [res] = await db(c).update(entries).set({ previewUntil: on ? new Date(Date.now() + PREVIEW_DAYS * 864e5) : null }).where(eq(entries.id, row.id)).returning();
   await autoDeploy(c);
   return { entry: (await attach(c, [shape(res)]))[0] };
@@ -853,14 +870,15 @@ app.post("/entries/:id/publish", publisher, async (c) => {
 
 // Takes it off the site at the next deploy; the draft stays.
 type Ctx = Parameters<typeof log>[0];
-async function unpublishRow(c: Ctx, id: string) {
+async function unpublishRow(c: Ctx, id: string, defer = false) {
   const [res] = await db(c).update(entries).set({ live: null, status: "draft", pending: false }).where(eq(entries.id, id)).returning();
   if (!res) return null;
   // A go-live time that has passed is spent; left in place, the picker would offer that old date and a new time on it would still be in the past.
   if (res.publishAt && res.publishAt <= new Date()) { await db(c).update(entries).set({ publishAt: null }).where(eq(entries.id, id)); res.publishAt = null; }
   const label = await labelOf(c, res);
-  await log(c, { action: "entry.unpublish", collection: res.collection, entryId: res.id, label });
-  await emit(c.env.DB, c.env, "entry.unpublish", { id: res.id, collection: res.collection, slug: res.slug, label }, c.get("user").email, soon(c));
+  if (defer) await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "entry.unpublish", collection: res.collection, entryId: res.id, label });
+  else await log(c, { action: "entry.unpublish", collection: res.collection, entryId: res.id, label });
+  await emit(c.env.DB, c.env, "entry.unpublish", { id: res.id, collection: res.collection, slug: res.slug, label }, c.get("user").email, defer ? undefined : soon(c));
   await syncSchedule(c, res); // a draft with a future go-live time is scheduled again
   await indexEntry(c, res);
   return res;
@@ -874,19 +892,23 @@ app.post("/entries/:id/unpublish", publisher, async (c) => {
 app.post("/entries/bulk", humanOnly, async (c) => {
   const b = z.object({ ids: z.array(z.string()).min(1).max(200), action: z.enum(["publish", "unpublish", "delete"]) }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json(b.error.flatten(), 400);
-  const rows = await db(c).select().from(entries).where(inArray(entries.id, b.data.ids));
+  const rows = await db(c).select().from(entries).where(inJson(entries.id, b.data.ids));
   const who = { email: c.get("user").email, via: c.get("user").via };
   let done = 0;
   const failed: { id: string; label: string; error: string }[] = [];
   for (const row of rows) {
     let error = "";
     if (b.data.action === "publish") {
-      const r = row.live && !row.pending ? null : await publishRow(c, row, who, " (bulk)");
+      const r = row.live && !row.pending ? null : await publishRow(c, row, who, " (bulk)", true);
       if (r?.error) error = "error" in r.error && typeof r.error.error === "string" ? r.error.error : "Its fields need fixing first. Open it to see what.";
     }
-    else if (b.data.action === "unpublish") await unpublishRow(c, row.id);
-    else error = (await deleteRow(c, row)) ?? "";
+    else if (b.data.action === "unpublish") await unpublishRow(c, row.id, true);
+    else error = (await deleteRow(c, row, true)) ?? "";
     if (error) failed.push({ id: row.id, label: await labelOf(c, row), error }); else done++;
+  }
+  if (done) {
+    soon(c)(() => retryHooks(c.env.DB, c.env));
+    await autoDeploy(c);
   }
   return c.json({ done, failed });
 });
@@ -912,12 +934,14 @@ app.get("/collections/:key/values/:field", async (c) => {
   return c.json(results.map((r) => r.v));
 });
 
-// Entries that still point at this one (checked through every reference field that targets its collection).
+// Entries (and templates) that still point at this one (checked through refs).
 type Use = { id: string; collection: string; slug: string };
 async function usedBy(c: { env: Env["Bindings"] }, e: { id: string }, limit = 5): Promise<Use[]> {
   await ensureIndex(c);
   const { results } = await c.env.DB.prepare("select e.id, e.collection, e.slug from refs r join entries e on e.id = r.src where r.dst = ? order by e.updatedAt desc limit ?").bind(e.id, limit).all<Use>();
-  return results;
+  if (results.length >= limit) return results;
+  const { results: tpls } = await c.env.DB.prepare("select src from refs where dst = ? and src like 'template:%' limit ?").bind(e.id, limit - results.length).all<{ src: string }>();
+  return [...results, ...tpls.map((t) => ({ id: t.src, collection: "template", slug: t.src.slice("template:".length) }))];
 }
 
 // A manual, owner-only scan: which entries of a collection nothing points at. It reads every entry once and collects each id that appears
@@ -1037,7 +1061,7 @@ app.get("/entries/:id/usage", async (c) => {
 });
 
 /** Deletes an entry unless something still points at it; a message says why not. The copy in the history is what the trash restores. */
-async function deleteRow(c: Ctx, row: Row): Promise<string | null> {
+async function deleteRow(c: Ctx, row: Row, defer = false): Promise<string | null> {
   const users = (await usedBy(c, row)).map((u) => `${u.collection}/${u.slug}`);
   if (users.length) return `Still used by ${users.join(", ")}. Remove it there first.`;
   await db(c).delete(entries).where(eq(entries.id, row.id));
@@ -1047,8 +1071,10 @@ async function deleteRow(c: Ctx, row: Row): Promise<string | null> {
   await db(c).delete(schedule).where(eq(schedule.ref, row.id));
   await unindex(c.env.DB, row.id);
   const gone = await labelOf(c, row);
-  await emit(c.env.DB, c.env, "entry.delete", { id: row.id, collection: row.collection, slug: row.slug, label: gone }, c.get("user").email, soon(c));
-  await log(c, { action: "entry.delete", collection: row.collection, entryId: row.id, label: gone, before: { slug: row.slug, data: row.data, locale: row.locale, group: row.translationGroup } });
+  await emit(c.env.DB, c.env, "entry.delete", { id: row.id, collection: row.collection, slug: row.slug, label: gone }, c.get("user").email, defer ? undefined : soon(c));
+  const ev = { action: "entry.delete" as const, collection: row.collection, entryId: row.id, label: gone, before: { slug: row.slug, data: row.data, locale: row.locale, group: row.translationGroup } };
+  if (defer) await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, ev);
+  else await log(c, ev);
   return null;
 }
 
@@ -1159,7 +1185,7 @@ app.get("/export", humanOnly, ownerOnly, async (c) => {
 });
 const MAX_IMPORT = 300; // entries per file: each is a few database writes, and a request has a limit on them (export one collection at a time for more)
 const ImportFile = z.object({ format: z.literal("cosycms-export"), collections: z.array(z.unknown()).default([]), blocks: z.array(z.unknown()).default([]),
-  entries: z.array(z.object({ id: z.string().min(1).max(64), collection: z.string().max(100), slug: z.string().min(1).max(200), locale: z.string().max(20).default(""), translationGroup: z.string().max(64).nullish(), keepCase: z.record(z.string(), z.array(z.string())).nullish(), data: z.record(z.string(), z.unknown()) })).max(MAX_IMPORT) });
+  entries: z.array(z.object({ id: z.string().min(1).max(64), collection: z.string().max(100), slug: z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "lowercase letters, numbers and dashes").max(200), locale: z.string().max(20).default(""), translationGroup: z.string().max(64).nullish(), keepCase: z.record(z.string(), z.array(z.string())).nullish(), data: z.record(z.string(), z.unknown()) })).max(MAX_IMPORT) });
 app.post("/import", humanOnly, ownerOnly, async (c) => {
   const file = ImportFile.safeParse(await c.req.json().catch(() => null));
   if (!file.success) return c.json({ error: `That isn't a cosyCMS export file, or it holds more than ${MAX_IMPORT} entries. The admin sends a big file in batches; with the API, send up to ${MAX_IMPORT} entries per request.` }, 400);
@@ -1197,13 +1223,16 @@ app.put("/settings/history", ownerOnly, async (c) => {
   return c.body(null, 204);
 });
 
+const safeRepo = z.string().regex(/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/, "use owner/name").refine((r) => r.split("/").every((s) => s !== "." && s !== ".."), "use owner/name");
+const safeBranch = z.string().refine((b) => /^[A-Za-z0-9._/-]+$/.test(b) && !b.includes("..") && !b.startsWith("/") && !b.endsWith("/"), "a branch name, like main or cms-preview");
+const safeDir = z.string().refine((d) => !folderError(d, false), "Use letters, numbers, dashes, dots and slashes, with no leading or trailing slash and no '..'");
 const Settings = z.object({
-  repo: z.string().regex(/^[\w.-]+\/[\w.-]+$/, "use owner/name").or(z.literal("")).optional(),
-  branch: z.string().optional(),
-  dir: z.string().optional(),
+  repo: safeRepo.or(z.literal("")).optional(),
+  branch: safeBranch.or(z.literal("")).optional(),
+  dir: safeDir.or(z.literal("")).optional(),
   token: z.string().optional(), // omit to keep the stored token
-  previewBranch: z.string().regex(/^[\w./-]*$/, "a branch name, like cms-preview").optional(), // empty = no preview
-  previewDir: z.string().optional(),
+  previewBranch: safeBranch.or(z.literal("")).optional(), // empty = no preview
+  previewDir: safeDir.or(z.literal("")).optional(),
   liveHook: z.url({ protocol: /^https$/ }).or(z.literal("")).optional(), // a build hook address: it replaces GitHub for that channel
   previewHook: z.url({ protocol: /^https$/ }).or(z.literal("")).optional(),
   liveMethod: z.enum(["none", "github", "hook"]).optional(), previewMethod: z.enum(["none", "github", "hook"]).optional(),
@@ -1224,6 +1253,7 @@ app.post("/settings/check", ownerOnly, humanOnly, async (c) => {
   if (!body.success) return c.json(body.error.flatten(), 400);
   const saved = await loadGithub(c.env.DB, c.env);
   if (saved.tokenError && !body.data.token) return c.json({ error: saved.tokenError }, 400);
+  if (!body.data.token && body.data.repo && saved.repo && body.data.repo !== saved.repo) return c.json({ error: "Enter the token to test a different repository." }, 400);
   const token = body.data.token || saved.token, repo = body.data.repo || saved.repo;
   if (!token || !repo) return c.json({ error: "Add a repository and a token first." }, 400);
   return c.json({ checks: await githubCheck({ token, repo, branch: body.data.branch || saved.branch }) });
@@ -1403,9 +1433,16 @@ app.post("/settings/models/test", humanOnly, ownerOnly, async (c) => {
   const b = z.object({ id: z.string().optional(), provider: z.enum(Object.keys(PROVIDERS) as [keyof typeof PROVIDERS]), baseUrl: z.string().max(300), apiKey: z.string().max(500).optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: "Pick a provider." }, 400);
   try {
-    const apiKey = b.data.apiKey || (b.data.id ? await connectionKey(c.env.DB, c.env, b.data.id) : undefined);
-    if (PROVIDERS[b.data.provider].needsKey && !apiKey) return c.json({ error: "Enter the API key to test it." }, 400);
-    return c.json({ models: await listModels({ ...b.data, apiKey }) });
+    let { provider, baseUrl, apiKey } = b.data;
+    if (!apiKey && b.data.id) {
+      // Never send a stored write-only API key to a caller-supplied URL: pin provider and baseUrl to the saved connection.
+      const saved = (await loadModels(c.env.DB)).connections.find((x) => x.id === b.data.id);
+      if (!saved) return c.json({ error: "No such saved connection." }, 404);
+      provider = saved.provider; baseUrl = saved.baseUrl;
+      apiKey = await connectionKey(c.env.DB, c.env, saved.id);
+    }
+    if (PROVIDERS[provider].needsKey && !apiKey) return c.json({ error: "Enter the API key to test it." }, 400);
+    return c.json({ models: await listModels({ provider, baseUrl, apiKey }) });
   } catch (e) { return c.json({ error: (e as Error).message }, 400); }
 });
 
@@ -1448,9 +1485,13 @@ app.post("/build", publisher, async (c) => {
 app.post("/publish", publisher, async (c) => {
   const ch = channelOf(c), d = await deliver(c.env, ch);
   if (typeof d === "string") return c.json({ error: d }, 400);
-  // Mark it while the request runs, so a refreshed page (or another tab) sees the deploy in progress. Cleared below; stale after 5 minutes if the worker dies.
-  const busy = JSON.stringify({ channel: ch, since: new Date().toISOString() });
-  await db(c).insert(settings).values({ key: "deploy.busy", value: busy }).onConflictDoUpdate({ target: settings.key, set: { value: busy } });
+  // Mark this channel while the request runs (per-channel so preview doesn't clear live), stale after 5 minutes if the worker dies.
+  const busyKey = `deploy.busy:${ch}`, busy = JSON.stringify({ channel: ch, since: new Date().toISOString() });
+  const [curBusy] = await db(c).select().from(settings).where(eq(settings.key, busyKey));
+  if (curBusy) {
+    try { const b = JSON.parse(curBusy.value) as { since?: string }; if (b.since && Date.now() - Date.parse(b.since) < 5 * 60_000) return c.json({ error: `A ${ch} deploy is already running. Wait for it to finish.` }, 409); } catch { /* damaged marker: overwrite */ }
+  }
+  await db(c).insert(settings).values({ key: busyKey, value: busy }).onConflictDoUpdate({ target: settings.key, set: { value: busy } });
   try {
     const r = await publish(c.env.DB, d.target);
     await log(c, { action: "deploy", detail: `${ch === "preview" ? "preview: " : ""}${d.hook ? "build hook, " : ""}${r.changed ? `${r.changed} change${r.changed === 1 ? "" : "s"}` : "nothing new"}` });
@@ -1458,7 +1499,7 @@ app.post("/publish", publisher, async (c) => {
     return c.json({ ...r, hook: d.hook });
   }
   catch (e) { return c.json({ error: (e as Error).message }, 424); }
-  finally { await db(c).delete(settings).where(eq(settings.key, "deploy.busy")); }
+  finally { await db(c).delete(settings).where(eq(settings.key, busyKey)); }
 });
 
 // What the site's CI did for a commit we pushed (the Deploy dialog polls this).
@@ -1476,8 +1517,8 @@ app.get("/ci", publisher, async (c) => {
 
 // The topbar's deploy state: what is being sent (and to where), a GitHub Actions build, or an unread failure (the notification carries the log link).
 app.get("/deploy/status", humanOnly, async (c) => {
-  const [busy] = await db(c).select().from(settings).where(eq(settings.key, "deploy.busy"));
-  if (busy) {
+  const busies = await db(c).select().from(settings).where(inArray(settings.key, ["deploy.busy:live", "deploy.busy:preview", "deploy.busy"]));
+  for (const busy of busies) {
     try {
       const b = JSON.parse(busy.value) as { channel?: string; since?: string };
       if (b.since && Date.now() - Date.parse(b.since) < 5 * 60_000) {
@@ -1635,9 +1676,11 @@ const handlers = (env: Env["Bindings"]) => ({
     if (!row || !row.publishAt || row.publishAt > job.runAt) { await setJob(env.DB, job.kind, job.ref, null); return; } // (a retry runs later than the go-live time, which is fine)
     const r = await publishRow({ env }, row, SCHEDULER, " (scheduled)");
     if (!r.res) { const e = r.error as { error?: string; formErrors?: string[]; fieldErrors?: Record<string, string[]> }; throw new Error([...(e.error ? [e.error] : []), ...(e.formErrors ?? []), ...Object.values(e.fieldErrors ?? {}).flat()].join("; ") || "The entry no longer validates."); }
-    // Queue a deploy of just the entries published this way, so anything else you are holding back stays held back.
-    const [d] = await db({ env }).select().from(schedule).where(and(eq(schedule.kind, "deploy.run"), eq(schedule.ref, "site")));
-    await setJob(env.DB, "deploy.run", "site", new Date(), [...new Set([...(d && d.status !== "done" ? d.payload ?? [] : []), row.id])]);
+    // Queue a deploy of just the entries published this way, if the live channel has a deploy target (content-API-only sites don't).
+    if ((await loadDeploy(env.DB, env, "live")).method !== "none") {
+      const [d] = await db({ env }).select().from(schedule).where(and(eq(schedule.kind, "deploy.run"), eq(schedule.ref, "site")));
+      if (d?.status !== "running") await setJob(env.DB, "deploy.run", "site", new Date(), [...new Set([...(d && d.status !== "done" ? d.payload ?? [] : []), row.id])]);
+    }
   },
   "entry.unpublish": async (job: Job) => {
     const [row] = await db({ env }).select().from(entries).where(eq(entries.id, job.ref));
@@ -1648,17 +1691,21 @@ const handlers = (env: Env["Bindings"]) => ({
       await logActivity(env.DB, SCHEDULER, { action: "entry.unpublish", collection: res.collection, entryId: res.id, label, detail: "(scheduled)" });
       await emit(env.DB, env, "entry.unpublish", { id: res.id, collection: res.collection, slug: res.slug, label }, "scheduler");
       await indexEntry({ env }, res);
-      const [d] = await db({ env }).select().from(schedule).where(and(eq(schedule.kind, "deploy.run"), eq(schedule.ref, "site")));
-      await setJob(env.DB, "deploy.run", "site", new Date(), [...new Set([...(d && d.status !== "done" ? d.payload ?? [] : []), row.id])]);
+      if ((await loadDeploy(env.DB, env, "live")).method !== "none") {
+        const [d] = await db({ env }).select().from(schedule).where(and(eq(schedule.kind, "deploy.run"), eq(schedule.ref, "site")));
+        if (d?.status !== "running") await setJob(env.DB, "deploy.run", "site", new Date(), [...new Set([...(d && d.status !== "done" ? d.payload ?? [] : []), row.id])]);
+      }
     }
     await db({ env }).update(entries).set({ unpublishAt: null }).where(eq(entries.id, row.id)); // done; the time is spent
   },
   "deploy.run": async (job: Job) => {
+    if ((await loadDeploy(env.DB, env, "live")).method === "none") return;
     const d = await deliver(env, "live");
     if (typeof d === "string") throw new Error(d);
     const r = await publish(env.DB, d.target, job.payload ?? []);
     await logActivity(env.DB, SCHEDULER, { action: "deploy", detail: r.changed ? `${r.changed} change${r.changed === 1 ? "" : "s"} (scheduled)` : "nothing new" });
     if (r.ref && !d.hook) await watchBuild(env.DB, r.ref);
+    if (r.remaining) await setJob(env.DB, "deploy.run", "site", new Date(Date.now() + 5_000), job.payload ?? []);
   },
   // A channel set to deploy by itself: sends what is pending. Images go in batches, so it queues itself again until nothing is left.
   "deploy.auto": async (job: Job) => {
@@ -1747,6 +1794,12 @@ app.get("/schedule/published", async (c) => {
 
 // Sign-in and OAuth routes come first (reachable signed out); everything else under /api needs a session or an access token.
 const root = new Hono<Env>();
+// CSRF protection for cookie-authenticated mutations on /api/* (requests with Bearer tokens are exempt: browsers never attach them automatically).
+const cookieCsrf = csrf();
+root.use("/api/*", async (c, next) => {
+  if (c.req.header("authorization")?.match(/^Bearer /i) || !c.req.header("cookie") || c.req.path === "/api/v1" || c.req.path.startsWith("/api/v1/")) return next();
+  return cookieCsrf(c, next);
+});
 root.route("/", authRoutes);
 // Scripts on the server (not signed-in people) call these with the TICK_TOKEN: the scheduler's tick every minute, and the backup script's report.
 const automationDenied = (c: { env: Env["Bindings"]; req: { header(n: string): string | undefined }; json(b: unknown, s: 404 | 401): Response }) => {
@@ -1802,6 +1855,7 @@ root.use("/api/*", requireAuth);
 root.route("/", accountRoutes);
 root.route("/", app);
 root.all("/mcp", (c, next) => (c.req.method === "POST" ? next() : c.body(null, 405, { allow: "POST" })),
+  (c, next) => (c.req.header("authorization")?.match(/^Bearer /i) ? next() : c.json({ error: "Bearer token required." }, 401)),
   async (c, next) => ((await loadAppsEnabled(c.env.DB)) ? next() : c.json({ error: "Connected apps are turned off on this site." }, 503)), requireAuth, mcpHandler(root));
 export default {
   fetch: (req: Request, env: Env["Bindings"], ctx: ExecutionContext) => root.fetch(req, env, ctx),

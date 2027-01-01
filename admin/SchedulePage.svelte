@@ -25,13 +25,16 @@
     for (const [u, n] of [["day", 86400], ["hour", 3600], ["minute", 60]] as const) if (Math.abs(s) >= n) return f.format(Math.round(s / n), u);
     return f.format(0, "second");
   };
+  const readLs = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const writeLs = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch {} };
+  const readCols = () => { try { const v = JSON.parse(readLs("cosy:schedule-collections") ?? "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; } catch { return []; } };
   // The same jobs as a month: upcoming ones and what was done lately, on their days.
-  let stored = $state<"list" | "calendar">(localStorage.getItem("cosy:schedule-view") === "calendar" ? "calendar" : "list"), month = $state(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  let stored = $state<"list" | "calendar">(readLs("cosy:schedule-view") === "calendar" ? "calendar" : "list"), month = $state(new Date(new Date().getFullYear(), new Date().getMonth(), 1));
   const view = $derived(start === "calendar" || start === "list" ? start : stored);
-  const show = (v: "list" | "calendar") => { stored = v; localStorage.setItem("cosy:schedule-view", v); location.hash = `#/schedule/${v}`; };
+  const show = (v: "list" | "calendar") => { stored = v; writeLs("cosy:schedule-view", v); location.hash = `#/schedule/${v}`; };
   // Collections whose publish dates (when an entry first went live) are marked on the calendar too: a choice, kept in this browser.
-  let shown = $state<string[]>(JSON.parse(localStorage.getItem("cosy:schedule-collections") ?? "[]")), picking = $state(false), published = $state<{ id: string; collection: string; label: string; at: string }[]>([]), menu = $state<HTMLElement>();
-  const toggle = (k: string) => { shown = shown.includes(k) ? shown.filter((x) => x !== k) : [...shown, k]; localStorage.setItem("cosy:schedule-collections", JSON.stringify(shown)); };
+  let shown = $state<string[]>(readCols()), picking = $state(false), published = $state<{ id: string; collection: string; label: string; at: string }[]>([]), menu = $state<HTMLElement>();
+  const toggle = (k: string) => { shown = shown.includes(k) ? shown.filter((x) => x !== k) : [...shown, k]; writeLs("cosy:schedule-collections", JSON.stringify(shown)); };
   const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
   type Mark = { at: string; label: string; what: string; href: string; failed?: boolean; done?: boolean; live?: boolean };
   const marks = $derived<Mark[]>([

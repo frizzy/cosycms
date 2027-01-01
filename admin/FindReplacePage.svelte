@@ -13,16 +13,16 @@
     e?.preventDefault();
     if (!find) return;
     busy = true; error = ""; skipped = [];
-    try { res = await api.replacePreview(body()); picked = res.entries.map((x) => x.id); searched = find; } catch (x) { error = (x as Error).message; }
+    try { res = await api.replacePreview(body()); picked = res.entries.map((x) => x.id); searched = JSON.stringify(body()); } catch (x) { error = (x as Error).message; }
     busy = false;
   }
-  const stale = $derived(!!res && searched !== find);
+  const stale = $derived(!!res && searched !== JSON.stringify(body()));
   async function apply() {
-    const n = picked.length;
-    if (!n || !(await ask({ title: `Replace “${searched}” with “${replace}” in ${n} ${n === 1 ? "entry" : "entries"}?`, message: "This changes the drafts. Published pages keep the old text until you publish them. Each change is saved in Activity and can be undone.", confirm: "Replace", danger: true }))) return;
+    const n = picked.length, snap = JSON.parse(searched) as ReturnType<typeof body>;
+    if (!n || !(await ask({ title: `Replace “${snap.find}” with “${snap.replace}” in ${n} ${n === 1 ? "entry" : "entries"}?`, message: "This changes the drafts. Published pages keep the old text until you publish them. Each change is saved in Activity and can be undone.", confirm: "Replace", danger: true }))) return;
     busy = true; error = "";
     try {
-      const r = await api.replaceApply({ ...body(), find: searched, ids: picked });
+      const r = await api.replaceApply({ ...snap, ids: picked });
       skipped = r.skipped; res = undefined; refreshCounts();
       toast(`Changed ${r.changed} ${r.changed === 1 ? "entry" : "entries"}`, "ok", r.undo.length ? { label: "Undo", run: async () => { for (const id of r.undo) await api.undo(id); refreshCounts(); toast("Put back"); } } : undefined);
     } catch (x) { error = (x as Error).message; }

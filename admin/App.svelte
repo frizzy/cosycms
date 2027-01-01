@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type DeployStatus } from "./api";
-  import { store, refreshCollections, refreshCounts, refreshUnread, poll, alertsOn, refreshPeople, refreshSetup, isDeployBusy, deployLabel, deployTargetText } from "./store.svelte";
+  import { store, resetSession, refreshCollections, refreshCounts, refreshUnread, poll, alertsOn, refreshPeople, refreshSetup, isDeployBusy, deployLabel, deployTargetText } from "./store.svelte";
   import EntryList from "./EntryList.svelte";
   import EntryEditor from "./EntryEditor.svelte";
   import CollectionBuilder from "./CollectionBuilder.svelte";
@@ -75,26 +75,27 @@
       if (store.me) { refreshCounts(); refreshUnread(); refreshSetup(); }
     };
     addEventListener("hashchange", on);
-    api.me().then((me) => (store.me = me));
+    api.me().then((me) => (store.me = me), () => (store.me = null));
     return () => removeEventListener("hashchange", on);
   });
-  $effect(() => { if (store.me) { refreshCollections(); refreshCounts(); refreshUnread(); refreshPeople(); refreshSetup(); } });
+  const meId = $derived(store.me?.id ?? null);
+  $effect(() => { if (meId) { refreshCollections(); refreshCounts(); refreshUnread(); refreshPeople(); refreshSetup(); } });
   // Builds finish and jobs fail while nobody is looking. The server says when something changed (an event stream, src/hub.ts) and we look again;
   // polling stays as the fallback, and a slow safety net while the stream is up. Hidden tabs only listen when desktop alerts are on.
   $effect(() => {
-    if (!store.me) return;
-    let es: EventSource | undefined, up = false, n = 0, fails = 0;
-    const want = () => !document.hidden || alertsOn();
+    if (!meId) return;
+    let es: EventSource | undefined, retry: ReturnType<typeof setTimeout> | undefined, up = false, n = 0, fails = 0, closed = false;
+    const want = () => !closed && (!document.hidden || alertsOn());
     const open = () => {
-      if (es || typeof EventSource === "undefined") return;
+      if (closed || es || typeof EventSource === "undefined") return;
       es = new EventSource("/api/live");
-      es.onopen = () => { up = true; fails = 0; }; es.onerror = () => { up = false; if (es?.readyState === EventSource.CLOSED) { es = undefined; if (++fails < 3) setTimeout(sync, 5000 * fails); } }; // an error answer (a deploy, a 404 without a hub) closes it for good: try again a few times, polling carries on
+      es.onopen = () => { up = true; fails = 0; }; es.onerror = () => { up = false; if (es?.readyState === EventSource.CLOSED) { es = undefined; if (!closed && ++fails < 3) retry = setTimeout(sync, 5000 * fails); } }; // an error answer (a deploy, a 404 without a hub) closes it for good: try again a few times, polling carries on
       es.addEventListener("changed", () => { if (want()) poll(); });
     };
-    const sync = () => { if (want()) { open(); poll(); } else { es?.close(); es = undefined; up = false; } };
+    const sync = () => { if (closed) return; if (want()) { open(); poll(); } else { es?.close(); es = undefined; up = false; } };
     const tick = () => { if (want() && (!up || ++n % 3 === 0)) poll(); };
     const t = setInterval(tick, 20_000); document.addEventListener("visibilitychange", sync); sync();
-    return () => { clearInterval(t); document.removeEventListener("visibilitychange", sync); es?.close(); };
+    return () => { closed = true; clearInterval(t); clearTimeout(retry); document.removeEventListener("visibilitychange", sync); es?.close(); };
   });
   // Whether social sign-in is set up: until it is, the Sign-in section of Settings carries a red dot.
   $effect(() => {
@@ -108,7 +109,7 @@
     const before = store.collections; store.collections = list;
     try { await api.orderCollections(list.map((x) => x.key)); } catch (e) { store.collections = before; toast((e as Error).message, "error"); }
   }
-  async function signOut() { await api.logout(); store.collections = []; store.loaded = false; store.me = null; }
+  async function signOut() { try { await api.logout(); } finally { resetSession(); } }
   const [a, b] = $derived(hash.replace(/^#\/?/, "").split("/"));
   const col = $derived(store.collections.find((c) => c.key === a));
 
@@ -204,7 +205,6 @@
   <main class:wide={(!!col && !b) || a === "blocks" || a === "templates"}>
     {#if !store.loaded}
       <div class="stack" aria-busy="true" aria-label="Loading"><div class="skel" style="height:40px"></div><div class="skel" style="height:180px"></div></div>
-<Toasts />
     {:else if store.error}
       <p class="error">{store.error}</p>
     {:else if !owner && (a === "blocks" || a === "templates" || a === "collections")}

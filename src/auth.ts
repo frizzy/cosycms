@@ -3,13 +3,13 @@ import { cors } from "hono/cors";
 import { csrf } from "hono/csrf";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { drizzle } from "drizzle-orm/d1";
-import { and, count, eq, gt, lt } from "drizzle-orm";
+import { and, count, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import { z } from "zod";
 import { clients, tokens, users } from "./schema.ts";
 import { bump, clientOf, tooMany, wait } from "./ratelimit.ts";
 import { hashPassword, verifyPassword } from "./passwords.ts";
 import { seal, unseal } from "./seal.ts";
-import { hashRecovery, newRecoveryCodes, newSecret, normalizeCode, otpauthUrl, verifyTotp } from "./totp.ts";
+import { hashRecovery, newRecoveryCodes, newSecret, normalizeCode, otpauthUrl, verifyTotpStep } from "./totp.ts";
 import { loadAppsEnabled } from "./settings.ts";
 import { authorizeUrl, configured, isProvider, verifiedEmail, type ProviderEnv } from "./providers.ts";
 import { logActivity, type Event } from "./activity.ts";
@@ -77,6 +77,50 @@ const COOKIE_BASE = { httpOnly: true, sameSite: "Lax" as const };
 
 async function startSession(c: Context<AuthEnv>, userId: string) {
   setCookie(c, COOKIE, await issue(c.env, "session", { userId }), { ...COOKIE_BASE, secure: secure(c), path: "/", maxAge: TTL.session / 1000 });
+}
+
+/** Only the browser session cookie (never an OAuth bearer token), for flows that belong strictly to a signed-in person. */
+async function sessionUser(c: Context<AuthEnv>) {
+  const row = await peek(c.env, "session", getCookie(c, COOKIE) ?? "");
+  const u = await userOf(c.env, row?.userId);
+  return u && { ...u, app: false, via: undefined, canPublish: true };
+}
+
+/** Revoke active sessions, OAuth tokens and MFA challenges for a user. */
+async function revokeUserTokens(env: AuthEnv["Bindings"], userId: string) {
+  await db(env).delete(tokens).where(and(eq(tokens.userId, userId), inArray(tokens.kind, ["session", "access", "refresh", "mfa"])));
+}
+
+/** Verify a TOTP code and atomically advance totpLastStep so the same step can't be replayed within the drift window. */
+async function consumeTotp(env: AuthEnv["Bindings"], u: { id: string; totpSecret: string }, code: string): Promise<boolean> {
+  if (!env.SETTINGS_KEY) return false;
+  let step: number | null;
+  try { step = await verifyTotpStep(await unseal(u.totpSecret, env.SETTINGS_KEY, totpName(u.id)), code); }
+  catch { return false; }
+  if (step === null) return false;
+  const r = await db(env).update(users).set({ totpLastStep: step })
+    .where(and(eq(users.id, u.id), or(isNull(users.totpLastStep), lt(users.totpLastStep, step))))
+    .returning({ id: users.id });
+  return r.length > 0;
+}
+
+/** Atomically spend one recovery code via optimistic compare-and-swap on totpRecovery. */
+async function consumeRecovery(env: AuthEnv["Bindings"], userId: string, code: string): Promise<boolean> {
+  const hash = await hashRecovery(code);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const [cur] = await db(env).select({ totpRecovery: users.totpRecovery }).from(users).where(eq(users.id, userId));
+    if (!cur?.totpRecovery) return false;
+    const stored = JSON.parse(cur.totpRecovery) as string[];
+    const i = stored.indexOf(hash);
+    if (i < 0) return false;
+    stored.splice(i, 1);
+    const next = stored.length ? JSON.stringify(stored) : null;
+    const r = await db(env).update(users).set({ totpRecovery: next })
+      .where(and(eq(users.id, userId), eq(users.totpRecovery, cur.totpRecovery)))
+      .returning({ id: users.id });
+    if (r.length > 0) return true;
+  }
+  return false;
 }
 
 /** Who this request is: a session cookie or an access token, mapped to a current user. */
@@ -216,32 +260,33 @@ authRoutes.post("/api/login", async (c) => {
   return c.body(null, 204);
 });
 
+const throttleUser = async (c: { env: AuthEnv["Bindings"] }, name: string, limit: number, windowSec = 600) => { const w = await bump(c.env.DB, name, limit, windowSec); return w ? tooMany(w) : null; };
+
 // The second step of a sign-in with two-factor on: the password (or provider) step already happened and left a
 // challenge cookie; the code from the app — or a recovery code — spends it for a session.
 authRoutes.post("/api/auth/2fa/verify", async (c) => {
   const slow = await throttle(c, "2fa-verify", 20); if (slow) return slow;
-  const body = z.object({ code: z.string().min(3).max(32) }).safeParse(await c.req.json().catch(() => ({})));
+  const body = z.object({ code: z.string().min(3).max(32) }).safeParse(await c.req.json().catch(() => null));
   const challenge = getCookie(c, COOKIE_MFA);
   const row = challenge ? await peek(c.env, "mfa", challenge) : undefined;
   const [u] = row?.userId ? await db(c.env).select().from(users).where(eq(users.id, row.userId)) : [];
   if (!row || !u?.totpEnabled || !u.totpSecret || !body.success) return c.json({ error: "That sign-in expired or was cancelled. Sign in again." }, 401);
   if (!c.env.SETTINGS_KEY) return c.json({ error: "The server's SETTINGS_KEY is missing, so two-factor can't be checked. An owner needs to set it (wrangler secret put SETTINGS_KEY)." }, 503);
-  const code = normalizeCode(body.data.code);
-  let ok = false;
-  try { ok = await verifyTotp(await unseal(u.totpSecret, c.env.SETTINGS_KEY, `totp:${u.id}`), code); } catch { ok = false; }
-  if (!ok && u.totpRecovery) {
-    // A recovery code stands in for the app; each one is spent the moment it works.
-    const stored = JSON.parse(u.totpRecovery) as string[];
-    const i = stored.indexOf(await hashRecovery(code));
-    if (i >= 0) {
-      stored.splice(i, 1);
-      await db(c.env).update(users).set({ totpRecovery: stored.length ? JSON.stringify(stored) : null }).where(eq(users.id, u.id));
-      ok = true;
-    }
+  const chalSlow = await throttleUser(c, `2fa-chal:${row.hash}`, 5, 300);
+  if (chalSlow) {
+    await db(c.env).delete(tokens).where(eq(tokens.hash, row.hash));
+    deleteCookie(c, COOKIE_MFA, { path: "/" });
+    return chalSlow;
   }
+  const userSlow = await throttleUser(c, `2fa-user:${u.id}`, 10, 600);
+  if (userSlow) return userSlow;
+  const code = normalizeCode(body.data.code);
+  let ok = await consumeTotp(c.env, { id: u.id, totpSecret: u.totpSecret }, code);
+  if (!ok) ok = await consumeRecovery(c.env, u.id, code);
   if (!ok) return c.json({ error: "That code isn't right. Use the code your app shows now, or a recovery code." }, 401);
-  await db(c.env).delete(tokens).where(eq(tokens.hash, row.hash));
+  const [spent] = await db(c.env).delete(tokens).where(and(eq(tokens.hash, row.hash), eq(tokens.kind, "mfa"))).returning();
   deleteCookie(c, COOKIE_MFA, { path: "/" });
+  if (!spent || spent.expiresAt <= new Date()) return c.json({ error: "That sign-in expired or was cancelled. Sign in again." }, 401);
   await startSession(c, u.id);
   return c.body(null, 204);
 });
@@ -269,8 +314,14 @@ authRoutes.post("/api/invite/:secret", async (c) => {
   if (!pw.success) return c.json({ error: pw.error.issues[0].message }, 400);
   const row = await take(c.env, "invite", c.req.param("secret"));
   if (!row?.userId) return c.json({ error: "This invite link has expired or was already used." }, 404);
-  await db(c.env).update(users).set({ passwordHash: await hashPassword(pw.data) }).where(eq(users.id, row.userId));
-  await startSession(c, row.userId);
+  const [u] = await db(c.env).update(users).set({ passwordHash: await hashPassword(pw.data) }).where(eq(users.id, row.userId)).returning();
+  if (!u) return c.json({ error: "This invite link has expired or was already used." }, 404);
+  await revokeUserTokens(c.env, u.id);
+  if (u.totpEnabled) {
+    setCookie(c, COOKIE_MFA, await issue(c.env, "mfa", { userId: u.id }), { ...COOKIE_BASE, secure: secure(c), path: "/", maxAge: TTL.mfa / 1000 });
+    return c.json({ mfa: true });
+  }
+  await startSession(c, u.id);
   return c.body(null, 204);
 });
 
@@ -359,14 +410,14 @@ authRoutes.get("/oauth/authorize", async (c) => {
   const r = await check(c.env, p);
   if (!r.client) return problem(r.error!);
   if (!(await loadAppsEnabled(c.env.DB))) return problem("Connected apps are turned off on this site. An owner can turn them on in Settings > Connected apps.", 403);
-  const user = await whoAmI(c);
+  const user = await sessionUser(c);
   if (!user) { const u = new URL(c.req.url); return c.redirect(`/login?next=${encodeURIComponent(u.pathname + u.search)}`); }
   return consent(p, r.client.name, user.email);
 });
 
 // csrf() rejects a cross-site form post outright; the session cookie is SameSite=Lax as a second layer.
 authRoutes.post("/oauth/authorize", csrf(), async (c) => {
-  const user = await whoAmI(c);
+  const user = await sessionUser(c);
   if (!user) return problem("You're signed out. Start again from the app.", 401);
   const form = await c.req.parseBody();
   const p = Object.fromEntries(PARAMS.map((k) => [k, typeof form[k] === "string" ? (form[k] as string) : ""])) as Params;
@@ -518,69 +569,69 @@ accountRoutes.post("/auth/2fa/setup", personOnly, async (c) => {
 
 // Finishing: the code from the app proves the secret works; ten recovery codes come out once.
 accountRoutes.post("/auth/2fa/enable", personOnly, async (c) => {
-  const slow = await throttle(c, `2fa-enable:${c.get("user").id}`, 10); if (slow) return slow;
+  const slow = await throttleUser(c, `2fa-enable:${c.get("user").id}`, 10); if (slow) return slow;
   const u = await myUser(c);
   const body = z.object({ code: z.string().min(3).max(32) }).safeParse(await c.req.json().catch(() => ({})));
   if (!u?.totpSecret) return c.json({ error: "Start the setup first." }, 409);
   if (u.totpEnabled) return c.json({ error: "Two-factor is already on." }, 409);
   if (!body.success) return c.json({ error: "Enter the six-digit code your app shows." }, 400);
   if (!c.env.SETTINGS_KEY) return c.json({ error: "The server's SETTINGS_KEY is missing, so the saved secret can't be read. An owner needs to set it (wrangler secret put SETTINGS_KEY)." }, 503);
-  let ok = false;
-  try { ok = await verifyTotp(await unseal(u.totpSecret, c.env.SETTINGS_KEY, totpName(u.id)), normalizeCode(body.data.code)); }
+  let step: number | null;
+  try { step = await verifyTotpStep(await unseal(u.totpSecret, c.env.SETTINGS_KEY, totpName(u.id)), normalizeCode(body.data.code)); }
   catch (e) { return c.json({ error: `The saved secret can't be read: ${(e as Error).message}` }, 503); }
-  if (!ok) return c.json({ error: "That code isn't right. Use the code your app shows now." }, 400);
+  if (step === null) return c.json({ error: "That code isn't right. Use the code your app shows now." }, 400);
   const codes = newRecoveryCodes();
-  await db(c.env).update(users).set({ totpEnabled: true, totpRecovery: JSON.stringify(await Promise.all(codes.map(hashRecovery))) }).where(eq(users.id, u.id));
+  await db(c.env).update(users).set({ totpEnabled: true, totpLastStep: step, totpRecovery: JSON.stringify(await Promise.all(codes.map(hashRecovery))) }).where(eq(users.id, u.id));
   await log(c, { action: "2fa.enable" });
   return c.json({ codes });
 });
 
-// Turning it off (or asking for fresh recovery codes) needs proof it's you: your password, if you have one,
-// or a current code. Someone who lost their phone and their password needs an owner to clear it for them (Settings > People).
-const PROVE = z.object({ password: z.string().optional(), code: z.string().min(3).max(32).optional() });
+// Turning it off (or asking for fresh recovery codes) needs a current code from the app or a recovery code — never a password alone.
+// If the person also has a password and sends it, it is checked too. Someone who lost their phone needs an owner to clear it (Settings > People).
+const PROVE = z.object({ password: z.string().max(200).optional(), code: z.string().min(3).max(32).optional() });
 async function proved(c: Context<AuthEnv>, u: { id: string; passwordHash: string | null; totpSecret: string | null; totpRecovery: string | null }, p: { password?: string; code?: string }) {
-  if (p.password && u.passwordHash && (await verifyPassword(p.password, u.passwordHash))) return true;
   if (!p.code) return false;
+  if (p.password && u.passwordHash && !(await verifyPassword(p.password, u.passwordHash))) return false;
   const code = normalizeCode(p.code);
-  if (u.totpSecret && c.env.SETTINGS_KEY) {
-    try { if (await verifyTotp(await unseal(u.totpSecret, c.env.SETTINGS_KEY, totpName(u.id)), code)) return true; } catch { /* fall through to the recovery codes */ }
-  }
-  // A recovery code counts as proof too; it isn't spent here, since turning two-factor off retires it anyway.
-  return !!u.totpRecovery && (JSON.parse(u.totpRecovery) as string[]).includes(await hashRecovery(code));
+  if (u.totpSecret && c.env.SETTINGS_KEY && (await consumeTotp(c.env, { id: u.id, totpSecret: u.totpSecret }, code))) return true;
+  return consumeRecovery(c.env, u.id, code);
 }
 
 accountRoutes.post("/auth/2fa/disable", personOnly, async (c) => {
-  const slow = await throttle(c, `2fa-disable:${c.get("user").id}`, 10); if (slow) return slow;
+  const slow = await throttleUser(c, `2fa-disable:${c.get("user").id}`, 10); if (slow) return slow;
   const u = await myUser(c);
   const body = PROVE.safeParse(await c.req.json().catch(() => ({})));
   if (!u?.totpEnabled) return c.json({ error: "Two-factor is already off." }, 409);
-  if (!body.success || (!body.data.password && !body.data.code)) return c.json({ error: "Enter your password, or a code from your app." }, 400);
-  if (!(await proved(c, u, body.data))) return c.json({ error: "That password or code isn't right." }, 403);
-  await db(c.env).update(users).set({ totpSecret: null, totpEnabled: false, totpRecovery: null }).where(eq(users.id, u.id));
+  if (!body.success || !body.data.code) return c.json({ error: "Enter a code from your app, or a recovery code." }, 400);
+  if (!(await proved(c, u, body.data))) return c.json({ error: "That code isn't right." }, 403);
+  await db(c.env).update(users).set({ totpSecret: null, totpEnabled: false, totpRecovery: null, totpLastStep: null }).where(eq(users.id, u.id));
+  await db(c.env).delete(tokens).where(and(eq(tokens.userId, u.id), eq(tokens.kind, "mfa")));
   await log(c, { action: "2fa.disable" });
   return c.body(null, 204);
 });
 
 // Fresh recovery codes replace the old set; the old ones stop working at the switch.
 accountRoutes.post("/auth/2fa/recovery", personOnly, async (c) => {
-  const slow = await throttle(c, `2fa-recovery:${c.get("user").id}`, 10); if (slow) return slow;
+  const slow = await throttleUser(c, `2fa-recovery:${c.get("user").id}`, 10); if (slow) return slow;
   const u = await myUser(c);
   const body = PROVE.safeParse(await c.req.json().catch(() => ({})));
   if (!u?.totpEnabled) return c.json({ error: "Turn two-factor on first." }, 409);
-  if (!body.success || (!body.data.password && !body.data.code)) return c.json({ error: "Enter your password, or a code from your app." }, 400);
-  if (!(await proved(c, u, body.data))) return c.json({ error: "That password or code isn't right." }, 403);
+  if (!body.success || !body.data.code) return c.json({ error: "Enter a code from your app, or a recovery code." }, 400);
+  if (!(await proved(c, u, body.data))) return c.json({ error: "That code isn't right." }, 403);
   const codes = newRecoveryCodes();
   await db(c.env).update(users).set({ totpRecovery: JSON.stringify(await Promise.all(codes.map(hashRecovery))) }).where(eq(users.id, u.id));
   await log(c, { action: "2fa.recovery" });
   return c.json({ codes });
 });
 
-// Lost the phone and the password? An owner clears a person's two-factor setup; the password (or an invite link) still gets them in.
+// Lost the phone and the password? An owner clears another person's two-factor setup; never their own (use Settings > Security).
 accountRoutes.post("/people/:id/two-factor/reset", ownerOnly, personOnly, async (c) => {
   const id = c.req.param("id");
+  if (id === c.get("user").id) return c.json({ error: "Use Settings > Security to turn off your own two-factor sign-in." }, 400);
   const u = await userOf(c.env, id);
   if (!u) return c.json({ error: "No such person." }, 404);
-  await db(c.env).update(users).set({ totpSecret: null, totpEnabled: false, totpRecovery: null }).where(eq(users.id, id));
+  await db(c.env).update(users).set({ totpSecret: null, totpEnabled: false, totpRecovery: null, totpLastStep: null }).where(eq(users.id, id));
+  await revokeUserTokens(c.env, id);
   await log(c, { action: "2fa.reset", label: u.email });
   return c.body(null, 204);
 });

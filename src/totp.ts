@@ -54,14 +54,30 @@ export async function totpAt(secret: string, at: number, digits = 6): Promise<st
 /** Spaces and dashes are accepted (codes get typed that way); letter case doesn't matter. */
 export const normalizeCode = (s: string) => s.replace(/[\s-]/g, "").toUpperCase();
 
+/** Constant-time string compare for equal-length codes. */
+function sameCode(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return d === 0;
+}
+
+/** Returns the matched 30-second step when the code matches this step or one either side, or null. */
+export async function verifyTotpStep(secret: string, code: string, now = Date.now(), window = 1): Promise<number | null> {
+  const clean = normalizeCode(code);
+  if (!/^\d{6}$/.test(clean)) return null;
+  const base = Math.floor(now / 30_000);
+  let matched: number | null = null;
+  for (let offset = -window; offset <= window; offset++) {
+    const step = base + offset;
+    if (sameCode(await totpAt(secret, step * 30_000), clean)) matched = step;
+  }
+  return matched;
+}
+
 /** True when the code matches this step or one either side: clocks drift, and apps don't all refresh together. */
 export async function verifyTotp(secret: string, code: string, now = Date.now(), window = 1): Promise<boolean> {
-  const clean = normalizeCode(code);
-  if (!/^\d{6}$/.test(clean)) return false;
-  for (let step = -window; step <= window; step++) {
-    if (await totpAt(secret, now + step * 30_000) === clean) return true;
-  }
-  return false;
+  return (await verifyTotpStep(secret, code, now, window)) !== null;
 }
 
 /** One-time recovery codes, five characters plus five, for when the app isn't around. */

@@ -21,7 +21,7 @@
   {#if !rows.length}<p class="notice">No broken links.</p>
   {:else}
     <ul class="lc">
-      {#each rows as r (r.id + r.target)}
+      {#each rows as r (`${r.id}:${r.target}:${r.where}:${r.kind}`)}
         <li>
           <a href="#/{r.collection}/{r.id}">{r.label}</a>
           <span class="muted">{r.kind === "missing" ? "links to an entry that was deleted" : r.kind === "untranslated" ? `(${langName(r.locale)}) links to “${r.targetLabel}”, which has no ${langName(r.locale)} version yet, so the ${langName(store.locales?.default ?? "")} one is used` : `links to “${r.targetLabel}”, which isn't published`}{r.where === "live" ? " · on the live site" : " · in the draft"}</span>

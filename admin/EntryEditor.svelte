@@ -178,7 +178,7 @@
     error = ""; working = mode === "all" ? "Translating…" : "Updating the translation…";
     try {
       const e = await api.aiTranslate(id, mode);
-      adopt(e); rev++; translations = await api.translations(id);
+      adopt(e); rev++; await tick(); rebase(); translations = await api.translations(id);
       toast(e.updated.length ? `${mode === "all" ? "Translated" : "Updated"} ${e.updated.length} field${e.updated.length === 1 ? "" : "s"}` : "Nothing needed changing");
     } catch (e) { error = (e as Error).message; }
     working = "";
@@ -215,25 +215,30 @@
   async function persist(keepCase: Record<string, string[]> = kept): Promise<string | null> {
     error = "";
     if (slugStatus === "taken") { error = `That slug is already used by another entry in this collection${locale ? ` in ${langName(locale)}` : ""}.`; return null; }
-    const clean = cleanData();
+    const clean = cleanData(), sentSlug = slug, sentUp = publishAt, sentDown = unpublishAt;
     saving = true;
     try {
-      const body = { collection, slug, data: clean, ...(!id && store.locales ? { locale } : {}), ...(Object.keys(keepCase).length ? { keepCase } : {}), ...(c.dates ? { publishAt: publishAt || null, unpublishAt: unpublishAt || null } : {}) };
+      const body = { collection, slug: sentSlug, data: clean, ...(!id && store.locales ? { locale } : {}), ...(Object.keys(keepCase).length ? { keepCase } : {}), ...(c.dates ? { publishAt: sentUp || null, unpublishAt: sentDown || null } : {}) };
       let target = id, saved: Record<string, unknown> = {};
       if (id) { const e = await api.update(id, body); seenAt = e.updatedAt; liveSlug = e.liveSlug; saved = e.data; kept = e.keepCase ?? {}; ({ published, pending, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt, previewUntil } = e); }
       else { const e = await api.create(body); target = createdId = e.id; sched = e.schedule; saved = e.data; kept = e.keepCase ?? {}; }
       // Capitalisation is applied by the server; take its result, and remember which fields it touched.
       const fixed = c.fields.filter((f) => "casing" in f && f.casing && JSON.stringify(saved[f.key] ?? null) !== JSON.stringify(clean[f.key] ?? null));
       tidied = fixed.map((f) => f.label || f.key);
-      for (const f of fixed) { clean[f.key] = saved[f.key]; data[f.key] = saved[f.key]; }
+      for (const f of fixed) { clean[f.key] = saved[f.key]; if (data[f.key] === undefined || JSON.stringify(data[f.key]) === JSON.stringify(body.data[f.key])) data[f.key] = saved[f.key]; }
       const filled = c.fields.filter((f) => (f.type === "text" || f.type === "textarea") && !String(clean[f.key] ?? "").trim() && String(saved[f.key] ?? "").trim()); // template actions that fill an empty field by themselves
-      for (const f of filled) { clean[f.key] = saved[f.key]; data[f.key] = saved[f.key]; }
+      for (const f of filled) { clean[f.key] = saved[f.key]; if (!String(data[f.key] ?? "").trim()) data[f.key] = saved[f.key]; }
+      for (const f of c.fields) if (f.type === "datetime" && f.autoSet && saved[f.key]) { clean[f.key] = saved[f.key]; data[f.key] = saved[f.key]; }
       if (filled.length) toast(`Filled in ${filled.map((f) => f.label || f.key).join(", ")}`);
       if (fixed.some((f) => f.type === "richtext")) rev++;
       refreshCounts();
-      savedSlug = slug; if (source) locked = true;
-      rebase(); store.dirty = false; dropDraft(); found = null; // clean first so the leave-guard stays quiet
-      snap = { slug, publishAt: publishAt ?? null, unpublishAt: unpublishAt ?? null, data: copy(clean) };
+      savedSlug = sentSlug; if (source) locked = true;
+      // Compute baseline from the snapshot that was actually sent+normalized, so edits typed mid-save stay dirty and keep their local draft.
+      baseline = fpOf(sentSlug, publishAt ?? sentUp, unpublishAt ?? sentDown, clean);
+      const stillClean = fingerprint() === baseline;
+      store.dirty = !stillClean;
+      if (stillClean) { dropDraft(); found = null; }
+      snap = { slug: sentSlug, publishAt: (publishAt ?? sentUp) ?? null, unpublishAt: (unpublishAt ?? sentDown) ?? null, data: copy(clean) };
       saving = false;
       return target ?? null;
     } catch (e) { error = (e as Error).message; }
@@ -279,6 +284,7 @@
   // After a save, say what happened and what changed, then let the person go back to the list.
   async function save(ev: SubmitEvent) {
     ev.preventDefault();
+    if (saving || view) return;
     const before = snap, keep = await casingReview();
     if (!keep || !(await persist(keep))) return;
     const scheduled = sched && !sched.failed;

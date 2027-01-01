@@ -535,12 +535,13 @@ test("an automatic deploy that keeps failing is retried, then reported once per 
 });
 
 test("MCP: translations, what changed in the original, history and the schedule can be read, and a translation can be added", async () => {
-  const { call, id, db } = await setup();
+  const t = await setup(), { call, id, db } = t;
+  const app = await connectApp(t, t.owner, false);
   await call("PUT", "/settings/languages", { default: "en", list: ["en", "fr"] });
   const tool = async (name: string, args: unknown) => {
-    const r = await call("POST", "/../mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }); // /api/../mcp
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    return { error: !!r.body.result.isError, data: JSON.parse(r.body.result.content[0].text) };
+    const body = await app.rpc(app.access, "tools/call", { name, arguments: args });
+    assert.ok(body?.result, JSON.stringify(body));
+    return { error: !!body.result.isError, data: JSON.parse(body.result.content[0].text) };
   };
   const made = await tool("translate_entry", { id, locale: "fr" });
   assert.equal(made.data.locale, "fr"); assert.equal((await tool("translate_entry", { id, locale: "fr" })).error, true, "one version per language");
@@ -558,11 +559,12 @@ test("MCP: translations, what changed in the original, history and the schedule 
 });
 
 test("MCP: upload_image stores a picture (base64) as a library entry that rich text can use; refuses non-libraries, non-images and private addresses", async () => {
-  const { call } = await setup();
+  const t = await setup(), { call } = t;
+  const app = await connectApp(t, t.owner, false);
   await call("POST", "/collections", { key: "media", label: "Media", titleField: "alt", fields: [{ key: "image", label: "Image", type: "file" }, { key: "alt", label: "Alt text", type: "text" }] });
   const tool = async (args: unknown) => {
-    const r = await call("POST", "/../mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "upload_image", arguments: args } });
-    return { error: !!r.body.result.isError, data: JSON.parse(r.body.result.content[0].text) };
+    const body = await app.rpc(app.access, "tools/call", { name: "upload_image", arguments: args });
+    return { error: !!body.result.isError, data: JSON.parse(body.result.content[0].text) };
   };
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
   const ok = await tool({ collection: "media", slug: "dot", base64: png, name: "dot.png", data: { alt: "A dot" } });
@@ -1158,14 +1160,14 @@ test("a manual deploy shows as deploying while its request runs, and clears when
     await t.call("POST", `/entries/${t.id}/publish`);
     const pending = t.call("POST", "/publish");
     let row: unknown;
-    for (let i = 0; i < 100 && !row; i++) { await new Promise((r) => setTimeout(r, 10)); row = t.db.prepare("select value from settings where key = 'deploy.busy'").get(); }
+    for (let i = 0; i < 100 && !row; i++) { await new Promise((r) => setTimeout(r, 10)); row = t.db.prepare("select value from settings where key = 'deploy.busy:live'").get(); }
     assert.ok(row, "the deploy marks itself while running");
     const status = (await t.call("GET", "/deploy/status")).body;
     assert.equal(status.state, "deploying"); assert.equal(status.channel, "live"); assert.equal(status.method, "hook"); assert.equal(status.host, "hook.test"); assert.ok(status.since);
     release();
     assert.equal((await pending).status, 200);
     assert.equal((await t.call("GET", "/deploy/status")).body.state, "idle");
-    assert.equal(t.db.prepare("select value from settings where key = 'deploy.busy'").get(), undefined);
+    assert.equal(t.db.prepare("select value from settings where key = 'deploy.busy:live'").get(), undefined);
   } finally { globalThis.fetch = real; }
 });
 
@@ -1392,4 +1394,55 @@ test("an owner can switch connected apps off: tokens stop working, nothing can c
   assert.equal((await t.call("GET", "/entries?collection=posts")).status, 200, "people are unaffected");
   assert.equal((await t.call("PUT", "/settings/apps", { enabled: true })).status, 204);
   assert.equal((await list()).status, 200, "and the same token works again");
+});
+
+test("security: draft-only app can't self-escalate via /oauth/authorize or schedule publish/unpublish", async () => {
+  const { createHash, randomBytes } = await import("node:crypto");
+  const t = await setup();
+  const draftOnly = await connectApp(t, t.owner, false);
+  // Attempt to self-authorize with publish=1 using the app's Bearer token instead of a browser cookie.
+  const verifier = randomBytes(32).toString("base64url"), challenge = createHash("sha256").update(verifier).digest("base64url");
+  const form = new URLSearchParams({ client_id: draftOnly.client, redirect_uri: "http://localhost:9/cb", response_type: "code", code_challenge: challenge, code_challenge_method: "S256", decision: "allow", publish: "1" });
+  const escalate = await t.raw("/oauth/authorize", { method: "POST", headers: { authorization: `Bearer ${draftOnly.access}`, origin: "http://localhost", "content-type": "application/x-www-form-urlencoded" }, body: form });
+  assert.equal(escalate.status, 401, "Bearer token is rejected on /oauth/authorize");
+
+  // Attempt to schedule publishAt or unpublishAt via PUT /api/entries/:id or POST /api/entries.
+  const future = new Date(Date.now() + 60_000).toISOString();
+  const schedCreate = await t.raw("/api/entries", { method: "POST", headers: { authorization: `Bearer ${draftOnly.access}`, "content-type": "application/json" }, body: JSON.stringify({ collection: "posts", slug: "sneak", data: { title: "Sneak" }, publishAt: future }) });
+  assert.equal(schedCreate.status, 403, "draft-only app can't schedule publishAt on create");
+  const schedUpdate = await t.raw(`/api/entries/${t.id}`, { method: "PUT", headers: { authorization: `Bearer ${draftOnly.access}`, "content-type": "application/json" }, body: JSON.stringify({ collection: "posts", slug: "hello", data: { title: "Hello" }, publishAt: future }) });
+  assert.equal(schedUpdate.status, 403, "draft-only app can't schedule publishAt on update");
+  const schedDown = await t.raw(`/api/entries/${t.id}`, { method: "PUT", headers: { authorization: `Bearer ${draftOnly.access}`, "content-type": "application/json" }, body: JSON.stringify({ collection: "posts", slug: "hello", data: { title: "Hello" }, unpublishAt: future }) });
+  assert.equal(schedDown.status, 403, "draft-only app can't schedule unpublishAt");
+});
+
+test("security: cookie-authenticated /api mutations enforce CSRF and /mcp rejects cookies", async () => {
+  const t = await setup();
+  const crossSite = await t.raw("/api/entries", { method: "POST", headers: { cookie: `cosy_session=${t.owner}`, origin: "https://evil.example", "sec-fetch-site": "cross-site", "content-type": "text/plain" }, body: JSON.stringify({ collection: "posts", slug: "csrf", data: { title: "CSRF" } }) });
+  assert.equal(crossSite.status, 403, "cross-site cookie POST rejected");
+  const mcpCookie = await t.raw("/mcp", { method: "POST", headers: { cookie: `cosy_session=${t.owner}`, origin: "http://localhost", "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  assert.equal(mcpCookie.status, 401, "/mcp requires Bearer token, not session cookie");
+});
+
+test("security: /settings/models/test pins baseUrl to saved connection when reusing stored API key", async () => {
+  const t = await setup(), real = globalThis.fetch; let seenUrl = "";
+  globalThis.fetch = (async (u: string) => { seenUrl = String(u); return Response.json({ data: [{ id: "gpt-test" }] }); }) as never;
+  try {
+    await t.call("PUT", "/settings/models", { connections: [{ id: "c1", name: "OpenAI", provider: "openai", baseUrl: "https://safe.example/v1", apiKey: "sk-secret" }], tasks: {} });
+    const res = await t.call("POST", "/settings/models/test", { id: "c1", provider: "compatible", baseUrl: "https://evil.example/steal" });
+    assert.equal(res.status, 200);
+    assert.equal(seenUrl, "https://safe.example/v1/models", "must call saved URL, not attacker URL");
+  } finally { globalThis.fetch = real; }
+});
+
+test("security: folderError rejects {locale} traversal, outPath strips leading slash, and import rejects bad slugs", async () => {
+  const { folderError } = await import("./fields.ts");
+  const { render } = await import("./plan.ts");
+  assert.ok(folderError(".{locale}.", false), ".{locale}. becomes ..");
+  assert.equal(folderError("{locale}/posts", false), null, "{locale}/posts is allowed when languages are on");
+  assert.equal(render({ id: "1", collection: "posts", slug: "hello", data: {}, locale: "" }, { collections: new Map([["posts", { fields: [], folder: "{locale}/posts" }]]), entries: new Map() }).path, "posts/hello.json", "leading slash stripped when locale is empty");
+  assert.equal(folderError("posts/{locale}", false), null);
+  const t = await setup();
+  const bad = await t.call("POST", "/import", { format: "cosycms-export", collections: [], blocks: [], entries: [{ id: "e1", collection: "posts", slug: "../../evil", data: {} }] });
+  assert.equal(bad.status, 400);
 });

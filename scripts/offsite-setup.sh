@@ -27,11 +27,12 @@ if ! PATH="$HOME/bin:$PATH" command -v restic >/dev/null; then
 fi
 export PATH="$HOME/bin:$PATH"
 
+shq() { printf '%s' "$1" | sed "s/'/'\\\\''/g"; }
 NEW=0; [ -f "$PW" ] || { openssl rand -base64 32 > "$PW"; NEW=1; }
 {
-  printf "RESTIC_REPOSITORY='%s'\nRESTIC_PASSWORD_FILE='%s'\n" "$REPO" "$PW"
+  printf "RESTIC_REPOSITORY='%s'\nRESTIC_PASSWORD_FILE='%s'\n" "$(shq "$REPO")" "$(shq "$PW")"
   case $REPO in *r2.cloudflarestorage.com*) [ -n "${AWS_DEFAULT_REGION:-}" ] || AWS_DEFAULT_REGION=auto;; esac
-  for v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION B2_ACCOUNT_ID B2_ACCOUNT_KEY; do eval "val=\${$v-}"; [ -z "$val" ] || printf "%s='%s'\n" "$v" "$val"; done
+  for v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION B2_ACCOUNT_ID B2_ACCOUNT_KEY; do eval "val=\${$v-}"; [ -z "$val" ] || printf "%s='%s'\n" "$v" "$(shq "$val")"; done
 } > "$ENVF"
 set -a; . "$ENVF"; set +a
 if restic cat config >/dev/null 2>&1; then echo "using the existing repository"; else restic init; fi

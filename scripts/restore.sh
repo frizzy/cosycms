@@ -7,12 +7,14 @@
 # machine with nothing set up, export what restic needs first (RESTIC_REPOSITORY, RESTIC_PASSWORD and the provider keys, for R2
 # AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and AWS_DEFAULT_REGION=auto) and the same commands work.
 set -eu
+umask 077
 APP=${APP:-$(cd "$(dirname "$0")/.." && pwd)}; cd "$APP"
-URL=${APP_URL:-https://localhost:${PORT:-8787}}
+. "$APP/scripts/backup-lib.sh"
+URL=${APP_URL:-$URL}
+STAMP=$(date +%Y%m%d-%H%M%S)
 
 case "${1:-}" in --offsite|--check)
   MODE=$1; SNAP=${2:-latest}
-  . "$APP/scripts/backup-lib.sh"
   if [ -n "${RESTIC_REPOSITORY:-}" ]; then COSY_DEST=file; else load_destination; fi
   [ "$COSY_DEST" != none ] || { echo "no off-server destination: set one in Settings > Backups, or export RESTIC_REPOSITORY and the keys restic needs" >&2; exit 1; }
   if [ "$COSY_DEST" = file ]; then ensure_restic; else use_destination; fi
@@ -39,18 +41,29 @@ PY
     echo "OK: $SNAP snapshot restored to a scratch folder: $FILES files, $SIZE. Nothing on this server was changed."
     exit 0
   fi
-  docker compose stop -t 20 >/dev/null
-  [ -d data ] && mv data "data.before-restore-$(date +%Y%m%d-%H%M%S)"
-  mv "$SRC/data" data; cp -f "$SRC/.dev.vars" .dev.vars
-  docker compose start >/dev/null
+  compose stop -t 20 >/dev/null
+  [ -d data ] && mv data "data.before-restore-$STAMP"
+  [ -f .dev.vars ] && cp -p .dev.vars ".dev.vars.before-restore-$STAMP"
+  mv "$SRC/data" data; cp -f "$SRC/.dev.vars" .dev.vars; chmod 600 .dev.vars
+  compose start >/dev/null
   echo "restored the off-server snapshot $SNAP"
   exit 0;;
 esac
 [ $# -eq 1 ] && [ -f "$1" ] || { echo "usage: $0 <archive.tar.gz> | --offsite [snapshot] | --check [snapshot]" >&2; exit 2; }
 ARCHIVE=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 tar -tzf "$ARCHIVE" | grep -q '^data/v3/' || { echo "that doesn't look like a cosycms backup" >&2; exit 1; }
-docker compose stop -t 20 >/dev/null
-[ -d data ] && mv data "data.before-restore-$(date +%Y%m%d-%H%M%S)"
-tar -xzf "$ARCHIVE"
-docker compose start >/dev/null
+if tar -tzf "$ARCHIVE" | grep -vqE '^(data(/.*)?|\.dev\.vars)$' || tar -tzf "$ARCHIVE" | grep -qE '(^|/)\.\.(/|$)'; then
+  echo "refusing archive with unexpected paths or '..'" >&2; exit 1
+fi
+TMP=$(mktemp -d "$APP/.restore.XXXXXX"); STOPPED=0
+cleanup() { rc=$?; set +e; [ $STOPPED = 1 ] && compose start >/dev/null 2>&1; rm -rf "$TMP"; exit $rc; }
+trap cleanup EXIT
+tar -xzf "$ARCHIVE" -C "$TMP"
+[ -d "$TMP/data/v3" ] || { echo "extracted archive is missing data/v3" >&2; exit 1; }
+compose stop -t 20 >/dev/null; STOPPED=1
+[ -d data ] && mv data "data.before-restore-$STAMP"
+[ -f .dev.vars ] && cp -p .dev.vars ".dev.vars.before-restore-$STAMP"
+mv "$TMP/data" data
+if [ -f "$TMP/.dev.vars" ]; then cp -f "$TMP/.dev.vars" .dev.vars; chmod 600 .dev.vars; fi
+compose start >/dev/null; STOPPED=0
 echo "restored $ARCHIVE"

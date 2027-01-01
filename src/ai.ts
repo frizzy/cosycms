@@ -1,5 +1,5 @@
 import { addUsage, estimate, reported, whoIsAsking, type Tokens } from "./usage.ts";
-import { baseOf, connectionKey, loadModels, pick, type Using } from "./models.ts";
+import { assertModelUrl, baseOf, connectionKey, loadModels, pick, type Using } from "./models.ts";
 import { r2Store } from "./blobs.ts";
 import { IMAGE_TYPES, KEY_RE, sniffImage, type ImageMime } from "./images.ts";
 import { toMarkdown, type Node } from "./markdown.ts";
@@ -57,7 +57,9 @@ type Image = { mime: string; base64: string };
 
 /** Sends one request to the provider (as a stream if asked) and returns the open response, or says plainly what went wrong. */
 async function open(conn: Using, apiKey: string | undefined, system: string, user: string, image: Image | undefined, history: Turn[], stream: boolean) {
-  const base = baseOf(conn), json = (body: unknown, headers: Record<string, string>) => ({ method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(stream ? 120_000 : 25_000) });
+  const base = baseOf(conn);
+  assertModelUrl(base);
+  const json = (body: unknown, headers: Record<string, string>) => ({ method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), redirect: "error" as const, signal: AbortSignal.timeout(stream ? 120_000 : 25_000) });
   const msgs = [{ role: "system", content: system }, ...history, image && conn.provider === "ollama" ? { role: "user", content: user, images: [image.base64] } : { role: "user", content: image ? [{ type: "text", text: user }, { type: "image_url", image_url: { url: `data:${image.mime};base64,${image.base64}` } }] : user }];
   const [url, init] = conn.provider === "anthropic" ? [`${base}/v1/messages`, json({ model: conn.model, max_tokens: 4096, stream, system, messages: [...history, { role: "user", content: image ? [{ type: "image", source: { type: "base64", media_type: image.mime, data: image.base64 } }, { type: "text", text: user }] : user }] }, { "x-api-key": apiKey ?? "", "anthropic-version": "2023-06-01" })]
     : conn.provider === "ollama" ? [`${base}/api/chat`, json({ model: conn.model, stream, think: false, messages: msgs }, {})]

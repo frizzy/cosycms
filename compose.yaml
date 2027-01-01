@@ -3,6 +3,8 @@ services:
   cosycms:
     build: .
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "${COSY_HOST:-127.0.0.1}:${COSY_PORT:-8787}:8787" # listen address on the host (default loopback; set COSY_HOST=0.0.0.0 or a LAN IP in .env). --port in deploy.mjs sets COSY_PORT in .env
     volumes:

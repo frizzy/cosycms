@@ -40,7 +40,7 @@ export function filePath(e: { collection: string; slug: string; locale?: string;
   if (f.type === "file" && f.folder) {
     const dir = f.folder.replace(/\{slug\}/g, e.slug).replace(/\{collection\}/g, e.collection);
     const from = f.nameFrom ?? (f.keepName ? "file" : "slug"), alt = from === "alt" ? slugify(String(e.data?.alt ?? "")).slice(0, 60).replace(/-+$/, "") : ""; // alt text: the entry's "alt" field; empty falls back to the slug
-    return fillLocale(`${dir}/${from === "file" ? safeName(file.name) : alt || e.slug + (single ? "" : "." + f.key)}.${tail}`, e.locale);
+    return fillLocale(`${dir}/${from === "file" ? safeName(file.name) : alt || e.slug + (single ? "" : "." + f.key)}.${tail}`, e.locale).replace(/^\/+/, "");
   }
   return `${e.collection}/${e.locale ? e.locale + "/" : ""}${e.slug}${single ? "" : "." + f.key}.${tail}`;
 }
@@ -64,7 +64,7 @@ export function relative(from: string, to: string) {
 
 const isMd = (col?: CollectionInfo) => col?.format === "markdown" || col?.format === "mdx";
 // With languages and no folder set, files go in <collection>/<locale>/; a folder can say where the language goes with {locale}.
-const outPath = (e: { collection: string; slug: string; locale?: string }, col?: CollectionInfo) => fillLocale(`${col?.folder || (e.locale ? `${e.collection}/{locale}` : e.collection)}/${e.slug}.${col?.format === "mdx" ? "mdx" : col?.format === "markdown" ? "md" : "json"}`, e.locale);
+const outPath = (e: { collection: string; slug: string; locale?: string }, col?: CollectionInfo) => fillLocale(`${col?.folder || (e.locale ? `${e.collection}/{locale}` : e.collection)}/${e.slug}.${col?.format === "mdx" ? "mdx" : col?.format === "markdown" ? "md" : "json"}`, e.locale).replace(/^\/+/, "");
 
 // ---- rendering -------------------------------------------------------------------------------------------------------
 /** A reference to an image-library entry, resolved to what a site needs: slug, file path, size, and the entry's own fields. */

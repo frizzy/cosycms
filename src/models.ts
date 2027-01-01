@@ -94,14 +94,25 @@ export async function saveModels(d1: D1Database, env: Env, input: { connections:
 
 export const baseOf = (c: { provider: ProviderKey; baseUrl: string }) => (c.baseUrl || PROVIDERS[c.provider].base).replace(/\/+$/, "");
 
+/** Blocks cloud metadata and link-local addresses (allows localhost/LAN for self-hosted Ollama/vLLM). */
+export function assertModelUrl(url: string) {
+  const u = new URL(url);
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error("Use an http:// or https:// address.");
+  const h = u.hostname.toLowerCase();
+  if (h === "metadata.google.internal" || /^169\.254\./.test(h) || /^\[?fe[89ab][0-9a-f]:/i.test(h) || /^\[?fd00:ec2::254\]?$/i.test(h)) {
+    throw new Error("That address is blocked.");
+  }
+}
+
 /** Asks the provider which models it has: proves the address and key work, and gives the model box suggestions. */
 export async function listModels(c: { provider: ProviderKey; baseUrl: string; apiKey?: string }): Promise<string[]> {
   const base = baseOf(c);
   if (!base) throw new Error("Give the address of the server.");
+  assertModelUrl(base);
   const [path, headers] = c.provider === "anthropic" ? ["/v1/models", { "x-api-key": c.apiKey ?? "", "anthropic-version": "2023-06-01" }]
     : c.provider === "ollama" ? ["/api/tags", {}] : ["/models", c.apiKey ? { authorization: `Bearer ${c.apiKey}` } : {}];
   let res: Response;
-  try { res = await fetch(base + path, { headers, signal: AbortSignal.timeout(10_000) }); }
+  try { res = await fetch(base + path, { headers, redirect: "error", signal: AbortSignal.timeout(10_000) }); }
   catch (e) { throw new Error(`Couldn't reach ${base} from the server (${(e as Error).message}).${c.provider === "ollama" ? " The address has to work from where cosycms runs, not from your computer." : ""}`); }
   if (res.status === 401 || res.status === 403) throw new Error("The server refused the API key.");
   if (!res.ok) throw new Error(`${base} answered ${res.status}.`);

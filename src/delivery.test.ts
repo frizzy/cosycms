@@ -197,3 +197,25 @@ test("an entry's old addresses can be listed and dropped, and the redirect goes 
   assert.equal((await get("/api/v1/posts/first", s)).status, 404, "a dropped address no longer redirects (the cached answer is refreshed)");
   assert.equal((await call("DELETE", `/entries/${id}/redirects/first`)).status, 404);
 });
+
+test("delivery API: header-based public keys are never publicly cached without Vary: Authorization; malformed URL returns 400; preview cache updates on draft changes", async () => {
+  const { post, token, get, call } = await site();
+  await post("live-post", { title: "Live" });
+  const pub = (await token({ label: "P", channel: "live", publicOrigins: ["https://site.example"] })).secret;
+  const viaHeader = await get("/api/v1/posts", { headers: { authorization: `Bearer ${pub}`, origin: "https://site.example" } });
+  assert.equal(viaHeader.status, 200);
+  assert.match(viaHeader.headers.get("vary") ?? "", /Authorization/i);
+  assert.match(viaHeader.headers.get("cache-control") ?? "", /private/i);
+  assert.equal((await get("/api/v1/posts/%E0%A4%A", { headers: { authorization: `Bearer ${pub}` } })).status, 400);
+
+  // Preview cache invalidates when a previewed draft is edited or removed from preview.
+  await call("PUT", "/settings", { previewBranch: "preview", repo: "a/b", token: "tok" });
+  const draft = (await call("POST", "/entries", { collection: "posts", slug: "pv", data: { title: "Draft v1" } })).body.id;
+  const prev = authz((await token({ label: "Prev", channel: "preview" })).secret);
+  assert.equal((await call("POST", `/entries/${draft}/preview`)).status, 200);
+  assert.equal((await (await get("/api/v1/posts/pv", prev)).json() as any).data.title, "Draft v1");
+  await call("PUT", `/entries/${draft}`, { collection: "posts", slug: "pv", data: { title: "Draft v2" } });
+  assert.equal((await (await get("/api/v1/posts/pv", prev)).json() as any).data.title, "Draft v2");
+  await call("DELETE", `/entries/${draft}/preview`);
+  assert.equal((await get("/api/v1/posts/pv", prev)).status, 404);
+});

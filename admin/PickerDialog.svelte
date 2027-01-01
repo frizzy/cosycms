@@ -3,7 +3,8 @@
   import { api, type Entry } from "./api";
   import { store } from "./store.svelte";
   import { entryLabel, fileFieldOf, slugify } from "../src/fields";
-  import { blobUrl, type FileValue } from "../src/images";
+  import { blobUrl, imageOptions, MAX_IMAGE_BYTES, MAX_INPUT_BYTES, type FileValue } from "../src/images";
+  import { optimise } from "./optimise";
   import { isEmpty } from "./util";
   import { onePerGroup } from "./locales";
   import FieldInput from "./FieldInput.svelte";
@@ -36,11 +37,30 @@
   // The list is fetched each time it opens, so entries added elsewhere show up.
   export function open() { mode = "pick"; q = ""; dlg.showModal(); load(); }
 
-  // A picture pasted or dropped into the editor: upload it, then ask for the rest (alt text, credit) before it joins the library.
+  // Natural size is read in the browser; it's only display metadata.
+  const measure = (f: File) => new Promise<{ width?: number; height?: number }>((resolve) => {
+    const url = URL.createObjectURL(f), img = new Image();
+    img.onload = () => { resolve({ width: img.naturalWidth, height: img.naturalHeight }); URL.revokeObjectURL(url); };
+    img.onerror = () => { resolve({}); URL.revokeObjectURL(url); };
+    img.src = url;
+  });
+
+  // A picture pasted or dropped into the editor: optimise (stripping EXIF when configured) and upload it, then ask for the rest before it joins the library.
   export async function openWith(file: File) {
-    if (!fileField) return;
+    if (!fileField || fileField.type !== "file") return;
     draft = {}; error = ""; mode = "create"; if (!dlg.open) dlg.showModal();
-    try { draft[fileField.key] = await api.upload(file); } catch (e) { error = (e as Error).message; }
+    if (file.size > MAX_INPUT_BYTES) { error = "That image is larger than 60 MB."; return; }
+    busy = true;
+    try {
+      const r = await optimise(file, imageOptions(fileField));
+      if (r.file.size > MAX_IMAGE_BYTES) {
+        error = r.file === file ? "That image is larger than 10 MB." : "Still larger than 10 MB after optimising. Lower the max size or use a smaller image.";
+      } else {
+        const [up, dims] = await Promise.all([api.upload(r.file), measure(r.file)]);
+        draft[fileField.key] = { ...up, ...dims, originalName: file.name };
+      }
+    } catch (e) { error = (e as Error).message; }
+    busy = false;
   }
 
   function choose(id: string) {

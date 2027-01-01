@@ -11,8 +11,16 @@ const common = {
 
 // Folders in published output are "a/b/c" with no empty or ".." parts. Any may use {locale}; file folders also {slug} and {collection}.
 export function folderError(folder: string, placeholders: boolean) {
-  const parts = folder.replace(placeholders ? /\{(slug|collection|locale)\}/g : /\{locale\}/g, "x").split("/");
-  return parts.every((s) => /^[A-Za-z0-9._-]+$/.test(s) && s !== "." && s !== "..") ? null : "Use letters, numbers, dashes, dots and slashes, with no leading or trailing slash and no '..'";
+  const re = placeholders ? /\{(slug|collection|locale)\}/g : /\{locale\}/g;
+  const ok = (s: string) => s.split("/").every((p) => /^[A-Za-z0-9._-]+$/.test(p) && p !== "." && p !== "..");
+  if (!ok(folder.replace(re, "x"))) return "Use letters, numbers, dashes, dots and slashes, with no leading or trailing slash and no '..'";
+  // Also check with {locale} removed (as when languages are off): ".{locale}." must not become "..".
+  if (folder.includes("{locale}")) {
+    const bare = folder.replace(/\{locale\}/g, "").replace(/\/{2,}/g, "/").replace(/^\/+|\/+$/g, "");
+    if (bare && !ok(placeholders ? bare.replace(/\{(slug|collection)\}/g, "x") : bare))
+      return "Removing {locale} would leave an invalid folder segment (like '..').";
+  }
+  return null;
 }
 
 export const FieldDef = z.discriminatedUnion("type", [
@@ -142,7 +150,7 @@ export const slugify = (s: string) =>
 export const slugBase = (slug: string) => slug.replace(/-\d+$/, "");
 export function nextFreeSlug(slug: string, taken: Iterable<string>) {
   const used = new Set(taken), base = slugBase(slug), m = slug.match(/-(\d+)$/);
-  for (let n = m ? Number(m[1]) + 1 : 2; ; n++) if (!used.has(`${base}-${n}`)) return `${base}-${n}`;
+  for (let n = m ? BigInt(m[1]) + 1n : 2n; ; n++) if (!used.has(`${base}-${n}`)) return `${base}-${n}`;
 }
 
 function fieldSchema(f: Field, keep: string[] = []): z.ZodType {

@@ -5,7 +5,7 @@
 //   --target docker      a Docker host over SSH (or --host local). Pulls the repo, keeps SETTINGS_KEY, runs compose.
 //   --target cloudflare  a Worker environment from wrangler.jsonc (--env <name>): checks D1/R2, secrets, migrates, deploys.
 // Common: --yes (never prompt), --json (result as JSON on stdout, progress on stderr), --settings-key, --setup-token.
-// Docker:  --host user@server  --dir ~/Server/cosycms  --repo <git url>  --branch main  --url https://public.example  --port 8788 (a second instance on the same host)
+// Docker/Podman: --host user@server  --dir ~/Server/cosycms  --repo <git url>  --branch main  --url https://public.example  --port 8788  --runtime docker|podman
 // A secret that already exists is never replaced: SETTINGS_KEY encrypts the stored GitHub token, so changing it loses it.
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -38,17 +38,52 @@ const secret = () => randomBytes(32).toString("base64url");
 export const newKey = () => randomBytes(32).toString("base64");
 
 // ---- running things -----------------------------------------------------------------------------------------------------
+const shq = (s) => `'${String(s).replaceAll("'", `'\\''`)}'`;
+
+/** Strips // and /* *\/ comments from JSONC while keeping string literals intact. */
+export function stripJsonc(text) {
+  let out = "", inStr = false, esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i], n = text[i + 1];
+    if (inStr) {
+      out += c;
+      if (esc) esc = false;
+      else if (c === "\\") esc = true;
+      else if (c === '"') inStr = false;
+    } else if (c === '"') {
+      inStr = true; out += c;
+    } else if (c === "/" && n === "/") {
+      while (i < text.length && text[i] !== "\n") i++;
+      if (i < text.length) out += "\n";
+    } else if (c === "/" && n === "*") {
+      i += 2;
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++;
+      i++;
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
 const say = (m) => console.error(m);
 /** Runs a shell script on the host over SSH (or here for "local"); the script goes in on stdin, so there is no quoting to get wrong. */
-const sh = (host, script) => spawnSync(...(host === "local" ? ["sh", ["-s"]] : ["ssh", ["-o", "BatchMode=yes", host, "sh", "-s"]]), { input: script, encoding: "utf8" });
+const sh = (host, script) => spawnSync(...(host === "local" ? ["sh", ["-s"]] : ["ssh", ["-o", "BatchMode=yes", "--", host, "sh", "-s"]]), { input: script, encoding: "utf8" });
 const wr = (args, input) => spawnSync("node_modules/.bin/wrangler", args, { input, encoding: "utf8" });
 const out = (r) => `${r.stdout ?? ""}${r.stderr ?? ""}`.trim();
 
 // ---- Docker target ------------------------------------------------------------------------------------------------------
 async function docker(o, report) {
-  const dir = (o.dir ?? "~/Server/cosycms").replace(/^~/, "$HOME");
-  const D = `"${dir}"`, port = o.port ?? PORT;
-  const probe = sh(o.host, `command -v docker >/dev/null && docker compose version >/dev/null 2>&1 && echo docker=ok || echo docker=missing
+  if (o.host !== "local" && String(o.host).startsWith("-")) { report.error = "Host must not start with '-'."; return; }
+  const runtime = o.runtime ?? "docker";
+  if (runtime !== "docker" && runtime !== "podman") { report.error = "--runtime must be docker or podman."; return; }
+  const port = o.port === undefined ? PORT : Number(o.port);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) { report.error = "Port must be an integer from 1 to 65535."; return; }
+  if (!/^[A-Za-z0-9._/-]+$/.test(o.branch) || o.branch.includes("..")) { report.error = "Invalid branch name."; return; }
+  const rawDir = o.dir ?? "~/Server/cosycms";
+  const dirExpr = rawDir.startsWith("~/") ? `"$HOME"/${shq(rawDir.slice(2))}` : rawDir === "~" ? '"$HOME"' : shq(rawDir);
+  const D = dirExpr;
+  const probe = sh(o.host, `command -v ${runtime} >/dev/null && ${runtime} compose version >/dev/null 2>&1 && echo ${runtime}=ok || echo ${runtime}=missing
 command -v git >/dev/null && echo git=ok || echo git=missing
 command -v openssl >/dev/null && echo openssl=ok || echo openssl=missing
 [ -d ${D}/.git ] && echo checkout=git || { [ -d ${D} ] && echo checkout=plain || echo checkout=none; }
@@ -56,44 +91,55 @@ command -v openssl >/dev/null && echo openssl=ok || echo openssl=missing
   if (probe.status !== 0) { report.error = `Can't reach ${o.host}: ${out(probe)}`; return; }
   const found = Object.fromEntries(probe.stdout.trim().split("\n").map((l) => l.split("=")));
   report.checks = found;
-  const missing = ["docker", "git", "openssl"].filter((k) => found[k] !== "ok");
+  const missing = [runtime, "git", "openssl"].filter((k) => found[k] !== "ok");
   if (missing.length) { report.error = `Missing on the host: ${missing.join(", ")}`; return; }
+  report.runtime = runtime;
   report.mode = found.checkout === "git" ? "update" : found.checkout === "plain" ? "adopt existing folder" : "first install";
   if (o.check) return;
 
   // 1. Code: clone, adopt a copied folder (data, certs and .dev.vars are untracked and survive), or fast-forward.
   say(`Fetching ${o.repo} (${o.branch})…`);
   const git = sh(o.host, `set -e; mkdir -p ${D}; cd ${D}
-[ -d .git ] || { git init -q -b ${o.branch}; git remote add origin '${o.repo}'; }
-git fetch -q origin ${o.branch} && git reset -q --hard FETCH_HEAD && git log -1 --format=%h
-mkdir -p data certs
-${o.port ? `echo COSY_PORT=${port} > .env` : ""}`);
+[ -d .git ] || { git init -q -b ${shq(o.branch)}; git remote add origin ${shq(o.repo)}; }
+git fetch -q origin ${shq(o.branch)} && git reset -q --hard FETCH_HEAD && git log -1 --format=%h
+mkdir -p data certs`);
   if (git.status !== 0) { report.error = `git failed: ${out(git)}`; return; }
   report.commit = git.stdout.trim();
 
-  // 2. Secrets in .dev.vars: only what is missing is added.
+  // Preserve existing .env values (such as COSY_HOST) when setting COSY_PORT or COSY_RUNTIME.
+  if (o.port !== undefined || o.runtime !== undefined) {
+    let curEnv = sh(o.host, `cat ${D}/.env 2>/dev/null || true`).stdout;
+    const wantEnv = {};
+    if (o.port !== undefined) { curEnv = curEnv.replace(/^COSY_PORT=.*$/m, ""); wantEnv.COSY_PORT = String(port); }
+    if (o.runtime !== undefined) { curEnv = curEnv.replace(/^COSY_RUNTIME=.*$/m, ""); wantEnv.COSY_RUNTIME = runtime; }
+    const nextEnv = mergeEnv(curEnv, wantEnv).text;
+    const we = sh(o.host, `( umask 077; echo ${shq(Buffer.from(nextEnv).toString("base64"))} | base64 -d > ${D}/.env.tmp && mv ${D}/.env.tmp ${D}/.env )`);
+    if (we.status !== 0) { report.error = `Writing .env failed: ${out(we)}`; return; }
+  }
+
+  // 2. Secrets in .dev.vars: only what is missing is added, written atomically with mode 600.
   const cur = sh(o.host, `cat ${D}/.dev.vars 2>/dev/null || true`).stdout;
   const fresh = !/^SETTINGS_KEY=./m.test(cur);
   const { text, added } = mergeEnv(cur, { SETTINGS_KEY: o.settingsKey ?? newKey(), TICK_TOKEN: secret(), ...(o.setupToken || fresh ? { SETUP_TOKEN: o.setupToken ?? secret() } : {}) });
   if (added.length) {
-    const w = sh(o.host, `echo ${Buffer.from(text).toString("base64")} | base64 -d > ${D}/.dev.vars && chmod 600 ${D}/.dev.vars`);
+    const w = sh(o.host, `( umask 077; echo ${shq(Buffer.from(text).toString("base64"))} | base64 -d > ${D}/.dev.vars.tmp && chmod 600 ${D}/.dev.vars.tmp && mv ${D}/.dev.vars.tmp ${D}/.dev.vars )`);
     if (w.status !== 0) { report.error = `Writing .dev.vars failed: ${out(w)}`; return; }
     report.created = added;
     if (added.includes("SETUP_TOKEN")) report.setupToken = text.match(/^SETUP_TOKEN=(.*)$/m)[1]; // shown once: it creates the owner account on a public address
   }
 
   // The scheduler (scheduled publishing) needs something to call it every minute; a Docker host has no cron trigger, so use the host's cron.
-  const cron = sh(o.host, `chmod +x ${D}/scripts/tick.sh; (crontab -l 2>/dev/null | grep -vF "${dir}/scripts/tick.sh"; echo "* * * * * PORT=${port} ${dir}/scripts/tick.sh >/dev/null 2>&1") | crontab -`);
+  const cron = sh(o.host, `D_ABS=$(cd ${D} && pwd); chmod +x "$D_ABS/scripts/tick.sh"; (crontab -l 2>/dev/null | grep -vF "$D_ABS/scripts/tick.sh"; printf '* * * * * PORT=%s "%s/scripts/tick.sh" >/dev/null 2>&1\\n' ${shq(port)} "$D_ABS") | crontab -`);
   report.scheduler = cron.status === 0 ? "cron installed" : `could not install the cron job: ${out(cron)}`;
 
   // 3. Self-signed certificate for the local HTTPS the Worker needs (see Dockerfile), then build and start.
   say("Building and starting (the first build takes a few minutes)…");
   const up = sh(o.host, `set -e; cd ${D}
 [ -f certs/cert.pem ] || openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1 -keyout certs/key.pem -out certs/cert.pem 2>/dev/null
-chmod 644 certs/*.pem
-docker compose up -d --build 2>&1 | tail -3
+chmod 600 certs/key.pem; chmod 644 certs/cert.pem
+${runtime} compose up -d --build
 for i in $(seq 1 60); do curl -sk https://localhost:${port}/api/auth && exit 0; sleep 2; done; exit 1`);
-  if (up.status !== 0) { report.error = `It did not come up: ${out(up)}. See: ssh ${o.host} 'cd ${dir} && docker compose logs --tail 40'`; return; }
+  if (up.status !== 0) { report.error = `It did not come up: ${out(up)}. See: ssh ${o.host} 'cd ${rawDir} && ${runtime} compose logs --tail 40'`; return; }
   try { report.needsSetup = JSON.parse(up.stdout.slice(up.stdout.indexOf("{"))).needsSetup; } catch { /* the app answered, which is what counts */ }
   report.ok = true;
 
@@ -105,20 +151,21 @@ for i in $(seq 1 60); do curl -sk https://localhost:${port}/api/auth && exit 0; 
 
 // ---- Cloudflare target --------------------------------------------------------------------------------------------------
 async function cloudflare(o, report) {
-  const cfg = JSON.parse(readFileSync("wrangler.jsonc", "utf8").replace(/^\s*\/\/.*$/gm, "")); // shortcut: only whole-line comments are stripped
+  const cfg = JSON.parse(stripJsonc(readFileSync("wrangler.jsonc", "utf8")));
   const env = cfg.env?.[o.env];
   if (!env) { report.error = `No environment "${o.env}" in wrangler.jsonc (has: ${Object.keys(cfg.env ?? {}).join(", ") || "none"}). Add one first.`; return; }
   const db = env.d1_databases[0], bucket = env.r2_buckets[0].bucket_name;
   const checks = (report.checks = {});
 
-  const who = out(wr(["whoami"]));
-  checks.login = /not authenticated/i.test(who) ? "no: run `wrangler login` or set CLOUDFLARE_API_TOKEN" : "ok";
+  const whoR = wr(["whoami"]), who = out(whoR);
+  checks.login = whoR.status !== 0 || /not authenticated/i.test(who) ? "no: run `wrangler login` or set CLOUDFLARE_API_TOKEN" : "ok";
   if (checks.login !== "ok") { report.error = "Not signed in to Cloudflare."; return; }
   const dbs = wr(["d1", "list", "--json"]);
   let dbRow; try { dbRow = JSON.parse(dbs.stdout).find((d) => d.name === db.database_name); } catch { /* unreadable: reported below */ }
   checks.d1 = dbs.status !== 0 ? `unavailable: ${out(dbs).slice(0, 200)}` : dbRow ? (dbRow.uuid === db.database_id ? "ok" : `exists with a different id: put ${dbRow.uuid} in wrangler.jsonc`) : "database missing";
   const r2 = wr(["r2", "bucket", "list"]);
-  checks.r2 = r2.status !== 0 ? `unavailable (enable R2 in the dashboard first): ${out(r2).slice(0, 200)}` : out(r2).includes(bucket) ? "ok" : "bucket missing";
+  const hasBucket = r2.stdout?.split(/\r?\n/).some((l) => l.match(/^\s*name:\s*(\S+)\s*$/)?.[1] === bucket || l.trim() === bucket);
+  checks.r2 = r2.status !== 0 ? `unavailable (enable R2 in the dashboard first): ${out(r2).slice(0, 200)}` : hasBucket ? "ok" : "bucket missing";
   const sec = wr(["secret", "list", "--env", o.env, "--format", "json"]);
   const have = (() => { try { return JSON.parse(sec.stdout).map((s) => s.name); } catch { return []; } })();
   checks.secrets = ["SETTINGS_KEY", "SETUP_TOKEN"].filter((k) => !have.includes(k)).join(", ") || "ok";

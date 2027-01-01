@@ -61,3 +61,15 @@ test("replace: keep capitals follows the matched word", () => {
   assert.equal(r.hits[0].repl, "House");
   assert.equal(replaceIn(f, { t: "Home" }, { find: "home", replace: "house", matchCase: false, wholeWord: false }).data.t, "house");
 });
+
+test("replace: replacing with empty string prunes empty ProseMirror text nodes", () => {
+  const d = { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "remove" }, { type: "text", text: " keep" }] }] };
+  const r = replaceIn(fields, { body: d }, { find: "remove", replace: "", matchCase: false, wholeWord: false });
+  assert.equal(r.count, 1);
+  assert.deepEqual((r.data.body as typeof d).content[0].content, [{ type: "text", text: " keep" }]);
+});
+
+test("nextFreeSlug handles integers past Number.MAX_SAFE_INTEGER without looping", async () => {
+  const { nextFreeSlug } = await import("./fields.ts");
+  assert.equal(nextFreeSlug("a-9007199254740992", ["a-9007199254740992"]), "a-9007199254740993");
+});

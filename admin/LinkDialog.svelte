@@ -11,12 +11,18 @@
   type Hit = { id: string; label: string; collection: string; collectionLabel: string };
   let dlg: HTMLDialogElement;
   let mode = $state<"web" | "entry">("web"), url = $state(""), q = $state(""), hits = $state<Hit[]>([]), chosen = $state<Hit>();
-  let existing = $state(false), searching = $state(false), done: (href: string | null) => void = () => {};
+  let existing = $state(false), searching = $state(false), error = $state(""), done: (href: string | null) => void = () => {};
   const targets = $derived(store.collections.filter((c) => c.urlTemplate)); // only these can be linked to: they say where their entries live
   const uid = Math.random().toString(36).slice(2);
+  const safeHref = (href: string) => {
+    const s = href.replace(/[\x00-\x1f\x7f]/g, "").trim();
+    if (!s || s.startsWith("//")) return false;
+    const scheme = s.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/)?.[1]?.toLowerCase();
+    return !scheme || ["http", "https", "mailto", "tel"].includes(scheme);
+  };
 
   export function open(href: string, save: (href: string | null) => void) {
-    done = save; existing = !!href; chosen = undefined; q = ""; hits = [];
+    done = save; existing = !!href; chosen = undefined; q = ""; hits = []; error = "";
     mode = href.startsWith(PREFIX) ? "entry" : "web";
     url = mode === "web" ? href : "";
     if (mode === "entry") api.get(href.slice(PREFIX.length)).then((e) => { chosen = label(e); }, () => {});
@@ -38,7 +44,8 @@
     ev.preventDefault();
     const href = mode === "entry" ? (chosen ? PREFIX + chosen.id : "") : url.trim();
     if (!href) return;
-    done(href); dlg.close();
+    if (mode === "web" && !safeHref(href)) { error = "Use an http://, https://, mailto:, tel: address, or a path starting with /."; return; }
+    error = ""; done(href); dlg.close();
   }
   function portal(node: HTMLElement) { document.body.appendChild(node); return { destroy: () => node.remove() }; }
 </script>
@@ -51,7 +58,8 @@
       <a href="#link" role="tab" aria-selected={mode === "entry"} class:active={mode === "entry"} onclick={(e) => { e.preventDefault(); mode = "entry"; if (!hits.length) find(); }}>An entry</a>
     </div>
     {#if mode === "web"}
-      <label>Address <input bind:value={url} placeholder="https://… or /page" autocomplete="off" /></label>
+      <label>Address <input bind:value={url} oninput={() => (error = "")} placeholder="https://… or /page" autocomplete="off" /></label>
+      {#if error}<p class="error">{error}</p>{/if}
     {:else if !targets.length}
       <p class="muted">None of your collections has a page address yet, so there's nothing to link to. Set one in a collection's settings (the gear icon), like <code>/blog/{"{slug}"}</code>.</p>
     {:else}

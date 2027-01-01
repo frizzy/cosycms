@@ -140,7 +140,7 @@
     try {
       const r = await api.bulk([e.id], action);
       if (r.failed.length) { toast(r.failed[0].error, "error"); return; }
-      toast(`${verb[action]} “${label(e)}”${e.langs ? ` (${e.locale})` : ""}`, "ok", action === "delete" || !e.pending ? undo(action, [e.id], false) : undefined);
+      toast(`${verb[action]} “${label(e)}”${e.langs ? ` (${e.locale})` : ""}`, "ok", action === "delete" || !e.pending ? undo(action, [e.id], !e.published, e.published && !e.pending) : undefined);
       reload++; refreshCounts();
     } catch (x) { toast((x as Error).message, "error"); }
   }
@@ -175,15 +175,17 @@
     failed = bad; progress = "";
     const okIds = ids.filter((i) => !bad.some((b) => b.id === i));
     const wasDraft = okIds.every((i) => rows?.some((r) => r.id === i && !r.published)); // for Publish: only a list of drafts has a clean way back
-    const back = done ? undo(action, okIds, wasDraft) : undefined;
+    const wasCleanLive = okIds.every((i) => rows?.some((r) => r.id === i && r.published && !r.pending)); // for Unpublish: never re-publish drafts with pending edits
+    const back = done ? undo(action, okIds, wasDraft, wasCleanLive) : undefined;
     if (done) toast(`${verb[action]} ${done} ${done === 1 ? "entry" : "entries"}`, "ok", back);
     reload++; refreshCounts();
     working = false;
   }
   // The way back from a bulk action, offered in the toast: bring deleted entries back from the Trash, publish what was unpublished, take down what was a draft before.
-  function undo(action: "publish" | "unpublish" | "delete", ids: string[], wasDraft: boolean) {
+  function undo(action: "publish" | "unpublish" | "delete", ids: string[], wasDraft: boolean, wasCleanLive: boolean) {
     const n = `${ids.length} ${ids.length === 1 ? "entry" : "entries"}`;
     if (action === "publish" && !wasDraft) return undefined;
+    if (action === "unpublish" && !wasCleanLive) return undefined;
     return { label: "Undo", run: async () => {
       if (action === "delete") {
         const trashed = (await api.trash()).items.filter((t) => ids.includes(t.entryId));
@@ -201,12 +203,13 @@
     working = false;
   }
 
-  let first = true; // the first load is immediate and may restore a position; typing is debounced
+  let first = true, lastReload = 0; // the first load is immediate and may restore a position; typing is debounced
   $effect(() => {
     query(); reload; filter; locale; collection;
-    const keep = reload ? untrack(() => rows?.length ?? 0) : 0, // untracked: this effect sets `rows`, so reading it here would make it rerun forever
+    const isReload = reload !== lastReload; lastReload = reload;
+    const keep = isReload ? untrack(() => rows?.length ?? 0) : 0, // untracked: this effect sets `rows`, so reading it here would make it rerun forever
       was = first ? recall() : null;
-    sel = []; pickedAll = 0; rowMenu = null; if (!reload) failed = [];
+    sel = []; pickedAll = 0; rowMenu = null; if (!isReload) failed = [];
     let stale = false;
     const t = setTimeout(async () => {
       busy = true; const g = ++gen; loadingMore = false;
@@ -219,8 +222,8 @@
         const want = Math.max(keep, was?.n ?? 0);
         if (want > rows.length) await loadMore(Math.min(want, 1000));
         if (was) { await tick(); scrollTo(0, was.y); }
-      } catch (e) { if (!stale) error = (e as Error).message; }
-      busy = false;
+      } catch (e) { if (!stale && g === gen) error = (e as Error).message; }
+      if (!stale && g === gen) busy = false;
     }, first ? 0 : 250);
     first = false;
     return () => { stale = true; clearTimeout(t); };

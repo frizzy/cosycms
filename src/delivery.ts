@@ -7,7 +7,7 @@ import { r2Store } from "./blobs.ts";
 import { resolveDoc, resolveLinks, toMarkdown, type ImageResolver } from "./markdown.ts";
 import { fillLocale } from "./locales.ts";
 import { indexText } from "./search.ts";
-import { tokenOf, type Channel } from "./content.ts";
+import { listTokens, tokenOf, type Channel } from "./content.ts";
 
 // The delivery API: a site reads its content straight from here instead of receiving files (GET /api/v1/…). It serves what a deploy would send
 // (the published version of each entry, scheduled ones too on the preview channel), as entries rather than files. Read only.
@@ -23,20 +23,20 @@ import { tokenOf, type Channel } from "./content.ts";
 const DEFAULT_LIMIT = 20, MAX_LIMIT = 100;
 type Visible = Awaited<ReturnType<typeof visible>>;
 type Row = { id: string; collection: string; slug: string; locale: string; group: string; data: Record<string, unknown>; publishedAt: Date | null; revisedAt: Date | null };
-type Loaded = Omit<Visible, "rows"> & { rows: Row[]; byCollection: Map<string, Row[]>; files: Set<string>; ids: Set<string>; byId: Map<string, Row>; moved: { collection: string; locale: string; slug: string; entryId: string }[] };
+type Loaded = Omit<Visible, "rows" | "all"> & { rows: Row[]; byCollection: Map<string, Row[]>; files: Set<string>; ids: Set<string>; byId: Map<string, Row>; moved: { collection: string; locale: string; slug: string; entryId: string }[] };
 const memo = new Map<string, { version: string; loaded: Loaded }>();
 export const clearDeliveryCache = () => memo.clear(); // for tests: a new database restarts the version counter
 
-/** Changes whenever the served content could have: the counter the database keeps, and how many published entries have reached their go-live time. */
+/** Changes whenever the served content could have: the counter the database keeps, and how many scheduled/previewed entries are active right now. */
 async function versionOf(d1: D1Database) {
-  const r = await d1.prepare("select (select value from settings where key = 'content.version') as v, (select count(*) from entries where status = 'published' and publishAt is not null and publishAt <= ?1) as due").bind(Date.now()).first<{ v: string | null; due: number }>();
-  return `${r?.v ?? 0}.${r?.due ?? 0}`;
+  const r = await d1.prepare("select (select value from settings where key = 'content.version') as v, (select count(*) from entries where status = 'published' and publishAt is not null and publishAt <= ?1) as due, (select count(*) from entries where previewUntil is not null and previewUntil > ?1) as prev").bind(Date.now()).first<{ v: string | null; due: number; prev: number }>();
+  return `${r?.v ?? 0}.${r?.due ?? 0}.${r?.prev ?? 0}`;
 }
 
 async function load(d1: D1Database, channel: Channel, version: string): Promise<Loaded> {
   const hit = memo.get(channel);
   if (hit?.version === version) return hit.loaded;
-  const { rows: all, ...rest } = await visible(d1, channel), rows = all as unknown as Row[], v = { ...rest, rows }, byCollection = new Map<string, Row[]>(), files = new Set<string>();
+  const { rows: all, all: _unused, ...rest } = await visible(d1, channel), rows = all as unknown as Row[], v = { ...rest, rows }, byCollection = new Map<string, Row[]>(), files = new Set<string>();
   for (const r of v.rows) {
     byCollection.set(r.collection, [...(byCollection.get(r.collection) ?? []), r]);
     for (const f of v.ctx.collections.get(r.collection)?.fields ?? []) if (f.type === "file") { const k = (r.data[f.key] as FileValue | undefined)?.key; if (k) files.add(k.slice("media/".length)); }
@@ -203,29 +203,42 @@ function schema(v: Loaded) {
 }
 
 export async function deliver(env: { DB: D1Database; BLOBS: R2Bucket }, req: Request): Promise<Response> {
-  const url = new URL(req.url), parts = url.pathname.replace(/^\/api\/v1\/?/, "").split("/").filter(Boolean).map(decodeURIComponent), origin = req.headers.get("origin");
+  const url = new URL(req.url), origin = req.headers.get("origin");
   const send = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(status === 204 || status === 304 ? null : JSON.stringify(body), { status, headers: { ...(status === 204 || status === 304 ? {} : { "content-type": "application/json" }), "x-content-type-options": "nosniff", ...headers } });
   let cors: Record<string, string> = {};
   try {
+    let parts: string[];
+    try { parts = url.pathname.replace(/^\/api\/v1\/?/, "").split("/").filter(Boolean).map(decodeURIComponent); }
+    catch { throw new Problem(400, "Malformed URL path."); }
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) throw new Problem(405, "This API is read only.");
-    // Images that a published entry uses are public (their names are hashes of the picture); anything else needs a token that can see it.
+    // Images that a published entry uses are public (their names are hashes of the picture); preview-only ones need a token and are never publicly cached.
     if (parts[0] === "files" && parts.length === 2 && req.method !== "OPTIONS") {
       const name = parts[1], key = `media/${name}`, version = await versionOf(env.DB);
-      let ok = KEY_RE.test(key) && (await load(env.DB, "live", version)).files.has(name);
-      const tok = ok ? null : await tokenOf(env.DB, req);
-      if (!ok && tok?.channel === "preview" && !tok.origins && KEY_RE.test(key)) ok = (await load(env.DB, "preview", version)).files.has(name);
+      const isLive = KEY_RE.test(key) && (await load(env.DB, "live", version)).files.has(name);
+      const tok = isLive ? null : await tokenOf(env.DB, req);
+      const ok = isLive || (!!tok && tok.channel === "preview" && !tok.origins && KEY_RE.test(key) && (await load(env.DB, "preview", version)).files.has(name));
       const o = ok ? await r2Store(env.BLOBS).get(key) : null;
       if (!o) throw new Problem(404, "not found");
-      return new Response(o.body, { headers: { "content-type": o.contentType, "content-length": String(o.size), "cache-control": "public, max-age=31536000, immutable", "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin", "x-content-type-options": "nosniff" } });
+      return new Response(o.body, { headers: isLive
+        ? { "content-type": o.contentType, "content-length": String(o.size), "cache-control": "public, max-age=31536000, immutable", "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin", "x-content-type-options": "nosniff" }
+        : { "content-type": o.contentType, "content-length": String(o.size), "cache-control": "private, no-store", vary: "Authorization", "x-content-type-options": "nosniff" } });
+    }
+    if (req.method === "OPTIONS") {
+      // Browsers omit Authorization on CORS preflight; only check configured public-key origins when the preflight asks for Authorization.
+      const tok = await tokenOf(env.DB, req);
+      const wantsAuth = /\bauthorization\b/i.test(req.headers.get("access-control-request-headers") ?? "");
+      const allowed = !!origin && (tok?.origins ? (tok.origins.includes("*") || tok.origins.includes(origin)) : wantsAuth && (await listTokens(env.DB)).some((t) => t.origins && (t.origins.includes("*") || t.origins.includes(origin))));
+      cors = { vary: "Origin", ...(allowed ? { "access-control-allow-origin": origin! } : {}) };
+      return send(null, 204, { ...cors, "access-control-allow-methods": "GET, HEAD, OPTIONS", "access-control-allow-headers": "authorization, if-none-match", "access-control-max-age": "86400" });
     }
     const tok = await tokenOf(env.DB, req);
     const allowed = !!origin && !!tok?.origins && (tok.origins.includes("*") || tok.origins.includes(origin));
     cors = { vary: "Origin", ...(allowed ? { "access-control-allow-origin": origin! } : {}) };
-    if (req.method === "OPTIONS") return send(null, 204, { ...cors, "access-control-allow-methods": "GET, HEAD, OPTIONS", "access-control-allow-headers": "authorization, if-none-match", "access-control-max-age": "86400" });
     if (!tok) throw new Problem(401, "Send a content token (Authorization: Bearer cosy_c_…) or a public key (?key=cosy_p_…).");
     if (origin && tok.origins && !allowed) throw new Problem(403, `${origin} isn't allowed to use this key.`);
     const version = await versionOf(env.DB), etag = `W/"${tok.channel}.${version}"`;
-    const headers = { ...cors, etag, "cache-control": tok.origins ? "public, max-age=60, stale-while-revalidate=600" : "private, no-cache", ...(tok.origins ? {} : { vary: "Origin, Authorization" }) };
+    const viaHeader = !!req.headers.get("authorization");
+    const headers = { ...cors, etag, "cache-control": tok.origins && !viaHeader ? "public, max-age=60, stale-while-revalidate=600" : "private, no-cache", ...(tok.origins && !viaHeader ? {} : { vary: "Origin, Authorization" }) };
     if (req.headers.get("if-none-match")?.split(",").some((t) => t.trim() === etag)) return send(null, 304, headers);
     const v = await load(env.DB, tok.channel, version), q = url.searchParams, o: Opts = { origin: url.origin, json: q.get("format") === "json", keys: q.get("fields") ? new Set(q.get("fields")!.split(",")) : undefined, full: parts.length === 2 };
     if (parts[0] === "schema" && parts.length === 1) return send(schema(v), 200, headers);

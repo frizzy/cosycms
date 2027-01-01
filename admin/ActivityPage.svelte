@@ -21,7 +21,13 @@
   async function load(more = false) {
     try {
       const r = await api.activity({ entry, offset: more ? items.length : 0 });
-      items = more ? [...items, ...r.items] : r.items; total = r.total;
+      if (more) {
+        const seen = new Set(items.map((x) => x.id));
+        items = [...items, ...r.items.filter((x) => !seen.has(x.id))];
+      } else {
+        items = r.items;
+      }
+      total = r.total;
     } catch (e) { error = (e as Error).message; }
     loading = false;
   }

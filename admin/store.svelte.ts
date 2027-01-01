@@ -6,7 +6,25 @@ import type { TemplateDef } from "../src/templates";
 
 // `dirty` is set by whichever editor is open; the router asks before navigating away from unsaved work.
 export const store = $state<{ collections: Collection[]; blocks: BlockDef[]; templates: TemplateDef[]; loaded: boolean; error: string; dirty: boolean; zoom?: { src: string; alt: string }; me?: Me | null; signIn?: number; setup?: SetupInfo; unread?: number; pulse?: string; siteUrl?: string; previewUrl?: string; preview?: boolean; deploy?: boolean; auto?: boolean; deployStatus?: DeployStatus; targets?: { live: TargetInfo; preview: TargetInfo }; locales?: Locales; listLocale?: string; counts: Counts; recipes: TemplateAction[]; aiActions: { id: string; label: string; collections: string[]; page: boolean; picture: boolean }[]; aiTranslate: string | null; aiChat: boolean; aiImageSize: number; pageContext?: () => string; pageImage?: () => string | undefined; pageSlug?: () => string; pageVars?: () => Record<string, unknown>; people: Record<string, { name?: string | null; avatar?: string | null }>; discardDraft?: () => void }>({ collections: [], blocks: [], templates: [], loaded: false, error: "", dirty: false, counts: {}, recipes: [], aiActions: [], aiTranslate: null, aiChat: false, aiImageSize: 1024, people: {} });
-hooks.unauthorized = () => { store.me = null; };
+export function resetSession() {
+  store.me = null;
+  store.collections = [];
+  store.blocks = [];
+  store.templates = [];
+  store.loaded = false;
+  store.error = "";
+  store.dirty = false;
+  store.discardDraft = undefined;
+  store.zoom = undefined;
+  store.setup = undefined;
+  store.signIn = undefined;
+  store.unread = undefined;
+  store.pulse = undefined;
+  store.deployStatus = undefined;
+  store.counts = {};
+  store.people = {};
+}
+hooks.unauthorized = resetSession;
 
 export async function refreshCollections() {
   try { [store.collections, store.blocks, store.templates] = await Promise.all([api.collections(), api.blocks(), api.templates()]); store.error = ""; }

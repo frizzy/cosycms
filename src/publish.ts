@@ -63,10 +63,10 @@ export async function publish(d1: D1Database, target: Target, only?: string[]) {
   if (planned.conflicts.length) throw new Error(conflictError(planned.conflicts));
   if (!planned.changes.length) return { changed: 0, warnings };
 
-  // Send everything except the images beyond this batch; those stay unrecorded and go out next time.
+  // Send everything except the images beyond this batch; those stay unrecorded (both upsert and delete) and go out next time.
   const images = planned.changes.filter(isImage), later = new Set(target.all ? [] : images.slice(MAX_IMAGES_PER_PUBLISH));
-  const changes = planned.changes.filter((c) => !(isImage(c) && later.has(c)));
   const laterIds = new Set([...later].map((c) => c.id));
+  const changes = planned.changes.filter((c) => !laterIds.has(c.id));
   const upserts = planned.upserts.filter((u) => !laterIds.has(u.entryId)), removed = planned.removed;
   const ref = await target.publish(changes);
 
@@ -75,7 +75,8 @@ export async function publish(d1: D1Database, target: Target, only?: string[]) {
     ...upserts.map((s) =>
       db.insert(publishState).values({ target: target.name, ...s, ref })
         .onConflictDoUpdate({ target: [publishState.target, publishState.entryId], set: { path: s.path, hash: s.hash, ref } })),
-    ...(removed.length ? [db.delete(publishState).where(and(eq(publishState.target, target.name), inArray(publishState.entryId, removed)))] : []),
+    ...Array.from({ length: Math.ceil(removed.length / 80) }, (_, i) =>
+      db.delete(publishState).where(and(eq(publishState.target, target.name), inArray(publishState.entryId, removed.slice(i * 80, (i + 1) * 80))))),
   ];
   if (writes.length) await db.batch(writes as [(typeof writes)[0], ...typeof writes]);
   return { changed: changes.length, ref, warnings, remaining: later.size };

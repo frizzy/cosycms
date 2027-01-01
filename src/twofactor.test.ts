@@ -83,7 +83,8 @@ test("turning two-factor off needs proof, and clears the secret", async () => {
   const c = await withPassword(testEnv());
   const { secret, codes } = await enabled(c);
 
-  assert.equal((await c.call("POST", "/auth/2fa/disable", { password: "wrong password" })).status, 403);
+  assert.equal((await c.call("POST", "/auth/2fa/disable", { password: "wrong password" })).status, 400, "a code is required");
+  assert.equal((await c.call("POST", "/auth/2fa/disable", { code: "000000" })).status, 403, "wrong code is refused");
   assert.equal((await c.call("POST", "/auth/2fa/disable", {})).status, 400);
   assert.equal((await c.call("POST", "/auth/2fa/disable", { code: codes[0] })).status, 204, "a recovery code proves it too");
   assert.equal((await c.call("GET", "/auth/2fa")).body.enabled, false);
@@ -104,8 +105,9 @@ test("turning two-factor off needs proof, and clears the secret", async () => {
 test("new recovery codes replace the old set", async () => {
   const c = await withPassword(testEnv());
   const { codes: original } = await enabled(c);
-  assert.equal((await c.call("POST", "/auth/2fa/recovery", { password: "wrong" })).status, 403);
-  const fresh = (await c.call("POST", "/auth/2fa/recovery", { password: PASSWORD })).body.codes as string[];
+  assert.equal((await c.call("POST", "/auth/2fa/recovery", { password: PASSWORD })).status, 400, "password alone is not enough");
+  assert.equal((await c.call("POST", "/auth/2fa/recovery", { password: "wrong", code: original[0] })).status, 403);
+  const fresh = (await c.call("POST", "/auth/2fa/recovery", { code: original[0] })).body.codes as string[];
   assert.equal(fresh.length, 10);
   assert.ok(!fresh.some((x) => original.includes(x)), "the new codes are new");
 
@@ -114,17 +116,40 @@ test("new recovery codes replace the old set", async () => {
   assert.equal((await c.call("GET", "/auth/2fa")).body.recoveryLeft, 9);
 });
 
-test("an owner can clear two-factor for someone who lost their phone; a member can't", async () => {
+test("an owner can clear two-factor for someone else who lost their phone; never their own, and a member can't", async () => {
   const c = await withPassword(testEnv());
   await enabled(c);
-  assert.equal((await c.call("POST", "/auth/2fa/setup", undefined, c.member)).status, 200, "members set it up for themselves too");
+  const mSecret = (await c.call("POST", "/auth/2fa/setup", undefined, c.member)).body.secret as string;
+  assert.ok(mSecret, "members set it up for themselves too");
+  assert.equal((await c.call("POST", "/auth/2fa/enable", { code: await totpAt(mSecret, Date.now()) }, c.member)).status, 200);
 
   assert.equal((await c.call("POST", "/people/u1/two-factor/reset", undefined, c.member)).status, 403);
-  assert.equal((await c.call("POST", "/people/u2/two-factor/reset")).status, 204, "clearing someone who never set it up is harmless");
-  assert.equal((await c.call("POST", "/people/u1/two-factor/reset")).status, 204);
-  assert.equal((await c.call("GET", "/auth/2fa")).body.enabled, false);
-  assert.equal((await c.call("GET", "/auth/2fa")).body.pending, false);
+  assert.equal((await c.call("POST", "/people/u1/two-factor/reset")).status, 400, "owner can't clear their own via People");
+  assert.equal((await c.call("POST", "/people/u2/two-factor/reset")).status, 204);
+  assert.equal((await c.call("GET", "/session", undefined, c.member)).status, 401, "clearing two-factor ends their old sessions");
 
   const activity = (await c.call("GET", "/activity")).body.items as { action: string; label?: string }[];
-  assert.ok(activity.some((a) => a.action === "2fa.reset" && a.label === "owner@example.com"));
+  assert.ok(activity.some((a) => a.action === "2fa.reset" && a.label === "member@example.com"));
+});
+
+test("a TOTP code can't be replayed within its drift window, and password reset still asks for two-factor", async () => {
+  const c = await withPassword(testEnv());
+  const { secret } = await enabled(c);
+  const code = await totpAt(secret, Date.now() + 30_000); // next step, inside the window
+
+  const login1 = await post(c, "/api/login", { email: "owner@example.com", password: PASSWORD });
+  assert.equal((await post(c, "/api/auth/2fa/verify", { code }, cookieOf(login1, "cosy_mfa"))).status, 204);
+
+  const login2 = await post(c, "/api/login", { email: "owner@example.com", password: PASSWORD });
+  assert.equal((await post(c, "/api/auth/2fa/verify", { code }, cookieOf(login2, "cosy_mfa"))).status, 401, "same code can't be replayed");
+
+  // Password reset via invite link revokes existing sessions and still requires 2FA.
+  const inviteUrl = (await c.call("POST", "/people/u1/invite")).body.invite as string;
+  const invSecret = inviteUrl.split("/").pop()!;
+  const reset = await post(c, `/api/invite/${invSecret}`, { password: "another long passphrase" });
+  assert.equal(reset.status, 200);
+  assert.equal((await json(reset)).mfa, true);
+  assert.equal(cookieOf(reset, "cosy_session"), "", "no session issued before 2FA");
+  assert.ok(cookieOf(reset, "cosy_mfa"), "MFA challenge issued instead");
+  assert.equal((await c.call("GET", "/session")).status, 401, "old session was revoked");
 });
