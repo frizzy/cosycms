@@ -25,7 +25,7 @@ export function folderError(folder: string, placeholders: boolean) {
 
 export const FieldDef = z.discriminatedUnion("type", [
   z.object({ ...common, type: z.enum(["number", "boolean", "date", "url"]) }),
-  z.object({ ...common, type: z.enum(["text", "textarea"]), casing: z.enum(["words", "title"]).optional() }), // capitalise on save: every word, or title case with small words lowercase
+  z.object({ ...common, type: z.enum(["text", "textarea"]), casing: z.enum(["words", "title"]).optional(), maxLength: z.number().int().min(1).max(100000).optional() }), // capitalise on save; optional character limit
   z.object({
     ...common, type: z.literal("datetime"), // stored as a UTC ISO string, e.g. 2026-11-19T15:00:04.305Z
     autoSet: z.enum(["create", "save"]).optional(), // fill in the time when the entry is created / on every save
@@ -155,7 +155,7 @@ export function nextFreeSlug(slug: string, taken: Iterable<string>) {
 
 function fieldSchema(f: Field, keep: string[] = []): z.ZodType {
   switch (f.type) {
-    case "text": case "textarea": { const t = f.required ? z.string().min(1) : z.string(); return f.casing ? t.transform((v) => (keep.includes(v) ? v : capitalise(v, f.casing!))) : t; }
+    case "text": case "textarea": { let t = f.required ? z.string().min(1) : z.string(); if (f.maxLength) t = t.max(f.maxLength, `at most ${f.maxLength} characters`); return f.casing ? t.transform((v) => (keep.includes(v) ? v : capitalise(v, f.casing!))) : t; }
     case "number": return z.number();
     case "boolean": return z.boolean();
     case "date": return z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD");
@@ -170,6 +170,7 @@ function fieldSchema(f: Field, keep: string[] = []): z.ZodType {
       size: z.number().int().nonnegative().max(MAX_IMAGE_BYTES),
       mime: z.enum(Object.keys(IMAGE_TYPES) as [ImageMime, ...ImageMime[]]),
       width: z.number().int().positive().optional(), height: z.number().int().positive().optional(),
+      focal: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).optional(),
     });
     case "richtext": { const d = z.looseObject({ type: z.literal("doc") }); return f.casing ? d.transform((v) => capitaliseHeadings(v, f.casing!, keep)) : d; } // Tiptap/ProseMirror JSON
     case "select": {

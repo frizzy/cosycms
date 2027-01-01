@@ -47,6 +47,7 @@
   <label>{#if f.type === "textarea"}<span class="lblrow">{name}{#if !locked}<AiAction get={() => (value as string | undefined) ?? ""} use={(t) => { value = t; }} field={f.label} fieldKey={f.key} {collection} {image} />{/if}</span>{:else}{name}{/if}
     {#if f.type === "textarea"}
       <textarea rows="8" aria-label={f.label} bind:value={value as string} required={f.required}></textarea>
+      {#if f.maxLength}{@const len = String(value ?? "").length}<small class:error={len > f.maxLength} class:muted={len <= f.maxLength}>{len} / {f.maxLength}</small>{/if}
     {:else if f.type === "select" && f.allowCustom}
       <input list="opts-{uid}" bind:value={value as string} required={f.required} />
       <datalist id="opts-{uid}">{#each f.options as o}<option value={o}></option>{/each}</datalist>
@@ -66,6 +67,7 @@
       <input type="number" step="any" bind:value={value as number} required={f.required} />
     {:else if f.type === "text"}
       <span class="inbox"><input type="text" bind:value={value as string} required={f.required} />{#if !locked}<AiAction get={() => (value as string | undefined) ?? ""} use={(t) => { value = t; }} field={f.label} fieldKey={f.key} {collection} {image} />{/if}</span>
+      {#if f.maxLength}{@const len = String(value ?? "").length}<small class:error={len > f.maxLength} class:muted={len <= f.maxLength}>{len} / {f.maxLength}</small>{/if}
     {:else if f.type === "url"}
       <span class="inbox"><input type="url" bind:value={value as string} required={f.required} /><span class="muted" style="display:inline-flex;padding:0 .5rem;flex:none" aria-hidden="true"><LinkIcon size={15} /></span></span>
     {:else}

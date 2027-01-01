@@ -35,7 +35,13 @@ export function testEnv() {
   const blobs = new Map<string, { bytes: Uint8Array; type: string }>();
   const env = {
     DB: d1(db), SETTINGS_KEY: Buffer.alloc(32, 7).toString("base64"), TICK_TOKEN: "test-tick-token",
-    BLOBS: { head: async (k: string) => blobs.get(k) && { size: blobs.get(k)!.bytes.length, httpMetadata: { contentType: blobs.get(k)!.type } }, put: async (k: string, b: Uint8Array, o: { httpMetadata: { contentType: string } }) => void blobs.set(k, { bytes: b, type: o.httpMetadata.contentType }), get: async (k: string) => { const o = blobs.get(k); return o ? { body: new Blob([o.bytes as Uint8Array<ArrayBuffer>]).stream(), size: o.bytes.length, httpMetadata: { contentType: o.type } } : null; } },
+    BLOBS: {
+      head: async (k: string) => blobs.get(k) && { size: blobs.get(k)!.bytes.length, httpMetadata: { contentType: blobs.get(k)!.type } },
+      put: async (k: string, b: Uint8Array, o: { httpMetadata: { contentType: string } }) => void blobs.set(k, { bytes: b, type: o.httpMetadata.contentType }),
+      get: async (k: string) => { const o = blobs.get(k); return o ? { body: new Blob([o.bytes as Uint8Array<ArrayBuffer>]).stream(), size: o.bytes.length, httpMetadata: { contentType: o.type } } : null; },
+      list: async (o?: { prefix?: string }) => ({ objects: [...blobs.entries()].filter(([k]) => !o?.prefix || k.startsWith(o.prefix)).map(([key, v]) => ({ key, size: v.bytes.length })), truncated: false }),
+      delete: async (keys: string | string[]) => { for (const k of Array.isArray(keys) ? keys : [keys]) blobs.delete(k); },
+    },
   } as never;
   const person = (id: string, email: string, role: "owner" | "member") => {
     const secret = `tok-${id}`;

@@ -1016,6 +1016,34 @@ app.get("/media-health", ownerOnly, async (c) => {
   return c.json(out);
 });
 
+const BLOB_REF_RE = /media\/[0-9a-f]{64}\.(?:png|jpg|webp|gif|avif)/g;
+async function referencedBlobKeys(c: { env: Env["Bindings"] }) {
+  const used = new Set<string>();
+  const scan = (v: unknown) => {
+    if (!v) return;
+    const s = typeof v === "string" ? v : JSON.stringify(v);
+    for (const m of s.matchAll(BLOB_REF_RE)) used.add(m[0]);
+  };
+  for (const row of await db(c).select({ data: entries.data, live: entries.live }).from(entries)) { scan(row.data); scan(row.live); }
+  for (const row of await db(c).select({ before: activity.before }).from(activity).where(sql`${activity.before} is not null`)) scan(row.before);
+  return used;
+}
+app.get("/media/orphans", ownerOnly, async (c) => {
+  const [used, all] = await Promise.all([referencedBlobKeys(c), r2Store(c.env.BLOBS).list("media/")]);
+  const orphans = all.filter((o) => !used.has(o.key));
+  return c.json({ count: orphans.length, bytes: orphans.reduce((s, o) => s + o.size, 0), items: orphans.slice(0, 200) });
+});
+app.post("/media/orphans/clean", ownerOnly, async (c) => {
+  const blobs = r2Store(c.env.BLOBS);
+  const [used, all] = await Promise.all([referencedBlobKeys(c), blobs.list("media/")]);
+  const orphans = all.filter((o) => !used.has(o.key));
+  if (orphans.length) {
+    await blobs.delete(orphans.map((o) => o.key));
+    await log(c, { action: "media.clean", label: `${orphans.length} orphaned ${orphans.length === 1 ? "file" : "files"}`, detail: `${orphans.reduce((s, o) => s + o.size, 0)} bytes` });
+  }
+  return c.json({ deleted: orphans.length, bytes: orphans.reduce((s, o) => s + o.size, 0) });
+});
+
 // Link check: hyperlinks in text ("cosy:entry/<id>") and reference fields that point at an entry that is gone, or (for what the site shows) one that isn't published.
 // shortcut: reference fields inside blocks are not read, and outside web addresses are not fetched; add them if broken links turn up there.
 const ENTRY_LINK = /cosy:entry\/([0-9a-f-]{36})/g;

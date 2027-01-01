@@ -218,6 +218,8 @@ export const api = {
   unused: (collection: string) => call<{ items: Entry[]; total: number; scanned: number }>(`/collections/${collection}/unused`, { method: "POST" }),
   usage: (id: string) => call<{ items: Used[]; links: Used[]; edited: { actor: string; at: string } | null }>(`/entries/${id}/usage`),
   linkCheck: (entry?: string) => call<LinkProblem[]>(`/link-check${entry ? `?entry=${entry}` : ""}`),
+  mediaOrphans: () => call<{ count: number; bytes: number; items: { key: string; size: number }[] }>("/media/orphans"),
+  cleanMediaOrphans: () => call<{ deleted: number; bytes: number }>("/media/orphans/clean", { method: "POST" }),
   get: (id: string) => call<Entry>(`/entries/${id}?live=1`),
   create: (e: EntryInput) => call<Entry>("/entries", { method: "POST", body: JSON.stringify(e) }),
   update: (id: string, e: EntryInput) => call<Entry>(`/entries/${id}`, { method: "PUT", body: JSON.stringify(e) }),

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, atLeast, type MediaHealth } from "./api";
+  import { ask } from "./confirm.svelte";
   import { blobUrl } from "../src/images";
   import { toast } from "./toast.svelte";
   import { refreshCounts, store } from "./store.svelte";
@@ -44,6 +45,23 @@
   async function publishFixed() {
     try { const r = await api.bulk(fixed, "publish"); toast(r.failed.length ? `${r.failed.length} couldn't be published` : "Published"); fixed = r.failed.map((f) => f.id); refreshCounts(); }
     catch (e) { error = (e as Error).message; }
+  }
+  let orphans = $state<{ count: number; bytes: number; items: { key: string; size: number }[] } | null>(null), scanningOrphans = $state(false), cleaningOrphans = $state(false);
+  async function scanOrphans() {
+    scanningOrphans = true; error = "";
+    try { orphans = await api.mediaOrphans(); } catch (e) { error = (e as Error).message; }
+    scanningOrphans = false;
+  }
+  async function cleanOrphans() {
+    if (!orphans?.count) return;
+    if (!(await ask({ title: `Delete ${orphans.count} orphaned ${orphans.count === 1 ? "file" : "files"}?`, message: `Frees ${size(orphans.bytes)} of storage. Files still referenced by drafts, live entries, or activity history are never removed.`, confirm: "Delete", danger: true }))) return;
+    cleaningOrphans = true; error = "";
+    try {
+      const r = await api.cleanMediaOrphans();
+      toast(`Deleted ${r.deleted} orphaned ${r.deleted === 1 ? "file" : "files"} (${size(r.bytes)})`);
+      orphans = { count: 0, bytes: 0, items: [] };
+    } catch (e) { error = (e as Error).message; }
+    cleaningOrphans = false;
   }
 </script>
 
@@ -107,5 +125,18 @@
       <ul class="mh">{#each health.unused as r (r.id)}<li>{@render thumb(r)}<span class="mh-alt"><a href="#/{r.collection}/{r.id}">{r.label}</a><small class="muted">{dims(r.file)}</small></span></li>{/each}</ul>
       <p class="tip muted">No entry, block or link points at these. They can be deleted from their library; a deleted image stays in the Trash for a while.</p>
     {:else}<p class="muted">Every image is used somewhere.</p>{/if}
+  </section>
+
+  <section class="hits-group">
+    <h2>Storage cleanup</h2>
+    <p class="muted">Scan for uploaded image files that are no longer referenced by any entry, draft, or undo snapshot.</p>
+    <div class="inline">
+      <button type="button" class="ghost" disabled={scanningOrphans || cleaningOrphans} onclick={scanOrphans}>{scanningOrphans ? "Scanning…" : orphans ? "Scan again" : "Scan storage"}</button>
+      {#if orphans && orphans.count > 0}
+        <button type="button" class="danger" disabled={cleaningOrphans} onclick={cleanOrphans}>{cleaningOrphans ? "Deleting…" : `Delete ${orphans.count} orphaned ${orphans.count === 1 ? "file" : "files"} (${size(orphans.bytes)})`}</button>
+      {:else if orphans}
+        <span class="muted">Storage is clean — no orphaned files found.</span>
+      {/if}
+    </div>
   </section>
 {/if}

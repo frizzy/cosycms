@@ -39,6 +39,7 @@
     multiple: boolean; allowCustom: boolean; isNew: boolean; touched: boolean;
     maxSize: number | null; format: string; quality: number | null; strip: boolean; // image options; null = default
     casing: string; // text, long text, rich text headings: "" | "words" | "title"
+    maxLength: number | null; // text, textarea: optional character limit
     autoSet: string; // datetime: "" | "create" | "save"
     folder: string; nameFrom: string; publishAs: string; // image: where it is published, under what name, and the entry's value
     imageComponent: string; // rich text: MDX component for images with settings
@@ -54,13 +55,14 @@
     maxSize: f.type === "file" ? f.maxSize ?? null : null, format: f.type === "file" ? f.format ?? "keep" : "keep",
     quality: f.type === "file" ? f.quality ?? null : null, strip: f.type === "file" ? f.stripMetadata ?? true : true,
     casing: (f.type === "text" || f.type === "textarea" || f.type === "richtext") ? f.casing ?? "" : "",
+    maxLength: (f.type === "text" || f.type === "textarea") ? f.maxLength ?? null : null,
     autoSet: f.type === "datetime" ? f.autoSet ?? "" : "", folder: f.type === "file" ? f.folder ?? "" : "", nameFrom: f.type === "file" ? f.nameFrom ?? (f.keepName ? "file" : "slug") : "slug",
     publishAs: f.type === "file" ? f.publishAs ?? "object" : "object",
     target: f.type === "reference" ? f.collection : "", libOnly: false, library: f.type === "richtext" ? f.imageLibrary ?? "" : "", imageComponent: f.type === "richtext" ? f.imageComponent ?? "" : "", blocks: f.type === "richtext" ? f.blocks ?? [] : [], templates: f.type === "richtext" ? f.templates ?? [] : [],
   });
   const blank = (): Row => ({ uid: crypto.randomUUID(), key: "", label: "", type: "text", preset: "text", required: false,
     options: "", multiple: false, allowCustom: false, isNew: true, touched: false,
-    maxSize: null, format: "keep", quality: null, strip: true, target: "", libOnly: false, library: "", imageComponent: "", casing: "", autoSet: "", folder: "", nameFrom: "slug", publishAs: "object", blocks: [], templates: [] });
+    maxSize: null, format: "keep", quality: null, strip: true, target: "", libOnly: false, library: "", imageComponent: "", casing: "", maxLength: null, autoSet: "", folder: "", nameFrom: "slug", publishAs: "object", blocks: [], templates: [] });
 
   const toField = (r: Row) => ({
     key: r.key, label: r.label, type: r.type,
@@ -73,6 +75,7 @@
     } : {}),
     ...(r.type === "datetime" && r.autoSet ? { autoSet: r.autoSet } : {}),
     ...((r.type === "text" || r.type === "textarea" || r.type === "richtext") && r.casing ? { casing: r.casing } : {}),
+    ...((r.type === "text" || r.type === "textarea") && r.maxLength != null && r.maxLength > 0 ? { maxLength: r.maxLength } : {}),
     ...(r.type === "reference" ? { collection: r.target, multiple: r.multiple } : {}),
     ...(r.type === "richtext" && r.library ? { imageLibrary: r.library } : {}),
     ...(r.type === "richtext" && r.library && r.imageComponent.trim() ? { imageComponent: r.imageComponent.trim() } : {}),
@@ -269,13 +272,20 @@
           </div>
         {/if}
         {#if row.type === "text" || row.type === "textarea" || row.type === "richtext"}
-          <label>{row.type === "richtext" ? "Capitalise headings" : "Capitalise"}
-            <select bind:value={row.casing}>
-              <option value="">Never (leave as typed)</option>
-              <option value="words">Every word: The Dream And The Work</option>
-              <option value="title">Title case: The Dream and the Work</option>
-            </select>
-          </label>
+          <div class="inline">
+            <label style="flex:1">{row.type === "richtext" ? "Capitalise headings" : "Capitalise"}
+              <select bind:value={row.casing}>
+                <option value="">Never (leave as typed)</option>
+                <option value="words">Every word: The Dream And The Work</option>
+                <option value="title">Title case: The Dream and the Work</option>
+              </select>
+            </label>
+            {#if row.type === "text" || row.type === "textarea"}
+              <label style="width:11rem">Max characters
+                <input type="number" min="1" max="100000" bind:value={row.maxLength} placeholder="No limit" />
+              </label>
+            {/if}
+          </div>
         {/if}
         <div class="inline">
           <span class="drag-handle" role="button" tabindex="-1" aria-label="Drag to reorder" title="Drag to reorder"

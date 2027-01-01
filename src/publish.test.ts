@@ -397,7 +397,7 @@ test("github target uploads images as base64 blobs and references them by sha", 
     return new Response(JSON.stringify(out));
   };
   const bytes = new Uint8Array(70000).map((_, i) => i % 251); // bigger than one base64 slice
-  const store = { async get(key: string) { return key === "k" ? { body: new Response(bytes).body!, contentType: "image/png", size: bytes.length } : null; }, async put() {}, async head() { return null; } };
+  const store = { async get(key: string) { return key === "k" ? { body: new Response(bytes).body!, contentType: "image/png", size: bytes.length } : null; }, async put() {}, async head() { return null; }, async list() { return []; }, async delete() {} };
   const target = githubTarget({ token: "t", repo: "o/r", dir: "content" }, fake, store);
   await target.publish([{ type: "upsert", id: "1", path: "images/a.png", file: "k" }, { type: "upsert", id: "2", path: "images/a.json", content: "{}" }]);
   const blob = calls.find((c) => c.url === "git/blobs")!.body;
