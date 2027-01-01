@@ -24,7 +24,7 @@ import { CollectionCreate, CollectionDef, dataSchema, entryLabel, fileFieldOf, f
 import { bodyLimit } from "hono/body-limit";
 import { githubCheck, githubFailedStep, githubRuns, githubTarget } from "./github.ts";
 import { r2Store } from "./blobs.ts";
-import { PREVIEW_BUNDLE_MAX_BYTES, deletePreviewBundle, getPreviewBundleMeta, getSiteOrigin, issuePreviewToken, savePreviewBundle, servePreview, servePreviewBlob, servePreviewBootstrap, servePreviewBundleAsset, servePreviewFrame, sitePreviewSpec } from "./preview.ts";
+import { PREVIEW_BUNDLE_MAX_BYTES, deletePreviewBundle, extractPreviewZip, getPreviewBundleMeta, getSiteOrigin, issuePreviewToken, savePreviewBundle, servePreview, servePreviewBlob, servePreviewBootstrap, servePreviewBundleAsset, servePreviewFrame, sitePreviewSpec } from "./preview.ts";
 import { IMAGE_TYPES, KEY_RE, MAX_IMAGE_BYTES, blobKey, blobUrl, sniffImage, type FileValue, type ImageMime } from "./images.ts";
 import { weakAlt } from "./alt.ts";
 import { Destination, getPassword, getPubkey, getTest, jobScript, loadDest, publicView, saveDest, setPubkey, setTest } from "./backup.ts";
@@ -1376,12 +1376,25 @@ app.post("/settings/check", ownerOnly, humanOnly, async (c) => {
 app.get("/settings/preview-bundle", humanOnly, ownerOnly, async (c) => c.json(await getPreviewBundleMeta(c.env.DB)));
 app.put("/settings/preview-bundle", humanOnly, ownerOnly, async (c) => {
   const form = await c.req.formData().catch(() => null);
-  const js = form?.get("js"), css = form?.get("css");
-  if (!(js instanceof File) || !(css instanceof File)) return c.json({ error: "Upload both preview.js and preview.css." }, 400);
-  if (js.size + css.size > PREVIEW_BUNDLE_MAX_BYTES) return c.json({ error: "The combined preview.js and preview.css size must be at most 5 MB." }, 413);
-  const [jsBuf, cssBuf] = await Promise.all([js.arrayBuffer(), css.arrayBuffer()]);
-  const meta = await savePreviewBundle(c.env, new Uint8Array(jsBuf), new Uint8Array(cssBuf));
-  await log(c, { action: "settings.save", label: "Preview bundle", detail: `js ${js.size} B, css ${css.size} B` });
+  const zip = form?.get("zip"), js = form?.get("js"), css = form?.get("css");
+  let jsBytes: Uint8Array, cssBytes: Uint8Array;
+  if (zip instanceof File) {
+    if (zip.size > PREVIEW_BUNDLE_MAX_BYTES * 2) return c.json({ error: "The .zip file is too large." }, 413);
+    try {
+      const out = await extractPreviewZip(new Uint8Array(await zip.arrayBuffer()));
+      jsBytes = out.js; cssBytes = out.css;
+    } catch (e) {
+      return c.json({ error: (e as Error).message }, 400);
+    }
+  } else if (js instanceof File && css instanceof File) {
+    if (js.size + css.size > PREVIEW_BUNDLE_MAX_BYTES) return c.json({ error: "The combined preview.js and preview.css size must be at most 5 MB." }, 413);
+    const [jsBuf, cssBuf] = await Promise.all([js.arrayBuffer(), css.arrayBuffer()]);
+    jsBytes = new Uint8Array(jsBuf); cssBytes = new Uint8Array(cssBuf);
+  } else {
+    return c.json({ error: "Upload a .zip containing preview.js and preview.css, or both files separately." }, 400);
+  }
+  const meta = await savePreviewBundle(c.env, jsBytes, cssBytes);
+  await log(c, { action: "settings.save", label: "Preview bundle", detail: `js ${jsBytes.byteLength} B, css ${cssBytes.byteLength} B` });
   return c.json(meta);
 });
 app.delete("/settings/preview-bundle", humanOnly, ownerOnly, async (c) => {

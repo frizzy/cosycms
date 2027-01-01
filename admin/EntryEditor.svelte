@@ -369,6 +369,7 @@
   // A new draft from the saved draft (not unsaved edits), with a free slug and "(copy)" on the title; times and publication are not carried over.
   async function duplicate() {
     if (!id) return;
+    if (!(await ask({ title: "Duplicate this entry?", message: "Creates a new draft copy from the last saved version.", confirm: "Duplicate" }))) return;
     error = "";
     try {
       const src = await api.get(id), data = copy(src.data);
@@ -544,7 +545,7 @@
       <span class="grp more">
       <button type="button" class="ghost" onclick={() => (previewing = true)}>Preview</button>
       {#if siteLink}<button type="button" class="ghost" onclick={() => window.open(siteLink, "_blank", "noopener")}>{pending ? "View live version" : "View on site"}</button>{/if}
-      {#if id && !c.single}<button type="button" class="icon-btn" aria-label="Copy" title="Copy" onclick={duplicate}><CopyIcon /></button>{/if}
+      {#if id && !c.single}<button type="button" class="ghost" onclick={duplicate}>Duplicate</button>{/if}
       {#if id}<button type="button" class="icon-btn danger-icon" aria-label="Delete" title="Delete" onclick={remove}><TrashIcon /></button>{/if}
       </span>
     </div>

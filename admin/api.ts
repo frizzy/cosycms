@@ -278,6 +278,14 @@ export const api = {
     if (!res.ok) { const e = (await res.json().catch(() => ({}))) as { error?: string }; throw new Error(e.error ?? res.statusText); }
     return (await res.json()) as { exists: boolean; jsSize: number; cssSize: number; updatedAt: string | null };
   },
+  uploadPreviewBundleZip: async (zip: File) => {
+    const fd = new FormData();
+    fd.append("zip", zip);
+    const res = await fetch("/api/settings/preview-bundle", { method: "PUT", body: fd });
+    if (res.status === 401) hooks.unauthorized();
+    if (!res.ok) { const e = (await res.json().catch(() => ({}))) as { error?: string }; throw new Error(e.error ?? res.statusText); }
+    return (await res.json()) as { exists: boolean; jsSize: number; cssSize: number; updatedAt: string | null };
+  },
   deletePreviewBundle: () => call<void>("/settings/preview-bundle", { method: "DELETE" }),
   sitePreviewSpec: async () => { const r = await fetch("/api/preview-spec"); if (!r.ok) throw new Error("Failed to load preview spec."); return r.text(); },
   publishEntry: (id: string) => call<Entry>(`/entries/${id}/publish`, { method: "POST" }),

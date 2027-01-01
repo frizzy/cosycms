@@ -160,6 +160,76 @@ test("preview bundle: upload permissions, frame headers, and removal", async () 
   assert.equal((await t.raw("/api/preview-frame/preview.js")).status, 404);
 });
 
+function makeStoredZip(files: { name: string; content: string }[]): Uint8Array {
+  const enc = new TextEncoder();
+  const locals: Uint8Array[] = [];
+  const centrals: Uint8Array[] = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name);
+    const data = enc.encode(f.content);
+    const local = new Uint8Array(30 + name.length + data.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(8, 0, true); // stored
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, name.length, true);
+    local.set(name, 30);
+    local.set(data, 30 + name.length);
+    locals.push(local);
+
+    const central = new Uint8Array(46 + name.length);
+    const cv = new DataView(central.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, name.length, true);
+    cv.setUint32(42, offset, true);
+    central.set(name, 46);
+    centrals.push(central);
+    offset += local.length;
+  }
+  const cdSize = centrals.reduce((s, c) => s + c.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+  const out = new Uint8Array(offset + cdSize + eocd.length);
+  let p = 0;
+  for (const a of [...locals, ...centrals, eocd]) { out.set(a, p); p += a.length; }
+  return out;
+}
+
+test("preview bundle: accepts a single .zip containing preview.js and preview.css", async () => {
+  const { t } = await seedSite();
+  const zipBytes = makeStoredZip([
+    { name: "dist-preview/preview.js", content: "window.CosyPreview={version:1,render(){/*zip*/}};" },
+    { name: "dist-preview/preview.css", content: ".zip-ok{color:green}" },
+  ]);
+  const fd = new FormData();
+  fd.append("zip", new File([zipBytes as Uint8Array<ArrayBuffer>], "preview-bundle.zip", { type: "application/zip" }));
+  const res = await t.raw("/api/settings/preview-bundle", {
+    method: "PUT",
+    headers: { cookie: `cosy_session=${t.owner}`, origin: "http://localhost" },
+    body: fd,
+  });
+  assert.equal(res.status, 200);
+  const rJs = await t.raw("/api/preview-frame/preview.js");
+  assert.equal(rJs.status, 200);
+  assert.ok((await rJs.text()).includes("/*zip*/"));
+  const rCss = await t.raw("/api/preview-frame/preview.css");
+  assert.equal(rCss.status, 200);
+  assert.ok((await rCss.text()).includes(".zip-ok"));
+});
+
 test("preview: custom blocks render as data-cosy-block divs with escaped props", async () => {
   const t = testEnv();
   const blk = await t.call("PUT", "/blocks/Callout", {

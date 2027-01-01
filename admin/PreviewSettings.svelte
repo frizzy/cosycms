@@ -6,7 +6,8 @@
 
   let siteUrl = $state(""), sitePreviewEnabled = $state(true), siteError = $state(""), siteBusy = $state(false);
   let bundle = $state<{ exists: boolean; jsSize: number; cssSize: number; updatedAt: string | null } | null>(null);
-  let jsFile = $state<File | null>(null), cssFile = $state<File | null>(null), bundleBusy = $state(false), bundleError = $state("");
+  let uploadMode = $state<"zip" | "files">("zip");
+  let jsFile = $state<File | null>(null), cssFile = $state<File | null>(null), zipFile = $state<File | null>(null), bundleBusy = $state(false), bundleError = $state("");
 
   const fmtBytes = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
   const loadSite = () => api.siteUrl().then((r) => { siteUrl = r.url; sitePreviewEnabled = r.sitePreviewEnabled !== false; }, () => {});
@@ -26,11 +27,11 @@
 
   async function uploadBundle(ev: SubmitEvent) {
     ev.preventDefault();
-    if (!jsFile || !cssFile) { bundleError = "Choose both preview.js and preview.css."; return; }
+    if (!zipFile && (!jsFile || !cssFile)) { bundleError = "Choose a .zip file, or both preview.js and preview.css."; return; }
     bundleBusy = true; bundleError = "";
     try {
-      bundle = await api.uploadPreviewBundle(jsFile, cssFile);
-      jsFile = null; cssFile = null;
+      bundle = zipFile ? await api.uploadPreviewBundleZip(zipFile) : await api.uploadPreviewBundle(jsFile!, cssFile!);
+      jsFile = null; cssFile = null; zipFile = null;
       await refreshCollections();
       toast("Preview bundle uploaded");
     } catch (e) { bundleError = (e as Error).message; }
@@ -53,21 +54,31 @@
 <div class="stack">
   <form onsubmit={uploadBundle}>
     <h2>Preview bundle</h2>
-    <p class="muted">Upload a self-contained <code>preview.js</code> and <code>preview.css</code> (up to 5 MB combined) to render drafts right inside the CMS in a sandboxed iframe — no <code>/preview</code> page required on your deployed site.</p>
+    <p class="muted">Upload a single <code>.zip</code> containing <code>preview.js</code> and <code>preview.css</code>, or pick both files separately (up to 5 MB combined). Renders drafts inside a sandboxed iframe with no <code>/preview</code> page required on your site.</p>
     {#if bundle?.exists}
       <p class="muted">Installed: <code>preview.js</code> ({fmtBytes(bundle.jsSize)}) and <code>preview.css</code> ({fmtBytes(bundle.cssSize)}){#if bundle.updatedAt} · updated {new Date(bundle.updatedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{/if}</p>
     {/if}
-    <div class="inline" style="flex-wrap:wrap;gap:.75rem">
-      <label style="flex:1;min-width:12rem">preview.js
-        <input type="file" accept=".js,application/javascript,text/javascript" onchange={(e) => { jsFile = e.currentTarget.files?.[0] ?? null; }} />
-      </label>
-      <label style="flex:1;min-width:12rem">preview.css
-        <input type="file" accept=".css,text/css" onchange={(e) => { cssFile = e.currentTarget.files?.[0] ?? null; }} />
-      </label>
+    <div class="seg" role="tablist" aria-label="Upload format" style="margin-bottom:.75rem">
+      <button type="button" role="tab" aria-selected={uploadMode === "zip"} class:on={uploadMode === "zip"} onclick={() => { uploadMode = "zip"; jsFile = null; cssFile = null; bundleError = ""; }}>ZIP archive</button>
+      <button type="button" role="tab" aria-selected={uploadMode === "files"} class:on={uploadMode === "files"} onclick={() => { uploadMode = "files"; zipFile = null; bundleError = ""; }}>Separate files</button>
     </div>
+    {#if uploadMode === "zip"}
+      <label>Bundle archive (.zip)
+        <input type="file" accept=".zip,application/zip" onchange={(e) => { zipFile = e.currentTarget.files?.[0] ?? null; }} />
+      </label>
+    {:else}
+      <div class="inline" style="flex-wrap:wrap;gap:.75rem">
+        <label style="flex:1;min-width:12rem">preview.js
+          <input type="file" accept=".js,application/javascript,text/javascript" onchange={(e) => { jsFile = e.currentTarget.files?.[0] ?? null; }} />
+        </label>
+        <label style="flex:1;min-width:12rem">preview.css
+          <input type="file" accept=".css,text/css" onchange={(e) => { cssFile = e.currentTarget.files?.[0] ?? null; }} />
+        </label>
+      </div>
+    {/if}
     {#if bundleError}<p class="error">{bundleError}</p>{/if}
     <div class="actions here">
-      <button type="submit" disabled={bundleBusy || !jsFile || !cssFile}>{bundleBusy ? "Uploading…" : bundle?.exists ? "Replace bundle" : "Upload bundle"}</button>
+      <button type="submit" disabled={bundleBusy || (uploadMode === "zip" ? !zipFile : !jsFile || !cssFile)}>{bundleBusy ? "Uploading…" : bundle?.exists ? "Replace bundle" : "Upload bundle"}</button>
       {#if bundle?.exists}<button type="button" class="danger" disabled={bundleBusy} onclick={removeBundle}>Remove bundle</button>{/if}
     </div>
   </form>

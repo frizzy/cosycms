@@ -16,6 +16,88 @@ export const BUNDLE_JS_KEY = "preview-bundle/preview.js";
 export const BUNDLE_CSS_KEY = "preview-bundle/preview.css";
 const BUNDLE_META_KEY = "preview.bundle";
 
+/** Reads a stream up to `max` bytes, throwing if it exceeds the limit (guards against zip bombs). */
+async function readStreamCapped(stream: ReadableStream<Uint8Array>, max: number): Promise<Uint8Array> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) { await reader.cancel().catch(() => {}); throw new Error("The extracted bundle exceeds 5 MB."); }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) { out.set(c, off); off += c.byteLength; }
+  return out;
+}
+
+/** Extracts `preview.js` and `preview.css` from a ZIP archive (stored or deflate), matching by basename. */
+export async function extractPreviewZip(zipBytes: Uint8Array): Promise<{ js: Uint8Array; css: Uint8Array }> {
+  const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
+  const dec = new TextDecoder();
+  // Locate End of Central Directory (EOCD) signature 0x06054b50 from the end of the file.
+  let eocd = -1;
+  for (let i = zipBytes.byteLength - 22; i >= Math.max(0, zipBytes.byteLength - 65557); i--) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error("That doesn't look like a valid .zip file.");
+  const count = view.getUint16(eocd + 10, true);
+  let off = view.getUint32(eocd + 16, true);
+  let js: Uint8Array | undefined, css: Uint8Array | undefined;
+  let totalUncompressed = 0;
+
+  for (let i = 0; i < count; i++) {
+    if (off + 46 > zipBytes.byteLength || view.getUint32(off, true) !== 0x02014b50) {
+      throw new Error("That .zip file appears to be corrupted.");
+    }
+    const method = view.getUint16(off + 10, true);
+    const compSize = view.getUint32(off + 20, true);
+    const nameLen = view.getUint16(off + 28, true);
+    const extraLen = view.getUint16(off + 30, true);
+    const commentLen = view.getUint16(off + 32, true);
+    const localOff = view.getUint32(off + 42, true);
+    const name = dec.decode(zipBytes.subarray(off + 46, off + 46 + nameLen));
+    off += 46 + nameLen + extraLen + commentLen;
+
+    const base = name.split("/").pop()?.toLowerCase() ?? "";
+    if (base !== "preview.js" && base !== "preview.css") continue;
+    if (name.includes("__MACOSX/")) continue;
+    if (localOff + 30 > zipBytes.byteLength || view.getUint32(localOff, true) !== 0x04034b50) {
+      throw new Error("Invalid local file entry in .zip.");
+    }
+    const lNameLen = view.getUint16(localOff + 26, true);
+    const lExtraLen = view.getUint16(localOff + 28, true);
+    const dataStart = localOff + 30 + lNameLen + lExtraLen;
+    if (dataStart + compSize > zipBytes.byteLength) throw new Error("Truncated file entry in .zip.");
+    const slice = zipBytes.subarray(dataStart, dataStart + compSize);
+    const cap = PREVIEW_BUNDLE_MAX_BYTES - totalUncompressed;
+    if (cap <= 0) throw new Error("The combined preview.js and preview.css size must be at most 5 MB.");
+
+    let bytes: Uint8Array;
+    if (method === 0) {
+      if (slice.byteLength > cap) throw new Error("The combined preview.js and preview.css size must be at most 5 MB.");
+      bytes = slice.slice();
+    } else if (method === 8) {
+      const ds = new DecompressionStream("deflate-raw");
+      const writer = ds.writable.getWriter();
+      writer.write(slice as Uint8Array<ArrayBuffer>).catch(() => {});
+      writer.close().catch(() => {});
+      bytes = await readStreamCapped(ds.readable, cap);
+    } else {
+      throw new Error(`Unsupported .zip compression method (${method}). Use standard deflate or stored.`);
+    }
+    totalUncompressed += bytes.byteLength;
+    if (base === "preview.js") js = bytes;
+    else css = bytes;
+  }
+
+  if (!js || !css) throw new Error("The .zip must contain both preview.js and preview.css.");
+  return { js, css };
+}
+
 export type PreviewBundleMeta = { exists: boolean; jsSize: number; cssSize: number; updatedAt: string | null };
 
 export async function getPreviewBundleMeta(d1: D1Database): Promise<PreviewBundleMeta> {
@@ -58,6 +140,7 @@ export function servePreviewFrame(): Response {
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>Preview</title>
+<style>video,img{max-width:100%;height:auto}</style>
 <link rel="stylesheet" href="/api/preview-frame/preview.css" />
 </head>
 <body>

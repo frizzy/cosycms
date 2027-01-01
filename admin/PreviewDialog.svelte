@@ -33,8 +33,6 @@
   });
   $effect(() => { if (open) mode = defaultMode(); });
 
-  const modeLabel = $derived(mode === "bundle" ? "Bundle" : mode === "site" ? "Site /preview" : "Fields");
-
   // Bundle mode: opaque-origin iframe (`sandbox="allow-scripts"` only — NEVER `allow-same-origin`).
   let bundleFrame = $state<HTMLIFrameElement>();
   let bundleReady = $state(false);
@@ -98,24 +96,35 @@
 </script>
 
 {#if open}
-  <dialog bind:this={dlg} use:portal class="preview" class:wide-pv={mode !== "fields"} aria-labelledby="pv-title" oncancel={(e) => { e.preventDefault(); onclose(); }} onclick={(e) => { if (e.target === dlg) onclose(); }}>
-    <header>
+  <dialog bind:this={dlg} use:portal class="preview" class:wide-pv={hasBundle || hasUrl} aria-labelledby="pv-title" oncancel={(e) => { e.preventDefault(); onclose(); }} onclick={(e) => { if (e.target === dlg) onclose(); }}>
+    <header class="pv-head">
       <h1 id="pv-title">Preview</h1>
-      <span class="chip pv-badge">{modeLabel}</span>
-      <div class="inline" style="margin-left:auto;margin-right:.5rem">
-        {#if hasBundle || hasUrl}
-          {#if hasBundle}<button type="button" class={mode === "bundle" ? "" : "ghost"} onclick={() => (mode = "bundle")}>Bundle</button>{/if}
-          {#if hasUrl}<button type="button" class={mode === "site" ? "" : "ghost"} onclick={() => (mode = "site")}>Site /preview</button>{/if}
-          <button type="button" class={mode === "fields" ? "" : "ghost"} onclick={() => (mode = "fields")}>Fields</button>
-        {/if}
-        {#if mode === "bundle"}
-          <button type="button" class="ghost" disabled={pvLoading} onclick={sendBundleData}>{pvLoading ? "Refreshing…" : "Refresh"}</button>
-        {:else if mode === "site"}
-          <button type="button" class="ghost" disabled={pvLoading} onclick={loadUrlFrame}>{pvLoading ? "Refreshing…" : "Refresh"}</button>
-          {#if iframeUrl}<a class="ghost" href={iframeUrl} target="_blank" rel="noopener noreferrer">Open</a>{/if}
-        {/if}
-      </div>
-      <button type="button" class="icon-btn close" aria-label="Close preview" onclick={onclose}><CloseIcon /></button>
+      {#if hasBundle || hasUrl}
+        <div class="seg" role="tablist" aria-label="Preview mode">
+          {#if hasBundle}<button type="button" role="tab" aria-selected={mode === "bundle"} class:on={mode === "bundle"} onclick={() => (mode = "bundle")}>Bundle</button>{/if}
+          {#if hasUrl}<button type="button" role="tab" aria-selected={mode === "site"} class:on={mode === "site"} onclick={() => (mode = "site")}>Site /preview</button>{/if}
+          <button type="button" role="tab" aria-selected={mode === "fields"} class:on={mode === "fields"} onclick={() => (mode = "fields")}>Fields</button>
+        </div>
+      {/if}
+      <span class="spacer"></span>
+      {#if mode === "bundle" || mode === "site"}
+        <button type="button" class="icon-btn" class:spin={pvLoading} disabled={pvLoading} aria-label="Refresh preview" title="Refresh preview" onclick={() => (mode === "bundle" ? sendBundleData() : loadUrlFrame())}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-3-6.7L21 8" />
+            <path d="M21 3v5h-5" />
+          </svg>
+        </button>
+      {/if}
+      {#if mode === "site" && iframeUrl}
+        <a class="icon-btn" href={iframeUrl} target="_blank" rel="noopener noreferrer" aria-label="Open preview in new tab" title="Open in new tab">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            <polyline points="15 3 21 3 21 9" />
+            <line x1="10" y1="14" x2="21" y2="3" />
+          </svg>
+        </a>
+      {/if}
+      <button type="button" class="icon-btn close" aria-label="Close preview" title="Close preview" onclick={onclose}><CloseIcon /></button>
     </header>
 
     {#if mode === "bundle" || mode === "site"}
@@ -159,7 +168,15 @@
 {/if}
 
 <style>
-  dialog.wide-pv { width: min(72rem, 96vw); height: min(88vh, 60rem); display: flex; flex-direction: column; }
+  dialog.wide-pv { width: min(72rem, 96vw); height: min(88vh, 60rem); display: flex; flex-direction: column; overflow-x: hidden; }
+  .pv-head { display: flex; align-items: center; gap: .6rem; flex-wrap: nowrap; }
+  .pv-head h1 { margin: 0; font-size: 1.15rem; white-space: nowrap; }
+  .pv-head .spacer { flex: 1; }
+  .pv-head .close { margin-left: 0; }
   .pv-frame { flex: 1; width: 100%; min-height: 28rem; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
-  .pv-badge { margin-left: .5rem; font-size: .75rem; }
+  .pv { min-width: 0; max-width: 100%; overflow-y: auto; overflow-x: hidden; flex: 1; }
+  .pv :global(section) { min-width: 0; max-width: 100%; }
+  .pv :global(:is(video, img, iframe)) { max-width: 100%; height: auto; }
+  .icon-btn.spin svg { animation: pv-spin .8s linear infinite; }
+  @keyframes pv-spin { to { transform: rotate(360deg); } }
 </style>
