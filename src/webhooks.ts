@@ -1,10 +1,11 @@
 import { drizzle } from "drizzle-orm/d1";
-import { and, desc, eq, isNull, lt, lte } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, lte, or } from "drizzle-orm";
 import { settings, webhookLog } from "./schema.ts";
 import { seal, unseal } from "./seal.ts";
 import { notify } from "./notifications.ts";
 import { fillTemplate, templateError } from "./template.ts";
 import { BODY_VARS } from "./hookvars.ts";
+import { assertPublicUrl } from "./net.ts";
 
 // Webhooks: a web address that is told when something is published, taken off the site or deleted. The list (addresses can carry secrets, like a Slack one) is stored encrypted.
 // A change only queues its deliveries (so a slow or dead address never holds up publishing, even in a bulk publish) and has them sent right after the response, in parallel, waiting up to 4 seconds each;
@@ -53,7 +54,9 @@ export async function callHook(h: Hook, payload: unknown, ms = 4000): Promise<st
   let body: string;
   try { body = h.body ? filled(h.body, payload) : JSON.stringify(payload); if (h.body) JSON.parse(body); } catch { return "its message template doesn't make JSON"; }
   try {
-    const res = await fetch(h.url, { method: "POST", headers: { "content-type": "application/json", "user-agent": "cosycms-webhook", "x-cosy-delivery": (payload as { delivery?: string }).delivery ?? crypto.randomUUID(), ...(h.secret ? { "x-cosy-signature": await sign(h.secret, body) } : {}) }, body, redirect: "manual", signal: AbortSignal.timeout(ms) });
+    assertPublicUrl(h.url);
+    const res = await fetch(h.url, { method: "POST", headers: { "content-type": "application/json", "user-agent": "cosycms-webhook", "x-cosy-delivery": (payload as { delivery?: string }).delivery ?? crypto.randomUUID(), ...(h.secret ? { "x-cosy-signature": await sign(h.secret, body) } : {}) }, body, redirect: "error", signal: AbortSignal.timeout(ms) });
+    await res.body?.cancel().catch(() => {});
     return res.status >= 200 && res.status < 300 ? "" : `answered ${res.status}`;
   } catch (e) { return (e as Error).name === "TimeoutError" ? "took too long" : (e as Error).message; }
 }
@@ -76,13 +79,15 @@ export async function emit(d1: D1Database, env: Env, event: HookEvent, entry: { 
 /** Run by the every-minute job: sends the queued deliveries and tries the failed ones that are due again, gives up after three tries, and tidies old records. */
 export async function retryHooks(d1: D1Database, env: Env, now = Date.now(), only?: string) {
   // only: one hook's id, for "Send now": its waiting deliveries go out at once instead of at their time.
-  const db = drizzle(d1), due = await db.select().from(webhookLog).where(and(eq(webhookLog.status, "retrying"), only ? eq(webhookLog.hookId, only) : lte(webhookLog.nextAt, new Date(now)))).limit(50);
+  const db = drizzle(d1), due = await db.select().from(webhookLog).where(only
+    ? and(eq(webhookLog.status, "retrying"), eq(webhookLog.hookId, only))
+    : and(or(eq(webhookLog.status, "retrying"), eq(webhookLog.status, "sending" as "retrying")), lte(webhookLog.nextAt, new Date(now)))).limit(50);
   let sent = 0;
   if (due.length) {
     let hooks: Hook[];
     try { hooks = await loadHooks(d1, env); } catch { return only ? 0 : undefined; } // can't read the list right now (not the same as removed): leave everything for the next run
-    // Claim each one first (only if nobody else has moved its time since we read it), so a run that overlaps this one doesn't send it again; the outcome below replaces the time.
-    const mine = new Set((await Promise.all(due.map((r) => db.update(webhookLog).set({ nextAt: new Date(now + 120_000) }).where(and(eq(webhookLog.id, r.id), eq(webhookLog.status, "retrying"), r.nextAt ? eq(webhookLog.nextAt, r.nextAt) : isNull(webhookLog.nextAt))).returning({ id: webhookLog.id })))).flat().map((x) => x.id));
+    // Claim each one atomically with a "sending" status + lease, so overlapping runs and send-now can't steal an in-flight delivery.
+    const mine = new Set((await Promise.all(due.map((r) => db.update(webhookLog).set({ status: "sending" as "retrying", nextAt: new Date(now + 120_000) }).where(and(eq(webhookLog.id, r.id), eq(webhookLog.status, r.status), r.nextAt ? eq(webhookLog.nextAt, r.nextAt) : isNull(webhookLog.nextAt))).returning({ id: webhookLog.id })))).flat().map((x) => x.id));
     const won = due.filter((r) => mine.has(r.id));
     sent = won.length;
     await Promise.all(won.map(async (r) => {
@@ -91,7 +96,7 @@ export async function retryHooks(d1: D1Database, env: Env, now = Date.now(), onl
       const why = await callHook(h, { ...JSON.parse(r.body), delivery: r.id }), tries = r.attempts + 1;
       if (!why) await db.update(webhookLog).set({ status: "ok", error: null, attempts: tries, nextAt: null }).where(eq(webhookLog.id, r.id));
       else if (tries >= 3) { await db.update(webhookLog).set({ status: "failed", error: why, attempts: tries, nextAt: null }).where(eq(webhookLog.id, r.id)); await failNote(d1, h, r.event, why, tries); }
-      else await db.update(webhookLog).set(only ? { error: why, nextAt: r.nextAt } : { error: why, attempts: tries, nextAt: new Date(now + RETRY_AFTER[tries - 1]) }).where(eq(webhookLog.id, r.id));
+      else await db.update(webhookLog).set(only ? { status: "retrying", error: why, nextAt: r.nextAt } : { status: "retrying", error: why, attempts: tries, nextAt: new Date(now + RETRY_AFTER[tries - 1]) }).where(eq(webhookLog.id, r.id));
     }));
   }
   if (only) return sent;

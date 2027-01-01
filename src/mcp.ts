@@ -2,6 +2,8 @@ import type { Context } from "hono";
 import { toMarkdown, type Node } from "./markdown.ts";
 import { fromMarkdown, LIBRARY_PREFIX } from "./markdown-import.ts";
 import { entryLabel } from "./fields.ts";
+import { assertPublicUrl, readBodyCapped } from "./net.ts";
+import { MAX_IMAGE_BYTES } from "./images.ts";
 
 // A small MCP server (Streamable HTTP, stateless, JSON replies). Tools don't re-implement anything: each one calls the
 // same /api routes the admin uses, with the caller's own credentials, so validation and permissions are identical.
@@ -124,12 +126,10 @@ const TOOLS: Tool[] = [
       try {
         if (a.base64) bytes = Uint8Array.from(atob(String(a.base64).replace(/^data:[^,]*,/, "")), (ch) => ch.charCodeAt(0));
         else {
-          const u = new URL(a.url ?? "");
-          // shortcut: names are checked, not what they resolve to, so a public name pointing at a private address gets through; resolve and check if untrusted callers are ever allowed
-          if (u.protocol !== "https:" || /^(localhost|\[|\d+\.\d+\.\d+\.\d+$)|\.(local|internal)$/i.test(u.hostname)) throw new Error("bad address");
+          const u = assertPublicUrl(a.url ?? "");
           const res = await fetch(u, { redirect: "error", signal: AbortSignal.timeout(15000) });
-          if (!res.ok) throw new Error("fetch failed");
-          bytes = new Uint8Array(await res.arrayBuffer());
+          if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new Error("fetch failed"); }
+          bytes = await readBodyCapped(res, MAX_IMAGE_BYTES);
         }
       } catch { return { ok: false, body: { error: "Couldn't get the picture. Give a public https `url` (not an IP address) or valid `base64`." } }; }
       const name = String(a.name ?? (a.url ? new URL(a.url).pathname.split("/").pop() : "") ?? "").slice(0, 200) || a.slug;

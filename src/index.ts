@@ -37,6 +37,7 @@ import { build, publish } from "./publish.ts";
 import { fillTemplate, templateError } from "./template.ts";
 import { hasHook, loadAiLimit, loadAppsEnabled, saveAiLimit, saveAppsEnabled, loadDeploy, loadGithub, loadHook, loadPreview, loadTargetInfo, loadTemplateActions, saveDeploy, saveGithub, saveHook, savePreview, saveTemplateActions } from "./settings.ts";
 import { hookTarget } from "./hook.ts";
+import { assertPublicUrl } from "./net.ts";
 import { LocaleCode, LocalesInput, loadLocales, saveLocales } from "./locales.ts";
 import type { Target } from "./targets.ts";
 import { accountRoutes, authRoutes, humanOnly, ownerOnly, publisher, requireAuth } from "./auth.ts";
@@ -495,13 +496,13 @@ app.get("/search/status", ownerOnly, async (c) => {
   const n = (t: string) => c.env.DB.prepare(`select count(*) n from ${t}`).first<{ n: number }>().then((r) => r?.n ?? 0);
   return c.json({ entries: await n("entries"), indexed: await n("search_doc"), links: await n("refs") });
 });
-app.get("/backup/status", ownerOnly, async (c) => {
+app.get("/backup/status", ownerOnly, humanOnly, async (c) => {
   const [r] = await db(c).select().from(settings).where(eq(settings.key, "backup.last"));
   return c.json({ last: r ? (JSON.parse(r.value) as { at: string; detail: string }) : null });
 });
 // Where the off-server backup goes (see src/backup.ts). The owner sets it here; the host's backup script reads it back with the tick token.
 const backupState = async (c: { env: Env["Bindings"] }) => ({ dest: publicView(await loadDest(c.env.DB, c.env)), pubkey: await getPubkey(c.env.DB), test: await getTest(c.env.DB), hasPassword: !!(await getPassword(c.env.DB, c.env)) });
-app.get("/backup/destination", ownerOnly, async (c) => { try { return c.json(await backupState(c)); } catch (e) { return c.json({ error: (e as Error).message }, 500); } });
+app.get("/backup/destination", ownerOnly, humanOnly, async (c) => { try { return c.json(await backupState(c)); } catch (e) { return c.json({ error: (e as Error).message }, 500); } });
 app.put("/backup/destination", ownerOnly, humanOnly, async (c) => {
   const body = await c.req.json().catch(() => null);
   const input = body?.type === "none" ? null : Destination.safeParse(body);
@@ -593,7 +594,12 @@ app.post("/entries", async (c) => {
 app.put("/entries/:id", async (c) => {
   const [old] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
   if (!old) return c.json({ error: "not found" }, 404);
-  const input = await parseEntry(c, await c.req.json(), false, old.keepCase, true);
+  const rawBody = await c.req.json();
+  if (rawBody && typeof rawBody === "object" && "expectedUpdatedAt" in rawBody && rawBody.expectedUpdatedAt != null) {
+    const exp = typeof rawBody.expectedUpdatedAt === "number" ? rawBody.expectedUpdatedAt : Date.parse(String(rawBody.expectedUpdatedAt));
+    if (Number.isFinite(exp) && exp !== old.updatedAt.getTime()) return c.json({ error: "This entry was changed by someone else. Reload it before saving." }, 409);
+  }
+  const input = await parseEntry(c, rawBody, false, old.keepCase, true);
   if (!input.value) return c.json(input.error, 400);
   const [col] = await db(c).select({ dates: collections.dates }).from(collections).where(eq(collections.key, old.collection));
   const given = input.value.publishAt, publishAt = !col?.dates ? null : given === undefined ? old.publishAt : given ? new Date(given) : null;
@@ -602,7 +608,7 @@ app.put("/entries/:id", async (c) => {
   if (!c.get("user").canPublish && (publishAt?.getTime() !== old.publishAt?.getTime() || unpublishAt?.getTime() !== old.unpublishAt?.getTime()))
     return c.json({ error: "This connection can save drafts but not schedule publishing or unpublishing." }, 403);
   if (publishAt && unpublishAt && unpublishAt <= publishAt) return c.json({ error: "The take-down time must be after the go-live time." }, 400);
-  const { locale: _, ...given_ } = input.value; // the language is set when the entry is made
+  const { locale: _, collection: _c, ...given_ } = input.value; // language and collection are fixed when the entry is made
   const row = { ...given_, publishAt, unpublishAt, updatedAt: new Date(), pending: differs(old.live, input.value.slug, input.value.data) };
   try {
     const [res] = await db(c).update(entries).set(row).where(eq(entries.id, old.id)).returning();
@@ -689,7 +695,7 @@ app.post("/health/dismiss", async (c) => {
 
 // Languages. The entries of one thing in each language share a translationGroup (its own id until it has a translation).
 app.get("/locales", async (c) => c.json(await loadLocales(c.env.DB)));
-app.put("/settings/languages", ownerOnly, async (c) => {
+app.put("/settings/languages", ownerOnly, humanOnly, async (c) => {
   const body = await c.req.json().catch(() => undefined);
   const next = body === null ? null : LocalesInput.safeParse(body);
   if (next && !next.success) return c.json({ error: next.error.issues[0].message }, 400);
@@ -701,7 +707,7 @@ app.put("/settings/languages", ownerOnly, async (c) => {
 
 // The old addresses of an entry that still redirect to it (see slugHistory); one can be dropped, say when a new page is going to use it.
 app.get("/entries/:id/redirects", async (c) => c.json((await db(c).select({ slug: slugHistory.slug }).from(slugHistory).where(eq(slugHistory.entryId, c.req.param("id"))).orderBy(desc(slugHistory.at))).map((r) => r.slug)));
-app.delete("/entries/:id/redirects/:slug", async (c) => {
+app.delete("/entries/:id/redirects/:slug", humanOnly, async (c) => {
   const [row] = await db(c).select().from(slugHistory).where(and(eq(slugHistory.entryId, c.req.param("id")), eq(slugHistory.slug, c.req.param("slug"))));
   if (!row) return c.json({ error: "not found" }, 404);
   await db(c).delete(slugHistory).where(and(eq(slugHistory.collection, row.collection), eq(slugHistory.locale, row.locale), eq(slugHistory.slug, row.slug)));
@@ -797,7 +803,9 @@ app.post("/entries/:id/translate", async (c) => {
   const slug = have.some((e) => e.locale === to && e.slug === src.slug) ? nextFreeSlug(src.slug, have.filter((e) => e.locale === to).map((e) => e.slug)) : src.slug;
   const from = (await originalOf(c, group, langs.default)) ?? src, [srcCol] = await db(c).select({ fields: collections.fields }).from(collections).where(eq(collections.key, src.collection));
   const row = { id: crypto.randomUUID(), collection: src.collection, slug, data: src.data, keepCase: src.keepCase, locale: to, translationGroup: group, updatedAt: new Date(), basedOn: from.updatedAt, basedHash: srcCol ? translatableHash(srcCol.fields, from.data) : null };
-  await db(c).batch([db(c).update(entries).set({ translationGroup: group }).where(eq(entries.id, src.id)), db(c).insert(entries).values(row)]);
+  try {
+    await db(c).batch([db(c).update(entries).set({ translationGroup: group }).where(eq(entries.id, src.id)), db(c).insert(entries).values(row)]);
+  } catch (e) { if (isConflict(e)) return c.json({ error: `This already has a version in ${to}.` }, 409); throw e; }
   await log(c, { action: "entry.create", collection: row.collection, entryId: row.id, label: await labelOf(c, row), detail: `${to} version of ${src.slug}` });
   await indexEntry(c, { ...row, live: null } as never);
   return c.json((await attach(c, [shape({ ...row, status: "draft", live: null, pending: false, publishAt: null, publishedAt: null, revisedAt: null, unpublishAt: null } as Row)]))[0], 201);
@@ -836,7 +844,8 @@ async function publishRow(c: { env: Env["Bindings"] }, row: Row, who: { email: s
   // A renamed address keeps working: remember the old one (and forget any that this entry now takes back).
   if (row.live && row.live.slug !== row.slug) await db(c).insert(slugHistory).values({ collection: row.collection, locale: row.locale, slug: row.live.slug, entryId: row.id, at: now }).onConflictDoUpdate({ target: [slugHistory.collection, slugHistory.locale, slugHistory.slug], set: { entryId: row.id, at: now } });
   await db(c).delete(slugHistory).where(and(eq(slugHistory.collection, row.collection), eq(slugHistory.locale, row.locale), eq(slugHistory.slug, row.slug)));
-  const [res] = await db(c).update(entries).set({ previewUntil: null, live: { slug: row.slug, data: ok.value.data }, status: "published", pending: false, publishedAt: row.publishedAt ?? row.publishAt ?? now, revisedAt: now }).where(eq(entries.id, row.id)).returning();
+  const [res] = await db(c).update(entries).set({ previewUntil: null, live: { slug: row.slug, data: ok.value.data }, status: "published", pending: false, publishedAt: row.publishedAt ?? row.publishAt ?? now, revisedAt: now }).where(and(eq(entries.id, row.id), eq(entries.updatedAt, row.updatedAt))).returning();
+  if (!res) return { error: { error: "This entry changed while publishing. Review the latest draft and try again." } };
   await indexEntry(c, res); // the published version counts as a use of what it points at
   const label = await labelOf(c, res);
   await logActivity(c.env.DB, who, { action: "entry.publish", collection: res.collection, entryId: res.id, label, detail: (row.live ? "changes" : "first time") + via });
@@ -1214,7 +1223,7 @@ app.post("/import", humanOnly, ownerOnly, async (c) => {
 
 // History settings: how many saved versions each entry keeps, and how long a deleted entry stays in the trash.
 app.get("/settings/history", ownerOnly, async (c) => c.json(await historyLimits(c.env.DB)));
-app.put("/settings/history", ownerOnly, async (c) => {
+app.put("/settings/history", ownerOnly, humanOnly, async (c) => {
   const b = z.object({ keep: z.number().int().min(1).max(500), trashDays: z.number().int().min(0).max(3650) }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json(b.error.flatten(), 400);
   for (const [k, v] of [["history.keep", b.data.keep], ["history.trashDays", b.data.trashDays]] as const)
@@ -1320,6 +1329,7 @@ app.get("/settings/webhooks", humanOnly, ownerOnly, async (c) => c.json((await l
 app.post("/settings/webhooks", humanOnly, ownerOnly, async (c) => {
   const b = z.object({ url: z.url({ protocol: /^https$/ }).max(500), secret: z.string().trim().max(200).optional(), events: z.array(z.enum(EVENTS)).min(1), body: z.string().trim().max(2000).optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: "Give an https:// address and at least one event." }, 400);
+  try { assertPublicUrl(b.data.url); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
   if (b.data.body && bodyError(b.data.body)) return c.json({ error: bodyError(b.data.body) }, 400);
   const list = await loadHooks(c.env.DB, c.env);
   if (list.length >= 10) return c.json({ error: "That is 10 webhooks. Remove one first." }, 400);
@@ -1450,7 +1460,11 @@ app.put("/settings", ownerOnly, humanOnly, async (c) => {
   const input = Settings.safeParse(await c.req.json());
   if (!input.success) return c.json(input.error.flatten(), 400);
   const { previewBranch, previewDir, liveHook, previewHook, liveMethod, previewMethod, liveAuto, previewAuto, ...github } = input.data;
-  try { await saveGithub(c.env.DB, github, c.env); await savePreview(c.env.DB, { branch: previewBranch, dir: previewDir }); await saveHook(c.env.DB, c.env, "live", liveHook); await saveDeploy(c.env.DB, "live", { method: liveMethod, auto: liveAuto }); await saveDeploy(c.env.DB, "preview", { method: previewMethod, auto: previewAuto }); await saveHook(c.env.DB, c.env, "preview", previewHook); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
+  try {
+    if (liveHook) assertPublicUrl(liveHook);
+    if (previewHook) assertPublicUrl(previewHook);
+    await saveGithub(c.env.DB, github, c.env); await savePreview(c.env.DB, { branch: previewBranch, dir: previewDir }); await saveHook(c.env.DB, c.env, "live", liveHook); await saveDeploy(c.env.DB, "live", { method: liveMethod, auto: liveAuto }); await saveDeploy(c.env.DB, "preview", { method: previewMethod, auto: previewAuto }); await saveHook(c.env.DB, c.env, "preview", previewHook);
+  } catch (e) { return c.json({ error: (e as Error).message }, 400); }
   await log(c, { action: "settings.save", label: "Deploy target" });
   return c.body(null, 204);
 });
@@ -1851,11 +1865,23 @@ root.post("/api/backup/report", async (c) => {
   await setJob(c.env.DB, "backup.check", "daily", new Date(Date.now() + 6 * 3600_000)); // from the first report on, notice if they stop coming
   return c.body(null, 204);
 });
+// JSON body size caps to guard against isolate OOM. Uploads enforce their own 10 MB limit.
+const jsonLimit = (maxSize: number) => bodyLimit({ maxSize, onError: (c) => c.json({ error: "Request body is too large." }, 413) });
+const limitDefault = jsonLimit(2 * 1024 * 1024);
+const limitAi = jsonLimit(8 * 1024 * 1024);
+const limitImport = jsonLimit(10 * 1024 * 1024);
+root.use("/api/*", async (c, next) => {
+  if (c.req.path === "/api/uploads" || c.req.method === "GET" || c.req.method === "HEAD" || c.req.method === "OPTIONS") return next();
+  if (c.req.path.startsWith("/api/ai/")) return limitAi(c, next);
+  if (c.req.path === "/api/import") return limitImport(c, next);
+  return limitDefault(c, next);
+});
 root.use("/api/*", requireAuth);
 root.route("/", accountRoutes);
 root.route("/", app);
 root.all("/mcp", (c, next) => (c.req.method === "POST" ? next() : c.body(null, 405, { allow: "POST" })),
   (c, next) => (c.req.header("authorization")?.match(/^Bearer /i) ? next() : c.json({ error: "Bearer token required." }, 401)),
+  jsonLimit(16 * 1024 * 1024),
   async (c, next) => ((await loadAppsEnabled(c.env.DB)) ? next() : c.json({ error: "Connected apps are turned off on this site." }, 503)), requireAuth, mcpHandler(root));
 export default {
   fetch: (req: Request, env: Env["Bindings"], ctx: ExecutionContext) => root.fetch(req, env, ctx),

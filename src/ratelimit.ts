@@ -15,7 +15,14 @@ export async function wait(d1: D1Database, key: string, limit: number, windowSec
   return r && r.start >= now - windowSec * 1000 && r.count >= limit ? Math.max(1, Math.ceil((r.start + windowSec * 1000 - now) / 1000)) : 0;
 }
 
-/** Whoever is asking: the address Cloudflare or a proxy reports. */
-export const clientOf = (h: Headers) => h.get("cf-connecting-ip") ?? h.get("x-forwarded-for")?.split(",")[0].trim() ?? "unknown";
+/** Whoever is asking: Cloudflare's client header when trusted, otherwise the rightmost proxy-appended X-Forwarded-For entry. */
+export const clientOf = (h: Headers, trustCf = true) => {
+  const cf = trustCf ? h.get("cf-connecting-ip")?.trim() : undefined;
+  if (cf) return cf;
+  const xff = h.get("x-forwarded-for");
+  if (!xff) return "unknown";
+  const parts = xff.split(",").map((s) => s.trim()).filter(Boolean);
+  return parts[parts.length - 1] ?? "unknown";
+};
 
 export const tooMany = (secs: number) => new Response(JSON.stringify({ error: `Too many tries. Wait ${secs < 90 ? `${secs} seconds` : `${Math.ceil(secs / 60)} minutes`} and try again.` }), { status: 429, headers: { "content-type": "application/json", "retry-after": String(secs) } });

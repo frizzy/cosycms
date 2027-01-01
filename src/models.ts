@@ -70,26 +70,29 @@ export async function saveModels(d1: D1Database, env: Env, input: { connections:
   const db = drizzle(d1), was = await loadModels(d1), put = (key: string, value: string) => db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
   const ids = new Set(input.connections.map((c) => c.id));
   if (ids.size !== input.connections.length) throw new Error("Two connections have the same id.");
+  const sealedKeys: { key: string; value: string }[] = [];
   for (const c of input.connections) {
     const hasKey = !!c.apiKey || was.connections.find((x) => x.id === c.id)?.hasKey;
     if (PROVIDERS[c.provider].needsKey && !hasKey) throw new Error(`${c.name || PROVIDERS[c.provider].label} needs an API key.`);
     if (c.provider === "compatible" && !c.baseUrl) throw new Error(`${c.name || "An OpenAI-compatible connection"} needs the address of the server.`);
     if (c.apiKey) {
       if (!env.SETTINGS_KEY) throw new Error("Can't store an API key: SETTINGS_KEY isn't set on the server (openssl rand -base64 32).");
-      await put(keyName(c.id), await seal(c.apiKey, env.SETTINGS_KEY, keyName(c.id)));
+      sealedKeys.push({ key: keyName(c.id), value: await seal(c.apiKey, env.SETTINGS_KEY, keyName(c.id)) });
     }
   }
-  for (const old of was.connections) if (!ids.has(old.id)) await db.delete(settings).where(eq(settings.key, keyName(old.id)));
   const usable = (r: ModelRef) => ids.has(r.connection) && !!r.model.trim();
   const tasks = Object.fromEntries(Object.entries(input.tasks).filter(([k, r]) => TASKS.some((t) => t.key === k) && usable(r)));
-  if (input.actions) {
-    if (new Set(input.actions.map((a) => a.id)).size !== input.actions.length) throw new Error("Two actions have the same id.");
-    await put("models.actions", JSON.stringify(input.actions.map((a) => ({ ...a, ...(usable(a) ? {} : { connection: "", model: "" }) }))));
-  }
-  if (input.persona !== undefined) await put("models.persona", input.persona.trim());
-  if (input.imageSize !== undefined) await put("models.imageSize", String(input.imageSize));
-  await put("models.list", JSON.stringify(input.connections.map(({ apiKey: _, ...c }) => c)));
-  await put("models.tasks", JSON.stringify(tasks));
+  if (input.actions && new Set(input.actions.map((a) => a.id)).size !== input.actions.length) throw new Error("Two actions have the same id.");
+  const batch = [
+    ...sealedKeys.map(({ key, value }) => put(key, value)),
+    ...was.connections.filter((old) => !ids.has(old.id)).map((old) => db.delete(settings).where(eq(settings.key, keyName(old.id)))),
+    ...(input.actions ? [put("models.actions", JSON.stringify(input.actions.map((a) => ({ ...a, ...(usable(a) ? {} : { connection: "", model: "" }) }))))] : []),
+    ...(input.persona !== undefined ? [put("models.persona", input.persona.trim())] : []),
+    ...(input.imageSize !== undefined ? [put("models.imageSize", String(input.imageSize))] : []),
+    put("models.list", JSON.stringify(input.connections.map(({ apiKey: _, ...c }) => c))),
+    put("models.tasks", JSON.stringify(tasks)),
+  ];
+  await db.batch(batch as [(typeof batch)[number], ...(typeof batch)[number][]]);
 }
 
 export const baseOf = (c: { provider: ProviderKey; baseUrl: string }) => (c.baseUrl || PROVIDERS[c.provider].base).replace(/\/+$/, "");

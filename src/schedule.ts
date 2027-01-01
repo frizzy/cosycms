@@ -46,7 +46,7 @@ export async function runDue(d1: D1Database, handlers: Record<string, Handler>, 
     } catch (e) {
       const retry = job.attempts < MAX_ATTEMPTS;
       const message = (e as Error).message.slice(0, 500);
-      await d.update(schedule).set({ status: retry ? "pending" : "failed", error: message, runAt: retry ? new Date(now + backoff(job.attempts)) : job.runAt, updatedAt: new Date() }).where(eq(schedule.id, job.id));
+      await d.update(schedule).set({ status: retry ? "pending" : "failed", error: message, runAt: retry ? new Date(now + backoff(job.attempts)) : job.runAt, updatedAt: new Date() }).where(and(eq(schedule.id, job.id), eq(schedule.status, "running"), eq(schedule.runAt, job.runAt)));
       if (!retry) await onFailed?.(job, message).catch(() => {}); // giving up is worth telling someone about
     }
   }

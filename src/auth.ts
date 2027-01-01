@@ -155,7 +155,11 @@ const personOnly: MiddlewareHandler<AuthEnv> = async (c, next) => (c.get("user")
 export const publisher: MiddlewareHandler<AuthEnv> = async (c, next) => (c.get("user").canPublish ? next() : c.json({ error: "This connection can save drafts but not publish or deploy. Disconnect it in Settings > Connected apps and connect again with \"Also let it publish and deploy\" ticked." }, 403));
 
 /** Only same-site paths, so a sign-in link can't bounce someone to another site. */
-const safeNext = (n: string | undefined) => (n && /^\/(?![/\\])/.test(n) ? n : "/");
+const safeNext = (n: string | undefined) => {
+  if (!n || /[\x00-\x1f\x7f]/.test(n) || !/^\/(?![/\\])/.test(n)) return "/";
+  try { return new URL(n, "https://example.invalid").origin === "https://example.invalid" ? n : "/"; }
+  catch { return "/"; }
+};
 
 // ---- pages ----------------------------------------------------------------------------------------------------------
 const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
@@ -341,6 +345,7 @@ authRoutes.get("/auth/:provider/start", async (c) => {
 
 // Creating the owner with a social account: the same gate as the password form, checked here and remembered in the (server-side) state.
 authRoutes.post("/auth/:provider/setup", async (c) => {
+  const slow = await throttle(c, "setup", 10); if (slow) return slow;
   const denied = await setupDenied(c, (await c.req.json().catch(() => ({}))).setupToken);
   if (denied) return c.json({ error: denied }, 403);
   const url = await beginSocial(c, "/", true);
@@ -392,6 +397,8 @@ authRoutes.get("/.well-known/oauth-authorization-server", (c) => {
 });
 
 authRoutes.post("/oauth/register", async (c) => {
+  const slow = await throttle(c, "oauth-reg", 20); if (slow) return slow;
+  if (!(await loadAppsEnabled(c.env.DB))) return c.json({ error: "access_denied" }, 403);
   const b = await c.req.json<{ client_name?: unknown; redirect_uris?: unknown }>().catch(() => ({} as { client_name?: unknown; redirect_uris?: unknown }));
   const uris = b.redirect_uris;
   if (!Array.isArray(uris) || !uris.length || uris.length > 10 || !uris.every((u) => typeof u === "string" && redirectAllowed(u)))
@@ -487,14 +494,14 @@ accountRoutes.delete("/providers/:id", ownerOnly, humanOnly, async (c) => {
 });
 
 // Apps (MCP clients etc.) this person has connected. A refresh token's expiry minus its lifetime is when it was last issued.
-accountRoutes.get("/connections", async (c) => {
+accountRoutes.get("/connections", personOnly, async (c) => {
   const live = await db(c.env).select().from(tokens).where(and(eq(tokens.kind, "refresh"), eq(tokens.userId, c.get("user").id), gt(tokens.expiresAt, new Date())));
   const names = new Map((await db(c.env).select().from(clients)).map((x) => [x.id, x.name]));
   return c.json(live.filter((t) => t.clientId && names.has(t.clientId)).map((t) => ({ id: t.clientId, name: names.get(t.clientId!), lastActive: t.expiresAt.getTime() - TTL.refresh, publish: t.data?.publish === "1" })));
 });
 
 // Disconnecting removes this person's tokens for the app; the app's registration goes once nobody uses it.
-accountRoutes.delete("/connections/:id", async (c) => {
+accountRoutes.delete("/connections/:id", personOnly, async (c) => {
   const id = c.req.param("id");
   await db(c.env).delete(tokens).where(and(eq(tokens.clientId, id), eq(tokens.userId, c.get("user").id)));
   const [{ n }] = await db(c.env).select({ n: count() }).from(tokens).where(eq(tokens.clientId, id));
@@ -504,7 +511,7 @@ accountRoutes.delete("/connections/:id", async (c) => {
 
 const inviteLink = async (c: { env: AuthEnv["Bindings"]; req: { url: string } }, userId: string) => `${new URL(c.req.url).origin}/invite/${await issue(c.env, "invite", { userId })}`;
 
-accountRoutes.get("/people", ownerOnly, async (c) =>
+accountRoutes.get("/people", ownerOnly, personOnly, async (c) =>
   c.json((await db(c.env).select().from(users).orderBy(users.createdAt)).map((u) => ({ id: u.id, email: u.email, role: u.role, name: u.name, avatar: u.avatar, hasPassword: !!u.passwordHash, twoFactor: !!u.totpEnabled }))));
 
 accountRoutes.post("/people", ownerOnly, humanOnly, async (c) => {

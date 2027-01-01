@@ -47,7 +47,9 @@ export async function contentResponse(env: { DB: D1Database; BLOBS: R2Bucket }, 
   if (!channel) return json({ error: "A content token is needed: Authorization: Bearer cosy_c_…" }, 401);
   const url = new URL(req.url), blob = url.pathname.match(/^\/api\/content\/blob\/([^/]+)$/);
   if (blob) {
-    const key = `media/${blob[1]}`, o = KEY_RE.test(key) ? await r2Store(env.BLOBS).get(key) : null;
+    const key = `media/${blob[1]}`;
+    const allowed = KEY_RE.test(key) && (await snapshot(env.DB, channel)).some((c) => "file" in c && c.file === key);
+    const o = allowed ? await r2Store(env.BLOBS).get(key) : null;
     return o ? new Response(o.body, { headers: { "content-type": o.contentType, "content-length": String(o.size), "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff" } }) : json({ error: "not found" }, 404);
   }
   const prefix = url.searchParams.get("prefix") ?? "", locale = url.searchParams.get("locale") || undefined, files = (await snapshot(env.DB, channel, locale)).filter((c) => c.path.startsWith(prefix));

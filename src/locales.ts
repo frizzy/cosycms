@@ -1,7 +1,7 @@
 import { drizzle } from "drizzle-orm/d1";
 import { eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
-import { entries, settings } from "./schema.ts";
+import { entries, settings, slugHistory } from "./schema.ts";
 
 // The site's languages. Without any, entries have locale "" and nothing about publishing changes. With them, every entry has one of the
 // codes (the default language for the ones that existed before), and a translation is a separate entry in the same translationGroup.
@@ -26,12 +26,21 @@ export async function saveLocales(d1: D1Database, next: Locales | null): Promise
   const gone = inUse.filter((r) => (next ? !next.list.includes(r.locale) : r.locale !== old?.default)); // turning them off only strands what is not in the default language
   if (gone.length) return `There are entries in ${gone.map((r) => r.locale).join(", ")}. Delete or move them before removing ${gone.length === 1 ? "that language" : "those languages"}.`;
   if (!next) {
-    await db.delete(settings).where(eq(settings.key, KEY));
-    await db.update(entries).set({ locale: "" }).where(ne(entries.locale, ""));
+    await db.batch([
+      db.delete(settings).where(eq(settings.key, KEY)),
+      db.update(entries).set({ locale: "" }).where(ne(entries.locale, "")),
+      db.update(slugHistory).set({ locale: "" }).where(ne(slugHistory.locale, "")),
+    ]);
     return null;
   }
-  await db.insert(settings).values({ key: KEY, value: JSON.stringify(next) }).onConflictDoUpdate({ target: settings.key, set: { value: JSON.stringify(next) } });
-  if (!old) await db.update(entries).set({ locale: next.default }).where(eq(entries.locale, ""));
+  const batch = [
+    db.insert(settings).values({ key: KEY, value: JSON.stringify(next) }).onConflictDoUpdate({ target: settings.key, set: { value: JSON.stringify(next) } }),
+    ...(!old ? [
+      db.update(entries).set({ locale: next.default }).where(eq(entries.locale, "")),
+      db.update(slugHistory).set({ locale: next.default }).where(eq(slugHistory.locale, "")),
+    ] : []),
+  ];
+  await db.batch(batch as [(typeof batch)[number], ...(typeof batch)[number][]]);
   return null;
 }
 
