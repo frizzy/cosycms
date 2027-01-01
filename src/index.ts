@@ -61,6 +61,7 @@ const Input = z.object({
   locale: LocaleCode.optional(), // when creating, which language the entry is in (default: the site's default); never changed afterwards
   publishAt: z.iso.datetime().nullish(), // go-live time (collections with dates); absent = leave as is, null = clear
   unpublishAt: z.iso.datetime().nullish(), // the time it comes off the site again; same rules
+  publishedAt: z.iso.datetime().nullish(), // historical/display published date (editable even when live, e.g. for imported entries)
   keepCase: z.record(z.string(), z.array(z.string())).optional(), // per field, text the person chose to leave as typed (see casing.ts); absent = use what is remembered
 });
 
@@ -606,7 +607,7 @@ app.post("/entries", async (c) => {
   if (langs ? !langs.list.includes(locale) : input.value.locale) return c.json({ error: langs ? `${locale} isn't one of the site's languages.` : "The site has no languages set up." }, 400);
   if (!c.get("user").canPublish && (input.value.publishAt || input.value.unpublishAt))
     return c.json({ error: "This connection can save drafts but not schedule publishing or unpublishing." }, 403);
-  const row = { ...input.value, locale, id: crypto.randomUUID(), updatedAt: new Date(), publishAt: col?.dates && input.value.publishAt ? new Date(input.value.publishAt) : null, unpublishAt: col?.dates && input.value.unpublishAt ? new Date(input.value.unpublishAt) : null };
+  const row = { ...input.value, locale, id: crypto.randomUUID(), updatedAt: new Date(), publishAt: col?.dates && input.value.publishAt ? new Date(input.value.publishAt) : null, unpublishAt: col?.dates && input.value.unpublishAt ? new Date(input.value.unpublishAt) : null, publishedAt: col?.dates && input.value.publishedAt ? new Date(input.value.publishedAt) : null };
   if (col?.single && (await db(c).select({ n: count() }).from(entries).where(and(eq(entries.collection, row.collection), eq(entries.locale, locale))))[0].n) return c.json({ error: `This collection holds a single entry${locale ? ` per language` : ""}. Edit that one instead.` }, 409);
   try { await db(c).insert(entries).values(row); }
   catch (e) { if (isConflict(e)) return c.json({ error: `slug already exists in this collection${locale ? ` in ${locale}` : ""}` }, 409); throw e; }
@@ -614,7 +615,7 @@ app.post("/entries", async (c) => {
   await syncSchedule(c, { ...row, live: null });
   await approveIfScheduledByOwner(c, row as Row);
   await indexEntry(c, { ...row, live: null });
-  return c.json((await attach(c, [shape({ ...row, status: "draft", live: null, pending: false, publishedAt: null, revisedAt: null, translationGroup: null, basedOn: null, basedHash: null, previewUntil: null })]))[0], 201);
+  return c.json((await attach(c, [shape({ ...row, status: "draft", live: null, pending: false, revisedAt: null, translationGroup: null, basedOn: null, basedHash: null, previewUntil: null })]))[0], 201);
 });
 
 app.put("/entries/:id", async (c) => {
@@ -631,14 +632,16 @@ app.put("/entries/:id", async (c) => {
   const given = input.value.publishAt, publishAt = !col?.dates ? null : given === undefined ? old.publishAt : given ? new Date(given) : null;
   if (old.live && publishAt?.getTime() !== old.publishAt?.getTime()) return c.json({ error: "The go-live time is locked while the entry is published. Unpublish it first to change it." }, 409);
   const givenOff = input.value.unpublishAt, unpublishAt = !col?.dates ? null : givenOff === undefined ? old.unpublishAt : givenOff ? new Date(givenOff) : null;
-  if (!c.get("user").canPublish && (publishAt?.getTime() !== old.publishAt?.getTime() || unpublishAt?.getTime() !== old.unpublishAt?.getTime()))
-    return c.json({ error: "This connection can save drafts but not schedule publishing or unpublishing." }, 403);
+  const givenPub = input.value.publishedAt, publishedAt = !col?.dates ? old.publishedAt : givenPub === undefined ? old.publishedAt : givenPub ? new Date(givenPub) : null;
+  if (!c.get("user").canPublish && (publishAt?.getTime() !== old.publishAt?.getTime() || unpublishAt?.getTime() !== old.unpublishAt?.getTime() || publishedAt?.getTime() !== old.publishedAt?.getTime()))
+    return c.json({ error: "This connection can save drafts but not schedule or change publish dates." }, 403);
   if (publishAt && unpublishAt && unpublishAt <= publishAt) return c.json({ error: "The take-down time must be after the go-live time." }, 400);
   const { locale: _, collection: _c, ...given_ } = input.value; // language and collection are fixed when the entry is made
-  const row = { ...given_, publishAt, unpublishAt, updatedAt: new Date(), pending: differs(old.live, input.value.slug, input.value.data) };
+  const pubChanged = publishedAt?.getTime() !== old.publishedAt?.getTime();
+  const row = { ...given_, publishAt, unpublishAt, publishedAt, updatedAt: new Date(), pending: differs(old.live, input.value.slug, input.value.data) || (!!old.live && pubChanged) };
   try {
     const [res] = await db(c).update(entries).set(row).where(eq(entries.id, old.id)).returning();
-    const changed = [...(old.slug !== res.slug ? ["slug"] : []), ...changedKeys(old.data, res.data)];
+    const changed = [...(old.slug !== res.slug ? ["slug"] : []), ...(pubChanged ? ["publishedAt"] : []), ...changedKeys(old.data, res.data)];
     if (changed.length) await log(c, { action: "entry.save", collection: res.collection, entryId: res.id, label: await labelOf(c, res), detail: changed.join(", "), before: { slug: old.slug, data: old.data } });
     await syncSchedule(c, res);
     if (res.previewUntil && res.previewUntil > new Date()) await autoDeploy(c); // what is on the preview site follows the draft

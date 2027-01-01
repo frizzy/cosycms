@@ -33,7 +33,7 @@ export type Entry = {
   takeDown?: { at: string; failed: boolean; error?: string }; // comes off the site at `at`
   thumb?: string; // list view only: storage key of the thumbnail image, when the collection has a thumbnail field
 };
-export type EntryInput = Pick<Entry, "collection" | "slug" | "data" | "publishAt" | "unpublishAt"> & { keepCase?: Record<string, string[]>; locale?: string; expectedUpdatedAt?: string };
+export type EntryInput = Pick<Entry, "collection" | "slug" | "data" | "publishAt" | "unpublishAt" | "publishedAt"> & { keepCase?: Record<string, string[]>; locale?: string; expectedUpdatedAt?: string };
 
 // The store sets this so a signed-out API call sends the user to the login screen.
 export const hooks = { unauthorized: () => {} };

@@ -22,6 +22,7 @@
   import HistoryIcon from "./HistoryIcon.svelte";
   import BackIcon from "./BackIcon.svelte";
   import CopyIcon from "./CopyIcon.svelte";
+  import EditIcon from "./EditIcon.svelte";
   import TrashIcon from "./TrashIcon.svelte";
   import PreviewDialog from "./PreviewDialog.svelte";
   import AiDraft from "./AiDraft.svelte";
@@ -31,7 +32,8 @@
   let { collection, id }: { collection: string; id?: string } = $props();
 
   const c = store.collections.find((x) => x.key === collection)!;
-  const GO_LIVE = { key: "publishAt", label: "Go live", type: "datetime" } as Field, TAKE_DOWN = { key: "unpublishAt", label: "Take down", type: "datetime" } as Field;
+  const GO_LIVE = { key: "publishAt", label: "Go live", type: "datetime" } as Field, TAKE_DOWN = { key: "unpublishAt", label: "Take down", type: "datetime" } as Field, PUBLISHED_AT = { key: "publishedAt", label: "Published date", type: "datetime" } as Field;
+  let editPublishedAt = $state(false);
   let slug = $state("");
   // The language is chosen when an entry is made (the list's language filter is the starting point) and fixed after that; translations are separate entries.
   let locale = $state(!id && store.listLocale && store.locales?.list.includes(store.listLocale) ? store.listLocale : store.locales?.default ?? ""), translations = $state<Translation[] | null>(null); // null until fetched, so the other languages aren't offered as missing meanwhile
@@ -105,8 +107,8 @@
 
   // Unsaved-changes tracking. Empty values are normalised away so a form that merely rendered isn't "dirty".
   const present = (v: unknown) => !(v === "" || v == null || v === false || (Array.isArray(v) && !v.length) || (typeof v === "number" && Number.isNaN(v)));
-  const fpOf = (s: string, up: string | null | undefined, down: string | null | undefined, d: Record<string, unknown>) => JSON.stringify([s, up ?? null, down ?? null, Object.entries(d).filter(([, v]) => present(v)).sort(([x], [y]) => (x < y ? -1 : 1))]);
-  const fingerprint = () => fpOf(slug, publishAt, unpublishAt, data);
+  const fpOf = (s: string, up: string | null | undefined, down: string | null | undefined, d: Record<string, unknown>, pub?: string | null | undefined) => JSON.stringify([s, up ?? null, down ?? null, pub ?? null, Object.entries(d).filter(([, v]) => present(v)).sort(([x], [y]) => (x < y ? -1 : 1))]);
+  const fingerprint = () => fpOf(slug, publishAt, unpublishAt, data, publishedAt);
   let baseline = $state<string>();
   const rebase = () => (baseline = fingerprint());
   // A draft with a future go-live time is scheduled when saved, and can't be published by hand until then.
@@ -225,10 +227,10 @@
   async function persist(keepCase: Record<string, string[]> = kept): Promise<string | null> {
     error = "";
     if (slugStatus === "taken") { error = `That slug is already used by another entry in this collection${locale ? ` in ${langName(locale)}` : ""}.`; return null; }
-    const clean = cleanData(), sentSlug = slug, sentUp = publishAt, sentDown = unpublishAt;
+    const clean = cleanData(), sentSlug = slug, sentUp = publishAt, sentDown = unpublishAt, sentPub = publishedAt;
     saving = true;
     try {
-      const body = { collection, slug: sentSlug, data: clean, ...(id && seenAt ? { expectedUpdatedAt: seenAt } : {}), ...(!id && store.locales ? { locale } : {}), ...(Object.keys(keepCase).length ? { keepCase } : {}), ...(c.dates ? { publishAt: sentUp || null, unpublishAt: sentDown || null } : {}) };
+      const body = { collection, slug: sentSlug, data: clean, ...(id && seenAt ? { expectedUpdatedAt: seenAt } : {}), ...(!id && store.locales ? { locale } : {}), ...(Object.keys(keepCase).length ? { keepCase } : {}), ...(c.dates ? { publishAt: sentUp || null, unpublishAt: sentDown || null, publishedAt: sentPub || null } : {}) };
       let target = id, saved: Record<string, unknown> = {};
       if (id) { const e = await api.update(id, body); seenAt = e.updatedAt; liveSlug = e.liveSlug; saved = e.data; kept = e.keepCase ?? {}; ({ published, pending, schedule: sched, publishAt, unpublishAt, publishedAt, revisedAt, previewUntil } = e); }
       else { const e = await api.create(body); target = createdId = e.id; sched = e.schedule; saved = e.data; kept = e.keepCase ?? {}; }
@@ -244,7 +246,7 @@
       refreshCounts();
       savedSlug = sentSlug; if (source) locked = true;
       // Compute baseline from the snapshot that was actually sent+normalized, so edits typed mid-save stay dirty and keep their local draft.
-      baseline = fpOf(sentSlug, publishAt ?? sentUp, unpublishAt ?? sentDown, clean);
+      baseline = fpOf(sentSlug, publishAt ?? sentUp, unpublishAt ?? sentDown, clean, publishedAt ?? sentPub);
       const stillClean = fingerprint() === baseline;
       store.dirty = !stillClean;
       if (stillClean) { dropDraft(); found = null; }
@@ -514,7 +516,20 @@
             {:else if unpublishAt}<small class="muted">{published || publishAt ? "It comes off the site and deploys then; the draft stays." : "Once published, it comes off the site and deploys then; the draft stays."}</small>{:else if !unpublishAt}<small class="muted">Optional. Set a time to have it taken off the site and deployed then.</small>{/if}
             {#if !published && publishAt && Date.parse(publishAt) <= Date.now()}<small class="error">That time has passed, so it won't be scheduled. Pick a later time, or clear it.</small>{/if}
             {#if !published && !publishAt}<small class="muted">Optional. Set a future time and Save and schedule to have it published and deployed then.</small>{/if}
-            {#if publishedAt}<small class="muted">First published {new Date(publishedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{revisedAt && revisedAt !== publishedAt ? `, last revised ${new Date(revisedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""}.</small>{/if}
+            {#if editPublishedAt}
+              <div class="stack" style="gap:.4rem">
+                <FieldInput field={PUBLISHED_AT} bind:value={publishedAt} />
+                <div class="inline" style="justify-content:space-between">
+                  <small class="muted">Displayed on the site (past dates allowed).</small>
+                  <button type="button" class="ghost" onclick={() => (editPublishedAt = false)}>Done</button>
+                </div>
+              </div>
+            {:else}
+              <div class="side-lbl-row" style="align-items:flex-start;gap:.4rem">
+                <small class="muted" style="flex:1">{publishedAt ? `First published ${new Date(publishedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}${revisedAt && revisedAt !== publishedAt ? `, last revised ${new Date(revisedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""}.` : "Not published yet."}</small>
+                {#if id}<button type="button" class="icon-btn" style="width:1.5rem;height:1.5rem;flex:none" aria-label="Edit published date" title="Edit published date" onclick={() => (editPublishedAt = true)}><EditIcon size={13} /></button>{/if}
+              </div>
+            {/if}
           {/if}
 
           {#if c.stats || c.fields.some((f) => f.type === "richtext")}{@const st = entryStats(c.fields, data, c.bodyField)}<p class="muted stats">{st.wordCount.toLocaleString()} {st.wordCount === 1 ? "word" : "words"}{st.readingTime ? ` · ${st.readingTime} min read` : ""}</p>{/if}
