@@ -14,6 +14,8 @@ import type { TemplateAction } from "../src/template";
 export type { TemplateAction };
 export type AiAction = ModelRef & { id: string; label: string; prompt: string; collections: string[]; page: boolean; picture: boolean };
 export type ModelSettings = { connections: ModelConnection[]; tasks: Record<string, ModelRef>; actions: AiAction[]; persona: string; imageSize: number; builtinActions: { id: string; label: string; prompt: string }[]; providers: Record<string, { label: string; base: string; needsKey: boolean }>; taskList: { key: string; label: string; hint: string }[] };
+export type TranslationCell = { id: string; status: "draft" | "published"; pending: boolean; behind: boolean } | null;
+export type TranslationStatusRow = { group: string; collection: string; collectionLabel: string; label: string; sourceId: string; cells: Record<string, TranslationCell> };
 export type Translation = { id: string; locale: string; slug: string; status: "draft" | "published"; pending: boolean; behind: boolean }; // behind: the default language's version was saved after this one
 export type Entry = {
   id: string; collection: string; slug: string;
@@ -200,6 +202,7 @@ export const api = {
   locales: () => call<Locales>("/locales"),
   saveLocales: (l: Locales) => call<Locales>("/settings/languages", { method: "PUT", body: JSON.stringify(l) }),
   translations: (id: string) => call<Translation[]>(`/entries/${id}/translations`),
+  translationStatus: (collection?: string) => call<{ locales: Locales; rows: TranslationStatusRow[] }>(`/translations/status${collection ? `?collection=${encodeURIComponent(collection)}` : ""}`),
   models: () => call<ModelSettings>("/settings/models"),
   saveModels: (b: { connections: (ModelConnection & { apiKey?: string })[]; tasks: Record<string, ModelRef>; actions: AiAction[]; persona: string; imageSize: number }) => call<Pick<ModelSettings, "connections" | "tasks" | "actions" | "persona" | "imageSize">>("/settings/models", { method: "PUT", body: JSON.stringify({ ...b, connections: b.connections.map(({ hasKey: _, ...c }) => c) }) }),
   aiActions: () => call<{ recipes: TemplateAction[]; actions: { id: string; label: string; collections: string[]; page: boolean; picture: boolean }[]; translate: string | null; chat: boolean; imageSize: number }>("/ai/actions"),

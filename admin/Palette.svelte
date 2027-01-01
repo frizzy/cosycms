@@ -47,6 +47,7 @@
     ...helpPages.map((h) => ({ id: `h-${h.slug}`, label: `Help: ${h.title}`, hint: "Help", go: to(`#/help/${h.slug}`) })),
     { id: "health", label: "Health", hint: "Page", go: to("#/health") },
     { id: "links", label: "Health: Broken links", hint: "Page", go: to("#/health/links") },
+    ...(store.locales && store.locales.list.length > 1 ? [{ id: "trhealth", label: "Health: Translations", hint: "Page", go: to("#/health/translations") }] : []),
     { id: "notif", label: "Notifications", hint: "Page", go: to("#/notifications") },
     { id: "act", label: "Activity", hint: "Page", go: to("#/activity") },
     { id: "trash", label: "Trash", hint: "Page", go: to("#/trash") },

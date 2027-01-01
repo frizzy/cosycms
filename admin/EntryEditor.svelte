@@ -161,6 +161,22 @@
   $effect(() => { seenAt; if (id && store.locales) api.translations(id).then((t) => (translations = t), () => {}); });
   // `ai`: also fill the new draft with a translation made by the language model. If that fails the draft is still there, as a copy.
   let working = $state("");
+  let showOrig = $state(false), origEntry = $state<Entry | null>(null), origBusy = $state(false);
+  async function toggleOrig(origId: string) {
+    if (showOrig) { showOrig = false; return; }
+    showOrig = true;
+    if (origEntry?.id === origId) return;
+    origBusy = true;
+    try { origEntry = await api.get(origId); } catch (e) { error = (e as Error).message; showOrig = false; }
+    origBusy = false;
+  }
+  function docText(node: unknown): string {
+    if (!node || typeof node !== "object") return "";
+    const n = node as { text?: string; type?: string; content?: unknown[] };
+    if (typeof n.text === "string") return n.text;
+    const inner = Array.isArray(n.content) ? n.content.map(docText).join(n.type === "doc" ? "\n\n" : "") : "";
+    return n.type === "paragraph" || n.type === "heading" ? inner : inner;
+  }
   async function translate(to: string, ai = false) {
     if (!id) return;
     if (dirty) { error = "Save your changes first, so the new version starts from them."; return; }
@@ -441,6 +457,7 @@
                   {:else if translations}<button type="button" class="lang add" disabled={!!working} onclick={() => translate(l)}>Add {langName(l)}</button>{#if store.aiTranslate}<button type="button" class="lang add" disabled={!!working} onclick={() => translate(l, true)}>Translate to {langName(l)}</button>{/if}{/if}
                 {/each}
                 {#if store.aiTranslate && locale !== store.locales.default && translations}<button type="button" class="lang add" disabled={!!working} onclick={() => aiTranslate("all")}>Translate this draft</button>{/if}
+                {#if locale !== store.locales.default}{@const refOrig = translations?.find((x) => x.locale === store.locales?.default)}{#if refOrig}<button type="button" class="lang add" onclick={() => toggleOrig(refOrig.id)}>{showOrig ? `Hide ${langName(refOrig.locale)}` : `Compare ${langName(refOrig.locale)}`}</button>{/if}{/if}
                 {#if working}<p class="muted" role="status">{working}</p>{/if}
                 {#if translations?.find((x) => x.id === id)?.behind}{@const orig = translations.find((x) => x.locale === store.locales?.default)}
                   <div class="notice behind">
@@ -457,6 +474,23 @@
               {/if}
             </div>
           </div>
+          {#if showOrig && origEntry}
+            <div class="side-card stack orig-ref">
+              <h2 class="side-h">{langName(origEntry.locale)} original</h2>
+              {#if origBusy}<p class="muted" style="font-size:.85rem">Loading…</p>
+              {:else}
+                {#each c.fields.filter((f) => (f.type === "text" || f.type === "textarea" || f.type === "richtext") && origEntry!.data[f.key]) as f (f.key)}
+                  {@const txt = f.type === "richtext" ? docText(origEntry.data[f.key]).trim() : String(origEntry.data[f.key] ?? "").trim()}
+                  {#if txt}
+                    <div class="orig-field">
+                      <span class="muted orig-lbl">{f.label}</span>
+                      <p class="orig-txt">{txt}</p>
+                    </div>
+                  {/if}
+                {/each}
+              {/if}
+            </div>
+          {/if}
         {/if}
 
         <div class="side-card stack">
@@ -552,6 +586,10 @@
   .usage ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; max-height: 14rem; overflow: auto; }
   .usage li { overflow-wrap: anywhere; }
   .danger-icon:hover { color: var(--danger); }
+  .orig-ref { max-height: 22rem; overflow-y: auto; }
+  .orig-field { display: grid; gap: .15rem; }
+  .orig-lbl { font-size: .78rem; font-weight: 600; }
+  .orig-txt { margin: 0; font-size: .85rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg); }
   @media (max-width: 960px) {
     .entry-grid { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
     .entry-side { position: static; }

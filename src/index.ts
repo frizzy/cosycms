@@ -749,6 +749,38 @@ app.get("/entries/:id/translations", async (c) => {
   return c.json(list.map((e) => ({ ...e, behind: behind.has(e.id) })));
 });
 
+app.get("/translations/status", async (c) => {
+  const langs = await loadLocales(c.env.DB);
+  if (!langs) return c.json({ locales: null, rows: [] });
+  const only = c.req.query("collection");
+  const cols = new Map((await db(c).select().from(collections)).map((k) => [k.key, k]));
+  const all = await db(c).select().from(entries).where(only ? eq(entries.collection, only) : undefined).orderBy(desc(entries.updatedAt));
+  const behind = await behindOf(c, all.map((e) => e.id));
+  const groups = new Map<string, Row[]>();
+  for (const e of all) {
+    const g = e.translationGroup ?? e.id;
+    groups.set(g, [...(groups.get(g) ?? []), e]);
+  }
+  const rows = [...groups.entries()].map(([group, list]) => {
+    const src = list.find((e) => e.locale === langs.default) ?? list[0];
+    const col = cols.get(src.collection);
+    const cells: Record<string, { id: string; status: "draft" | "published"; pending: boolean; behind: boolean } | null> = {};
+    for (const l of langs.list) {
+      const hit = list.find((e) => e.locale === l);
+      cells[l] = hit ? { id: hit.id, status: hit.status, pending: !!hit.pending, behind: behind.has(hit.id) } : null;
+    }
+    return {
+      group,
+      collection: src.collection,
+      collectionLabel: col?.label ?? src.collection,
+      label: col ? entryLabel(col.fields, src.data, src.slug, col.titleField) : src.slug,
+      sourceId: src.id,
+      cells,
+    };
+  });
+  return c.json({ locales: langs, rows });
+});
+
 const originalOf = async (c: { env: Env["Bindings"] }, group: string, def: string) => (await db(c).select().from(entries).where(and(or(eq(entries.translationGroup, group), eq(entries.id, group)), eq(entries.locale, def))))[0];
 
 // The original's data as it was when the translation was made (or last marked up to date): the `before` of its first save after that moment (a couple of seconds' grace so the save that made it isn't counted).
