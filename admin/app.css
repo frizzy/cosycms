@@ -47,7 +47,7 @@ nav a { padding:.4rem .6rem; border-radius:var(--radius); color:var(--ink); text
 nav a:hover { background:var(--nav-on); }
 nav a.active { background:var(--nav-on); color:var(--accent-text); font-weight:600; }
 nav a.muted { color:var(--muted); }
-main { display:flex; flex-direction:column; min-height:calc(100vh - 3.25rem); width:100%; max-width:46rem; margin:0 auto; padding:2.25rem 2rem 0; }
+main { display:flex; flex-direction:column; min-height:calc(100vh - 3.25rem); width:100%; max-width:46rem; margin:0 auto; padding:1.5rem 2rem 0; }
 main > form { flex:1; display:flex; flex-direction:column; }
 main:not(:has(> form))::after { content:""; display:block; flex:none; height:3.5rem; } /* pages without a sticky save bar end with some air */
 
@@ -104,7 +104,7 @@ button.link { background:none; color:var(--accent); padding:0; border:0; font:in
 /* Sticky action bar: Save and its status never scroll away. */
 .actions.here { position:static; margin:.2rem 0 0; padding:.6rem 0 1.2rem; background:none; border-top:0; }
 .actions .grp { display:flex; flex-wrap:wrap; gap:.6rem; } .actions .grp.more { margin-left:auto; }
-.actions { position:sticky; bottom:0; z-index:5; display:flex; align-items:center; flex-wrap:wrap; gap:.6rem; margin:auto -2rem 0; padding:.85rem 2rem; background:var(--bg); border-top:1px solid var(--hairline); }
+.actions { position:sticky; bottom:0; z-index:5; display:flex; align-items:center; flex-wrap:wrap; gap:.6rem; margin:auto -2rem 0; padding:.6rem 2rem; background:var(--bg); border-top:1px solid var(--hairline); }
 .status { margin-left:auto; font-size:.88rem; text-align:right; }
 .dirty { color:var(--warn); }
 .dirty::before { content:""; display:inline-block; width:.5rem; height:.5rem; border-radius:50%; background:var(--warn); margin-right:.45rem; }
@@ -253,7 +253,7 @@ nav a.active svg { color:var(--accent-text); }
 .corner { position:fixed; top:.75rem; right:.75rem; }
 
 /* List pages use the room they're given; forms stay narrow so lines of text stay readable. */
-main.wide { max-width:72rem; }
+main.wide { max-width:78rem; }
 .search { margin-bottom:1.1rem; max-width:26rem; }
 table.list { table-layout:fixed; }
 table.list.busy { opacity:.6; transition:opacity .15s; }
@@ -353,7 +353,12 @@ dialog.lightbox img { max-width:92vw; max-height:82vh; object-fit:contain; borde
 .listbar > button[aria-pressed=true] { background:var(--accent-soft); color:var(--accent-text); font-weight:600; }
 .sched { display:inline-flex; align-items:center; gap:.3rem; margin-left:.6rem; color:var(--accent-text); font-size:.85em; } .sched.failed { color:var(--danger); }
 p.notice.sched { display:flex; align-items:center; gap:.5rem; } p.notice.sched.failed { background:var(--danger-soft); color:var(--danger); }
-.dt { position:relative; } .dt-trigger { width:100%; text-align:left; font:400 1rem var(--sans); color:var(--ink); background-color:var(--surface); padding:.55rem .7rem; border:1px solid transparent; border-radius:var(--radius); }
+.dt { position:relative; }
+.dt-row { display:flex; align-items:center; gap:.25rem; }
+.dt-trigger { flex:1; min-width:0; display:flex; align-items:center; justify-content:space-between; gap:.5rem; text-align:left; font:400 .95rem var(--sans); color:var(--ink); background-color:var(--surface); padding:.55rem .7rem; border:1px solid transparent; border-radius:var(--radius); }
+.dt-val { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dt-ico { display:inline-flex; flex:none; opacity:.8; }
+.dt-clr { flex:none; }
 .dt-trigger:hover:not(:disabled) { background-color:var(--field-hover); }
 .dt-trigger:disabled { opacity:.6; cursor:not-allowed; }
 .dt-pop { position:absolute; z-index:20; top:calc(100% + .3rem); left:0; width:19rem; max-width:calc(100vw - 2rem); padding:.75rem; display:grid; gap:.6rem; background:var(--raised); border:1px solid var(--line); border-radius:10px; box-shadow:var(--shadow-pop); }
@@ -567,7 +572,7 @@ header.sub { justify-content:flex-end; align-items:center; gap:.4rem; margin:-.4
 .gtile .noimg { font-size:1.75rem; }
 .pick .noimg, .tile .noimg { font-size:1.5rem; }
 .hits .gap { flex:none; width:36px; }
-.editor .videoblock { display:grid; gap:.2rem; } .editor .videoblock small { overflow-wrap:anywhere; } .editor .videoblock.bad { border-color:var(--danger); }
+.editor .videoblock { display:grid; gap:0; } .editor .videoblock small { padding:.5rem .75rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .editor .videoblock.bad { border-color:var(--danger); }
 .editor.readonly .videoplay { aspect-ratio:16 / 9; margin:1rem 0; } .editor.readonly .videoplay iframe { width:100%; height:100%; border:0; border-radius:8px; background:var(--line); }
 
 input[type=file] { padding:.35rem; }

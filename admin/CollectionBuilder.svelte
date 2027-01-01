@@ -5,6 +5,8 @@
   import { store, refreshCollections } from "./store.svelte";
   import { toast } from "./toast.svelte";
   import PlusIcon from "./PlusIcon.svelte";
+  import ChevronIcon from "./ChevronIcon.svelte";
+  import TrashIcon from "./TrashIcon.svelte";
   import { saveShortcut } from "./keys";
   import { camelKey, fileFieldOf, slugify, type Field } from "../src/fields";
   import { IMAGE_DEFAULTS } from "../src/images";
@@ -147,79 +149,23 @@
 {#if ckey && !existing}
   <p class="error">No such collection.</p>
 {:else}
-  <header><h1>{existing ? existing.label : "New collection"}</h1>{#if existing}<a class="icon-btn quiet" href="#/{existing.key}" aria-label="Back to {existing.label}" title="Back to {existing.label}"><BackIcon /></a>{/if}</header>
+  <div class="cb-head">
+    {#if existing}<a class="icon-btn quiet" href="#/{existing.key}" aria-label="Back to {existing.label}" title="Back to {existing.label}"><BackIcon /></a>{/if}
+    <h1 class="cb-title">{existing ? existing.label : "New collection"}</h1>
+    <span class="spacer"></span>
+    <span class="muted" style="font-size:.85rem">{rows.length} {rows.length === 1 ? "field" : "fields"}</span>
+  </div>
   <form onsubmit={save} use:saveShortcut>
-    {#if !existing && !rows.length}
-      <p class="muted">Building a media library? <button type="button" class="link" onclick={useLibraryTemplate}>Start from an image library</button></p>
-    {/if}
-    <label>Name <input bind:value={label} required placeholder="Blog posts"
-      oninput={() => !existing && !keyTouched && (key = slugify(label))} /></label>
-    <label>Key <input bind:value={key} required disabled={!!existing} pattern="[a-z0-9]+(-[a-z0-9]+)*"
-      oninput={() => (keyTouched = true)} />
-      <small class="muted">Used in URLs and published file paths. Can't be changed later.</small></label>
-
-    <label>Generate entry slugs from
-      <select bind:value={slugSource}>
-        <option value="">Nothing (type them by hand)</option>
-        {#each sources as r (r.uid)}<option value={r.key}>{r.label || r.key}</option>{/each}
-      </select>
-      <small class="muted">New entries' slugs follow this field as you type, then lock after the first save.</small>
-    </label>
-
-    <label class="check"><input type="checkbox" bind:checked={single} />Holds a single entry
-      <small class="muted">For a page like the home page or site settings: the list opens that entry directly and a second can't be added.</small>
-    </label>
-    <label class="check"><input type="checkbox" bind:checked={dates} />Has publish dates
-      <small class="muted">Entries get a go-live time: save a draft with a future time and it is published and deployed then. The published file also gets <code>publishedAt</code> and <code>revisedAt</code>.</small></label>
-    <label class="check"><input type="checkbox" bind:checked={requireReview} />Members need an owner's approval to publish
-      <small class="muted">Off by default. A member can save drafts and ask for a review, but only publishes a version an owner has approved; changing it after that asks for approval again. Owners publish as usual. Scheduled go-live times also need an approved version.</small></label>
-    <label class="check"><input type="checkbox" bind:checked={stats} />Word count and reading time
-      <small class="muted">The published file gets <code>wordCount</code> and <code>readingTime</code> (minutes, at 200 words a minute), counted from the body field or, without one, every rich text field. The editor shows them as you write.</small></label>
-
-    <label>Title shown in lists
-      <select bind:value={titleField}>
-        <option value="">The slug</option>
-        {#each titles as r (r.uid)}<option value={r.key}>{r.label || r.key}</option>{/each}
-      </select>
-      <small class="muted">One text field that names each entry in lists and pickers.</small>
-    </label>
-
-    <label>Thumbnail shown in lists
-      <select bind:value={thumbField}>
-        <option value="">None</option>
-        {#each thumbs as r (r.uid)}<option value={r.key}>{r.label || r.key}</option>{/each}
-      </select>
-      <small class="muted">An image field, or a reference to an image library, shown as a small picture beside each entry.</small>
-    </label>
-
-    <label>Publish as
-      <select bind:value={format} onchange={() => { if (isMd && !bodyField) bodyField = richRows[0]?.key ?? ""; }}>
-        <option value="json">JSON data file</option>
-        <option value="markdown">Markdown file with frontmatter</option>
-        <option value="mdx">MDX file with frontmatter</option>
-      </select>
-      <small class="muted">{isMd ? `Fields become YAML frontmatter; the body field becomes the ${format === "mdx" ? "MDX" : "Markdown"} text.` : "Each entry is published as a .json file of its fields."}</small>
-    </label>
-    <label>Publish into folder
-      <input class="code" bind:value={folder} placeholder={key || "same as the key"} pattern={FILE_FOLDER} title="Letters, numbers, dashes, dots and slashes, like content/posts" />
-      <small class="muted">Where this collection's files go, inside the publish target's folder. Moving it moves the published files on the next publish.{#if store.locales}{" "}With languages, files go in a folder per language inside it, or wherever you put {"{locale}"}, like content/{"{locale}"}/posts. Each language needs its own folder, or two entries with the same slug would publish to one file.{/if}</small>
-      {#if store.locales && store.locales.list.length > 1 && folder.trim() && !folder.includes("{locale}")}<small class="error">This folder has no {"{locale}"}, so two languages with the same slug would publish to the same file.</small>{/if}
-    </label>
-    <label>Page address on the site
-      <input class="code" bind:value={urlTemplate} placeholder="/blog/{'{slug}'}" pattern={"(/|https?://)\\S*\\{slug\\}\\S*"} title={"Start with / or https:// and include {slug}"} />
-      <small class="muted">Where an entry of this collection lives on your site, like <code>/blog/{"{slug}"}</code>{#if store.locales}{" or "}<code>/{"{locale}"}/blog/{"{slug}"}</code>{/if}. It lets links in text point at these entries, and the address is filled in when you publish. "View on site" uses it too, with the site address from Settings > Publishing. Leave empty if they have no pages.</small>
-    </label>
-    {#if isMd}
-      <label>Body field
-        <select bind:value={bodyField}>
-          <option value="">None (every field goes in the frontmatter)</option>
-          {#each richRows as r (r.uid)}<option value={r.key}>{r.label || r.key}</option>{/each}
-        </select>
-      </label>
-    {/if}
-
-    <h2>Fields</h2>
-    {#each rows as row, i (row.uid)}
+    <div class="cb-grid">
+      <div class="cb-fields stack">
+        {#if !existing && !rows.length}
+          <p class="muted">Building a media library? <button type="button" class="link" onclick={useLibraryTemplate}>Start from an image library</button></p>
+        {/if}
+        <div class="sec-head">
+          <h2>Fields</h2>
+          <button type="button" class="icon-btn" aria-label="Add field" title="Add field" onclick={() => rows.push(blank())}><PlusIcon /></button>
+        </div>
+        {#each rows as row, i (row.uid)}
       <fieldset class="fieldrow">
         <div class="cols">
           <label>Label <input bind:value={row.label} required
@@ -312,16 +258,76 @@
         <div class="inline">
           {#if canRequire(row)}<label class="check"><input type="checkbox" bind:checked={row.required} />Required</label>{/if}
           <span class="spacer"></span>
-          <button type="button" class="ghost" disabled={i === 0} onclick={() => move(i, -1)} aria-label="Move up">↑</button>
-          <button type="button" class="ghost" disabled={i === rows.length - 1} onclick={() => move(i, 1)} aria-label="Move down">↓</button>
-          <button type="button" class="ghost danger-text" onclick={() => rows.splice(i, 1)}>Remove</button>
+          <button type="button" class="icon-btn" disabled={i === 0} onclick={() => move(i, -1)} aria-label="Move up" title="Move up"><ChevronIcon dir="up" size={14} /></button>
+          <button type="button" class="icon-btn" disabled={i === rows.length - 1} onclick={() => move(i, 1)} aria-label="Move down" title="Move down"><ChevronIcon dir="down" size={14} /></button>
+          <button type="button" class="icon-btn danger-icon" onclick={() => rows.splice(i, 1)} aria-label="Remove field" title="Remove field"><TrashIcon /></button>
         </div>
       </fieldset>
     {:else}
       <p class="muted">No fields yet.</p>
     {/each}
-    <div><button type="button" class="icon-btn" aria-label="Add field" title="Add field" onclick={() => rows.push(blank())}><PlusIcon /></button></div>
     {#if existing}<small class="muted">Key and type can't change after a field is created. Removing a field drops its data from entries the next time they're saved.</small>{/if}
+      </div>
+
+      <aside class="cb-side stack">
+        <div class="side-card stack">
+          <h2 class="side-h">Collection</h2>
+          <label>Name <input bind:value={label} required placeholder="Blog posts"
+            oninput={() => !existing && !keyTouched && (key = slugify(label))} /></label>
+          <label>Key <input bind:value={key} required disabled={!!existing} pattern="[a-z0-9]+(-[a-z0-9]+)*"
+            oninput={() => (keyTouched = true)} />
+            <small class="muted">Used in URLs and file paths. Fixed after creation.</small></label>
+          <label>Generate entry slugs from
+            <select bind:value={slugSource}>
+              <option value="">Nothing (type them by hand)</option>
+              {#each sources as r (r.uid)}<option value={r.key}>{r.label || r.key}</option>{/each}
+            </select>
+          </label>
+          <label>Title shown in lists
+            <select bind:value={titleField}>
+              <option value="">The slug</option>
+              {#each titles as r (r.uid)}<option value={r.key}>{r.label || r.key}</option>{/each}
+            </select>
+          </label>
+          <label>Thumbnail shown in lists
+            <select bind:value={thumbField}>
+              <option value="">None</option>
+              {#each thumbs as r (r.uid)}<option value={r.key}>{r.label || r.key}</option>{/each}
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" bind:checked={single} />Holds a single entry</label>
+          <label class="check"><input type="checkbox" bind:checked={dates} />Has publish dates</label>
+          <label class="check"><input type="checkbox" bind:checked={requireReview} />Members need approval to publish</label>
+          <label class="check"><input type="checkbox" bind:checked={stats} />Word count and reading time</label>
+        </div>
+
+        <div class="side-card stack">
+          <h2 class="side-h">Publishing</h2>
+          <label>Publish as
+            <select bind:value={format} onchange={() => { if (isMd && !bodyField) bodyField = richRows[0]?.key ?? ""; }}>
+              <option value="json">JSON data file</option>
+              <option value="markdown">Markdown file with frontmatter</option>
+              <option value="mdx">MDX file with frontmatter</option>
+            </select>
+          </label>
+          <label>Publish into folder
+            <input class="code" bind:value={folder} placeholder={key || "same as the key"} pattern={FILE_FOLDER} title="Letters, numbers, dashes, dots and slashes, like content/posts" />
+            {#if store.locales && store.locales.list.length > 1 && folder.trim() && !folder.includes("{locale}")}<small class="error">Missing {"{locale}"} in folder path.</small>{/if}
+          </label>
+          <label>Page address on the site
+            <input class="code" bind:value={urlTemplate} placeholder="/blog/{'{slug}'}" pattern={"(/|https?://)\\S*\\{slug\\}\\S*"} title={"Start with / or https:// and include {slug}"} />
+          </label>
+          {#if isMd}
+            <label>Body field
+              <select bind:value={bodyField}>
+                <option value="">None (every field in frontmatter)</option>
+                {#each richRows as r (r.uid)}<option value={r.key}>{r.label || r.key}</option>{/each}
+              </select>
+            </label>
+          {/if}
+        </div>
+      </aside>
+    </div>
 
     <div class="actions">
       <button type="submit" disabled={busy}>{existing ? "Save" : "Create"}</button>
@@ -330,3 +336,27 @@
     </div>
   </form>
 {/if}
+
+<style>
+  .cb-head { position: sticky; top: var(--bar); z-index: 6; display: flex; align-items: center; gap: .5rem; min-height: 3rem; margin: -1.5rem -2rem 1.25rem; padding: .5rem 2rem; background: var(--bg); border-bottom: 1px solid var(--hairline); }
+  .cb-title { margin: 0; font-size: 1.15rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .cb-head .spacer { flex: 1; }
+  .sec-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+  .sec-head h2 { margin: 0; }
+  .cb-grid { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: 1.75rem; align-items: start; padding-bottom: 1.5rem; }
+  .cb-fields { min-width: 0; }
+  .cb-side { position: sticky; top: calc(var(--bar) + 4rem); min-width: 0; }
+  .side-card { padding: .85rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  .side-card :global(:is(input:not([type=checkbox]):not([type=radio]), select, textarea)) { background-color: var(--bg); }
+  .side-card :global(:is(input:not([type=checkbox]):not([type=radio]), select, textarea):hover:not(:disabled)) { background-color: var(--field-hover); }
+  .side-h { font-size: .8rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0; }
+  .danger-icon:hover { color: var(--danger); }
+  @media (max-width: 960px) {
+    .cb-grid { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+    .cb-side { position: static; }
+  }
+  @media (max-width: 760px) {
+    .cb-head { margin: -1.25rem -1rem .9rem; padding: .4rem .75rem; min-height: 2.6rem; }
+    .cb-title { font-size: 1rem; }
+  }
+</style>

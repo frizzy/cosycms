@@ -7,6 +7,7 @@
   import FileInput from "./FileInput.svelte";
   import ReferenceInput from "./ReferenceInput.svelte";
   import DateTimeInput from "./DateTimeInput.svelte";
+  import LinkIcon from "./LinkIcon.svelte";
   import { store } from "./store.svelte";
   import { api } from "./api";
   import AiAction from "./AiAction.svelte";
@@ -65,6 +66,8 @@
       <input type="number" step="any" bind:value={value as number} required={f.required} />
     {:else if f.type === "text"}
       <span class="inbox"><input type="text" bind:value={value as string} required={f.required} />{#if !locked}<AiAction get={() => (value as string | undefined) ?? ""} use={(t) => { value = t; }} field={f.label} fieldKey={f.key} {collection} {image} />{/if}</span>
+    {:else if f.type === "url"}
+      <span class="inbox"><input type="url" bind:value={value as string} required={f.required} /><span class="muted" style="display:inline-flex;padding:0 .5rem;flex:none" aria-hidden="true"><LinkIcon size={15} /></span></span>
     {:else}
       <input type={f.type} bind:value={value as string} required={f.required} />
     {/if}

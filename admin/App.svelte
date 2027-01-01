@@ -220,7 +220,7 @@
       {/if}
     </div>
   </nav>
-  <main class:wide={(!!col && !b) || a === "blocks" || a === "templates"}>
+  <main class:wide={!!col || a === "collections" || a === "blocks" || a === "templates"}>
     {#if !store.loaded}
       <div class="stack" aria-busy="true" aria-label="Loading"><div class="skel" style="height:40px"></div><div class="skel" style="height:180px"></div></div>
     {:else if store.error}

@@ -1,5 +1,7 @@
 <script lang="ts">
   import ChevronIcon from "./ChevronIcon.svelte";
+  import CalendarIcon from "./CalendarIcon.svelte";
+  import CloseIcon from "./CloseIcon.svelte";
   // A date and time picker. The value is a UTC ISO string (or undefined when empty); the picker works in the browser's timezone.
   // Native datetime-local inputs are unreliable (Safari shows a default date but keeps the value empty until every part is touched),
   // so this is a calendar plus a time box, and choosing either part fills in a sensible other part.
@@ -51,9 +53,15 @@
 
 <!-- The picker lives inside the field's <label>, which forwards a click on any button in it to the first control (the trigger) in Safari, reopening it right after Done closes it. -->
 <div class="dt" bind:this={root} onclick={(e) => { if ((e.target as HTMLElement).closest("button")) e.preventDefault(); }} role="presentation">
-  <button type="button" class="dt-trigger" bind:this={trigger} {disabled} aria-haspopup="dialog" aria-expanded={open} onclick={() => (open ? close() : show())}>
-    {#if label}{label}{:else}<span class="muted">Pick a date and time</span>{/if}
-  </button>
+  <div class="dt-row">
+    <button type="button" class="dt-trigger" bind:this={trigger} {disabled} aria-haspopup="dialog" aria-expanded={open} onclick={() => (open ? close() : show())}>
+      <span class="dt-val">{#if label}{label}{:else}<span class="muted">Pick a date and time</span>{/if}</span>
+      <span class="dt-ico muted"><CalendarIcon size={16} /></span>
+    </button>
+    {#if parsed && !disabled}
+      <button type="button" class="icon-btn dt-clr" aria-label="Clear date" title="Clear date" onclick={() => (value = undefined)}><CloseIcon size={14} /></button>
+    {/if}
+  </div>
   {#if open}
     <div class="dt-pop" role="dialog" aria-label="Pick a date and time">
       <div class="dt-head">

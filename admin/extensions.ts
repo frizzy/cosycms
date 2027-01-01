@@ -92,7 +92,18 @@ export const videoNode = (hooks: { edit(pos: number, attrs: { url: string; title
     edit.type = remove.type = "button"; head.contentEditable = "false"; head.draggable = true;
     remove.setAttribute("aria-label", "Remove video"); remove.title = "Remove video";
     add(head, title, h("span", "spacer"), edit, remove); add(dom, head, note);
-    const paint = () => { const v = parseVideo(node.attrs.url); title.textContent = v ? `${videoLabel(v)}${node.attrs.title ? `: ${node.attrs.title}` : ""}` : "Video"; note.textContent = v ? node.attrs.url : `Not a YouTube, Vimeo or mp4/webm address: ${node.attrs.url}`; dom.classList.toggle("bad", !v); };
+    const midEllipsis = (s: string, max = 64) => {
+      if (s.length <= max) return s;
+      const head = Math.ceil((max - 1) * 0.52), tail = max - 1 - head;
+      return `${s.slice(0, head)}…${s.slice(-tail)}`;
+    };
+    const paint = () => {
+      const v = parseVideo(node.attrs.url);
+      title.textContent = v ? `${videoLabel(v)}${node.attrs.title ? `: ${node.attrs.title}` : ""}` : "Video";
+      note.textContent = v ? midEllipsis(node.attrs.url) : `Not a YouTube, Vimeo or mp4/webm address: ${midEllipsis(node.attrs.url)}`;
+      note.title = node.attrs.url;
+      dom.classList.toggle("bad", !v);
+    };
     paint();
     edit.addEventListener("click", () => { const pos = getPos(); if (typeof pos === "number") hooks.edit(pos, { url: node.attrs.url, title: node.attrs.title }); });
     remove.addEventListener("click", () => { const pos = getPos(); if (typeof pos === "number") editor.chain().focus().deleteRange({ from: pos, to: pos + node.nodeSize }).run(); });

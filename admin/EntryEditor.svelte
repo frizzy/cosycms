@@ -21,6 +21,8 @@
   import { pageSummary } from "../src/aichat";
   import HistoryIcon from "./HistoryIcon.svelte";
   import BackIcon from "./BackIcon.svelte";
+  import CopyIcon from "./CopyIcon.svelte";
+  import TrashIcon from "./TrashIcon.svelte";
   import PreviewDialog from "./PreviewDialog.svelte";
   import AiDraft from "./AiDraft.svelte";
   import type { TemplateDef } from "../src/templates";
@@ -388,14 +390,21 @@
 </script>
 
 {#snippet state()}{#if id && !loading}<span class="livestate"><span class="st {!published ? 'dft' : pending || dirty ? 'chg' : 'pub'}" title={!published ? "Not published yet" : dirty ? "Published, with unsaved changes" : pending ? "Published, with changes in the draft that aren't live yet" : "Has a published version"}>{!published ? "Draft" : pending || dirty ? "Changed" : "Published"}</span></span>{/if}{/snippet}
-<div class="crumbs"><span class="muted">{c.label}</span>{@render state()}<span class="spacer"></span>{#if id}<a class="icon-btn quiet" href="#/activity/{id}" aria-label="History" title="History"><HistoryIcon /></a>{/if}{#if !c.single}<a class="icon-btn quiet" href="#/{collection}" aria-label="Back to {c.label}" title="Back to {c.label}"><BackIcon /></a>{/if}</div>
+<div class="entry-head">
+  {#if !c.single}<a class="icon-btn quiet" href="#/{collection}" aria-label="Back to {c.label}" title="Back to {c.label}"><BackIcon /></a>{/if}
+  <span class="eh-col muted">{c.label}</span>
+  <h1 class="eh-title">{id ? (c.titleField && String(data[c.titleField] ?? "").trim()) || slug || "Edit" : "New"}</h1>
+  {@render state()}
+  <span class="spacer"></span>
+  {#if !id && store.aiChat}<button type="button" class="ghost withicon eh-ai" onclick={() => (drafting = true)}><SparkleIcon /> <span class="eh-ai-lbl">{started ? "Continue with a chat" : "Start with a chat"}</span></button>{/if}
+  {#if id}<a class="icon-btn quiet" href="#/activity/{id}" aria-label="History" title="History"><HistoryIcon /></a>{/if}
+</div>
 {#if sched}
   <p class="notice sched" class:failed={sched.failed}>
     {#if sched.failed}<strong>Scheduled publish failed.</strong> {sched.error} Fix it and save to try again.
     {:else}<ClockIcon />Scheduled: publishes and deploys {new Date(sched.at).toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" })}. Clear the go-live time to cancel it.{/if}
   </p>
 {/if}
-<header><h1>{id ? (c.titleField && String(data[c.titleField] ?? "").trim()) || slug || "Edit" : "New"}</h1>{#if !id && store.aiChat}<button type="button" class="ghost withicon" onclick={() => (drafting = true)}><SparkleIcon /> {started ? "Continue with a chat" : "Start with a chat"}</button>{/if}</header>
 {#if others.length}<p class="notice" role="status">{others.map((o) => person(o.email).name).join(" and ")} {others.length === 1 ? "has" : "have"} this open too. Saving at the same time could overwrite each other's changes.</p>{/if}
 {#if drafting}<AiDraft collection={c.key} current={data} continuing={started} onclose={() => (drafting = false)} onuse={(d) => { applyDraft(d); drafting = false; }} />{/if}
 {#if tplChat}<AiDraft collection={c.key} current={data} template={{ field: tplChat.field, key: tplChat.t.key, label: tplChat.t.label }} onclose={() => (tplChat = null)}
@@ -406,70 +415,99 @@
     {#each [40, 56, 56, 220] as h}<div class="skel" style="height:{h}px"></div>{/each}
   </div>
 {:else}
-  {#if found}
-    <div class="notice recover">
-      <p>Unsaved changes from {new Date(found.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} were found on this device{found.base !== seenAt ? ", but this entry has been saved since" : ""}.</p>
-      <div class="inline"><button type="button" onclick={restoreDraft}>Restore them</button><button type="button" class="ghost" onclick={discardFound}>Discard</button></div>
-    </div>
-  {/if}
-  {#if store.locales}
-    <div class="langs" role="group" aria-label="Language">
-      {#if id}
-        {#each store.locales.list as l (l)}
-          {@const t = translations?.find((x) => x.locale === l)}
-          {#if l === locale}<span class="lang on" aria-current="true">{langName(l)}</span>
-          {:else if t}<a class="lang" href="#/{collection}/{t.id}">{langName(l)}{t.status === "draft" ? " (draft)" : ""}{t.behind ? " · review" : ""}</a>
-          {:else if translations}<button type="button" class="lang add" disabled={!!working} onclick={() => translate(l)}>Add {langName(l)}</button>{#if store.aiTranslate}<button type="button" class="lang add" disabled={!!working} onclick={() => translate(l, true)}>Translate to {langName(l)}</button>{/if}{/if}
-        {/each}
-        {#if store.aiTranslate && locale !== store.locales.default && translations}<button type="button" class="lang add" disabled={!!working} onclick={() => aiTranslate("all")}>Translate this draft</button>{/if}
-        {#if working}<p class="muted" role="status">{working}</p>{/if}
-        {#if translations?.find((x) => x.id === id)?.behind}{@const orig = translations.find((x) => x.locale === store.locales?.default)}
-          <div class="notice behind">
-            <p>The {langName(store.locales?.default ?? "")} version was saved after this one was made{#if orig}&nbsp;(<a href="#/{collection}/{orig.id}">open it</a>){/if}.</p>
-            <div class="inline">
-              <button type="button" class="ghost" onclick={seeSource}>See what changed</button>
-              <button type="button" class="ghost" onclick={markReviewed}>This is up to date</button>
-              {#if store.aiTranslate}<button type="button" disabled={!!working} onclick={() => aiTranslate("changes")} title="Changes only what the original changed, using {store.aiTranslate}">Auto update</button>{/if}
+  <form onsubmit={save} use:saveShortcut>
+    <div class="entry-grid">
+      <div class="entry-main stack">
+        {#if found}
+          <div class="notice recover">
+            <p>Unsaved changes from {new Date(found.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })} were found on this device{found.base !== seenAt ? ", but this entry has been saved since" : ""}.</p>
+            <div class="inline"><button type="button" onclick={restoreDraft}>Restore them</button><button type="button" class="ghost" onclick={discardFound}>Discard</button></div>
+          </div>
+        {/if}
+        {#each c.fields as f (f.key)}{#key f.type === "richtext" ? rev : 0}<FieldInput field={f} {collection} chat={store.aiChat ? (t) => (tplChat = { field: f.key, t }) : undefined} bind:value={data[f.key]} image={/alt/i.test(f.key + f.label) ? imageKey : undefined} />{/key}{/each}
+        {#if broken.length}<p class="notice">{#each broken as b}{b.kind === "missing" ? "A link in this entry points at an entry that was deleted." : b.kind === "untranslated" ? `This links to “${b.targetLabel}”, which has no ${langName(b.locale)} version yet, so the ${langName(store.locales?.default ?? "")} one is used.` : `A link on the live site points at “${b.targetLabel}”, which isn't published.`} {/each}</p>{/if}
+      </div>
+
+      <aside class="entry-side stack">
+        {#if store.locales}
+          <div class="side-card">
+            <h2 class="side-h">Language</h2>
+            <div class="langs" role="group" aria-label="Language">
+              {#if id}
+                {#each store.locales.list as l (l)}
+                  {@const t = translations?.find((x) => x.locale === l)}
+                  {#if l === locale}<span class="lang on" aria-current="true">{langName(l)}</span>
+                  {:else if t}<a class="lang" href="#/{collection}/{t.id}">{langName(l)}{t.status === "draft" ? " (draft)" : ""}{t.behind ? " · review" : ""}</a>
+                  {:else if translations}<button type="button" class="lang add" disabled={!!working} onclick={() => translate(l)}>Add {langName(l)}</button>{#if store.aiTranslate}<button type="button" class="lang add" disabled={!!working} onclick={() => translate(l, true)}>Translate to {langName(l)}</button>{/if}{/if}
+                {/each}
+                {#if store.aiTranslate && locale !== store.locales.default && translations}<button type="button" class="lang add" disabled={!!working} onclick={() => aiTranslate("all")}>Translate this draft</button>{/if}
+                {#if working}<p class="muted" role="status">{working}</p>{/if}
+                {#if translations?.find((x) => x.id === id)?.behind}{@const orig = translations.find((x) => x.locale === store.locales?.default)}
+                  <div class="notice behind">
+                    <p>The {langName(store.locales?.default ?? "")} version was saved after this one was made{#if orig}&nbsp;(<a href="#/{collection}/{orig.id}">open it</a>){/if}.</p>
+                    <div class="inline">
+                      <button type="button" class="ghost" onclick={seeSource}>See what changed</button>
+                      <button type="button" class="ghost" onclick={markReviewed}>This is up to date</button>
+                      {#if store.aiTranslate}<button type="button" disabled={!!working} onclick={() => aiTranslate("changes")} title="Changes only what the original changed, using {store.aiTranslate}">Auto update</button>{/if}
+                    </div>
+                  </div>
+                {/if}
+              {:else}
+                <label class="inline">Language <select bind:value={locale}>{#each store.locales.list as l (l)}<option value={l}>{langName(l)}</option>{/each}</select></label>
+              {/if}
             </div>
           </div>
         {/if}
-      {:else}
-        <label class="inline">Language <select bind:value={locale}>{#each store.locales.list as l (l)}<option value={l}>{langName(l)}</option>{/each}</select></label>
-      {/if}
+
+        <div class="side-card stack">
+          <div class="field">
+            <div class="side-lbl-row">
+              <span>Slug</span>
+              <span class="side-lbl-acts">
+                {#if slug}<button type="button" class="icon-btn" style="width:1.6rem;height:1.6rem" aria-label="Copy slug" title="Copy slug" onclick={() => navigator.clipboard.writeText(slug).then(() => toast("Slug copied"), () => {})}><CopyIcon size={14} /></button>{/if}
+                {#if source}<label class="check" style="margin:0;font-weight:400"><input type="checkbox" bind:checked={locked} />Locked</label>{/if}
+              </span>
+            </div>
+            <span class="inbox" style="width:100%"><input aria-label="Slug" bind:value={slug} required pattern="[a-z0-9]+(-[a-z0-9]+)*" aria-invalid={slugStatus === "taken"} oninput={onSlugInput} style="width:100%" /><AiAction only="slug" field="slug" fieldKey="slug" {collection} get={() => entryLabel(c.fields, data, "", c.titleField)} use={(t) => { slug = slugify(t); if (source) locked = true; }} /></span>
+            <div class="hint" aria-live="polite">
+              {#if slugStatus === "taken"}
+                <span class="error">✗ Already taken{#if suggestion}&nbsp;— <button type="button" class="link" onclick={() => { slug = suggestion; if (source) locked = true; }}>use {suggestion}</button>{/if}</span>
+              {:else if slugStatus === "ok"}<span class="ok">✓ Available</span>
+              {:else if id && published && slug !== savedSlug}<span class="muted">The file moves when you publish this change.</span>{/if}
+            </div>
+            {#if oldSlugs.length}
+              <small class="muted">Old addresses that still lead here:
+                {#each oldSlugs as o (o)}<span class="chip">{o} <button type="button" class="link" aria-label="Stop redirecting {o}" title="Stop redirecting {o}" onclick={() => dropOld(o)}>×</button></span>{/each}</small>
+            {/if}
+          </div>
+
+          {#if c.dates}
+            <FieldInput field={GO_LIVE} future bind:value={publishAt} locked={published ? "Locked while published. Unpublish to change it." : ""} />
+            <FieldInput field={TAKE_DOWN} future bind:value={unpublishAt} />
+            {#if unpublishAt && Date.parse(unpublishAt) <= Date.now()}<small class="error">That time has passed, so nothing will happen. Pick a later time, or clear it.</small>
+            {:else if unpublishAt}<small class="muted">{published || publishAt ? "It comes off the site and deploys then; the draft stays." : "Once published, it comes off the site and deploys then; the draft stays."}</small>{:else if !unpublishAt}<small class="muted">Optional. Set a time to have it taken off the site and deployed then.</small>{/if}
+            {#if !published && publishAt && Date.parse(publishAt) <= Date.now()}<small class="error">That time has passed, so it won't be scheduled. Pick a later time, or clear it.</small>{/if}
+            {#if !published && !publishAt}<small class="muted">Optional. Set a future time and Save and schedule to have it published and deployed then.</small>{/if}
+            {#if publishedAt}<small class="muted">First published {new Date(publishedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{revisedAt && revisedAt !== publishedAt ? `, last revised ${new Date(revisedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""}.</small>{/if}
+          {/if}
+
+          {#if c.stats || c.fields.some((f) => f.type === "richtext")}{@const st = entryStats(c.fields, data, c.bodyField)}<p class="muted stats">{st.wordCount.toLocaleString()} {st.wordCount === 1 ? "word" : "words"}{st.readingTime ? ` · ${st.readingTime} min read` : ""}</p>{/if}
+          {#if edited}{@const who = person(edited.actor)}<p class="muted stats">Last edited by {who.name}, {new Date(edited.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</p>{/if}
+        </div>
+
+        {#if id}<ReviewPanel {id} stamp={seenAt} />{/if}
+
+        {#snippet refs(title: string, noun: string, list: Used[])}
+          <section class="side-card usage">
+            <h2 class="side-h">{title} {list.length}{list.length === 50 ? "+" : ""} {list.length === 1 ? noun : noun === "place" ? "places" : "entries"}</h2>
+            <ul>{#each list as u (u.id)}<li><a href="#/{u.collection}/{u.id}">{u.title}</a> <span class="muted">{collLabel(u.collection)}</span></li>{/each}</ul>
+          </section>
+        {/snippet}
+        {#if usage.length}{@render refs("Used in", "place", usage)}{/if}
+        {#if links.length}{@render refs("Linked from", "entry", links)}{/if}
+      </aside>
     </div>
-  {/if}
-  {#if id}<ReviewPanel {id} stamp={seenAt} />{/if}
-  <form onsubmit={save} use:saveShortcut>
-    <div class="field">Slug
-      <div class="inline">
-        <span class="inbox" style="flex:1"><input aria-label="Slug" bind:value={slug} required pattern="[a-z0-9]+(-[a-z0-9]+)*" aria-invalid={slugStatus === "taken"} oninput={onSlugInput} style="width:100%" /><AiAction only="slug" field="slug" fieldKey="slug" {collection} get={() => entryLabel(c.fields, data, "", c.titleField)} use={(t) => { slug = slugify(t); if (source) locked = true; }} /></span>
-        {#if source}<label class="check"><input type="checkbox" bind:checked={locked} />Locked</label>{/if}
-      </div>
-      <!-- Always rendered at a fixed height so messages appearing or changing never move the form. -->
-      <div class="hint" aria-live="polite">
-        {#if slugStatus === "taken"}
-          <span class="error">✗ Already taken{#if suggestion}&nbsp;— <button type="button" class="link" onclick={() => { slug = suggestion; if (source) locked = true; }}>use {suggestion}</button>{/if}</span>
-        {:else if slugStatus === "ok"}<span class="ok">✓ Available</span>
-        {:else if id && published && slug !== savedSlug}<span class="muted">The file moves when you publish this change.</span>{/if}
-      </div>
-      {#if oldSlugs.length}
-        <small class="muted">Old addresses that still lead here:
-          {#each oldSlugs as o (o)}<span class="chip">{o} <button type="button" class="link" aria-label="Stop redirecting {o}" title="Stop redirecting {o}" onclick={() => dropOld(o)}>×</button></span>{/each}</small>
-      {/if}
-    </div>
-    {#if c.dates}
-      <FieldInput field={GO_LIVE} future bind:value={publishAt} locked={published ? "Locked while published. Unpublish to change it." : ""} />
-      <FieldInput field={TAKE_DOWN} future bind:value={unpublishAt} />
-      {#if unpublishAt && Date.parse(unpublishAt) <= Date.now()}<small class="error">That time has passed, so nothing will happen. Pick a later time, or clear it.</small>
-      {:else if unpublishAt}<small class="muted">{published || publishAt ? "It comes off the site and deploys then; the draft stays." : "Once published, it comes off the site and deploys then; the draft stays."}</small>{:else if !unpublishAt}<small class="muted">Optional. Set a time to have it taken off the site and deployed then.</small>{/if}
-      {#if !published && publishAt && Date.parse(publishAt) <= Date.now()}<small class="error">That time has passed, so it won't be scheduled. Pick a later time, or clear it.</small>{/if}
-      {#if !published && !publishAt}<small class="muted">Optional. Set a future time and Save and schedule to have it published and deployed then.</small>{/if}
-      {#if publishedAt}<small class="muted">First published {new Date(publishedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{revisedAt && revisedAt !== publishedAt ? `, last revised ${new Date(revisedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : ""}.</small>{/if}
-    {/if}
-    {#each c.fields as f (f.key)}{#key f.type === "richtext" ? rev : 0}<FieldInput field={f} {collection} chat={store.aiChat ? (t) => (tplChat = { field: f.key, t }) : undefined} bind:value={data[f.key]} image={/alt/i.test(f.key + f.label) ? imageKey : undefined} />{/key}{/each}
-    {#if broken.length}<p class="notice">{#each broken as b}{b.kind === "missing" ? "A link in this entry points at an entry that was deleted." : b.kind === "untranslated" ? `This links to “${b.targetLabel}”, which has no ${langName(b.locale)} version yet, so the ${langName(store.locales?.default ?? "")} one is used.` : `A link on the live site points at “${b.targetLabel}”, which isn't published.`} {/each}</p>{/if}
-    {#if c.stats || c.fields.some((f) => f.type === "richtext")}{@const st = entryStats(c.fields, data, c.bodyField)}<p class="muted stats">{st.wordCount.toLocaleString()} {st.wordCount === 1 ? "word" : "words"}{st.readingTime ? ` · ${st.readingTime} min read` : ""}</p>{/if}
-    {#if edited}{@const who = person(edited.actor)}<p class="muted stats">Last edited by {who.name}, {new Date(edited.at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</p>{/if}
+
     <div class="actions"><span class="grp">
       <button type="submit" class={id && !later && (!published || pending || dirty) ? "ghost" : ""} disabled={saving}>{later ? "Save and schedule" : "Save draft"}</button>
       {#if id && !later && (!published || pending || dirty)}<button type="button" onclick={publish} disabled={saving}>{published ? "Publish changes" : "Publish"}</button>{/if}
@@ -483,32 +521,47 @@
       {#if previewLink}<button type="button" class="ghost" onclick={() => window.open(previewLink, "_blank", "noopener")}>View on preview</button>{/if}
       {#if onSite}<button type="button" class="ghost" onclick={() => toSite(false)}>Stop previewing</button>{/if}
       {#if siteLink}<button type="button" class="ghost" onclick={() => window.open(siteLink, "_blank", "noopener")}>{pending ? "View live version" : "View on site"}</button>{/if}
-      {#if id && !c.single}<button type="button" class="ghost" onclick={duplicate}>Duplicate</button>{/if}
-      {#if id}<button type="button" class="danger" onclick={remove}>Delete</button>{/if}
+      {#if id && !c.single}<button type="button" class="icon-btn" aria-label="Duplicate" title="Duplicate" onclick={duplicate}><CopyIcon /></button>{/if}
+      {#if id}<button type="button" class="icon-btn danger-icon" aria-label="Delete" title="Delete" onclick={remove}><TrashIcon /></button>{/if}
       </span>
     </div>
   </form>
-  {#snippet refs(title: string, noun: string, list: Used[])}
-    <section class="usage">
-      <h2>{title} {list.length}{list.length === 50 ? "+" : ""} {list.length === 1 ? noun : noun === "place" ? "places" : "entries"}</h2>
-      <ul>{#each list as u (u.id)}<li><a href="#/{u.collection}/{u.id}">{u.title}</a> <span class="muted">{collLabel(u.collection)}</span></li>{/each}</ul>
-    </section>
-  {/snippet}
-  {#if usage.length}{@render refs("Used in", "place", usage)}{/if}
-  {#if links.length}{@render refs("Linked from", "entry", links)}{/if}
 {/if}
 
 <style>
-  .langs { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: 0 0 1rem; }
-  .lang { display: inline-flex; align-items: center; margin: 0; padding: .3rem .8rem; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; color: var(--ink); font: 600 .85rem var(--sans); text-decoration: none; }
+  .entry-head { position: sticky; top: var(--bar); z-index: 6; display: flex; align-items: center; gap: .5rem; min-height: 3rem; margin: -1.5rem -2rem 1.25rem; padding: .5rem 2rem; background: var(--bg); border-bottom: 1px solid var(--hairline); }
+  .eh-col { font-size: .85rem; flex: none; }
+  .eh-title { margin: 0; font-size: 1.15rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .entry-head .spacer { flex: 1; }
+  .entry-grid { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; gap: 1.75rem; align-items: start; padding-bottom: 1.5rem; }
+  .entry-main { min-width: 0; }
+  .entry-main :global(.toolbar) { top: calc(var(--bar) + 3rem); }
+  .entry-side { position: sticky; top: calc(var(--bar) + 4rem); min-width: 0; }
+  .side-card { padding: .85rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  .side-card :global(:is(input:not([type=checkbox]):not([type=radio]), select, textarea, .dt-trigger)) { background-color: var(--bg); }
+  .side-card :global(:is(input:not([type=checkbox]):not([type=radio]), select, textarea, .dt-trigger):hover:not(:disabled)) { background-color: var(--field-hover); }
+  .side-lbl-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+  .side-lbl-acts { display: flex; align-items: center; gap: .4rem; }
+  .side-h { font-size: .8rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 .55rem; }
+  .langs { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: 0; }
+  .lang { display: inline-flex; align-items: center; margin: 0; padding: .25rem .7rem; border: 1px solid var(--line-strong); border-radius: 999px; background: transparent; color: var(--ink); font: 600 .82rem var(--sans); text-decoration: none; }
   a.lang:hover, button.lang:hover { border-color: var(--accent); }
   .lang.on { background: var(--nav-on); border-color: var(--nav-on); color: var(--accent-text); }
   .notice.behind { flex-basis: 100%; margin: .2rem 0 0; }
   .lang.add { border-style: dashed; color: var(--muted); font-weight: 500; }
-  .usage { margin-top: 2rem; } .usage:last-of-type { margin-bottom: 3rem; }
-  .usage h2 { font-size: 1rem; margin: 0 0 .5rem; }
   .usage ul { list-style: none; margin: 0; padding: 0; display: grid; gap: .3rem; max-height: 14rem; overflow: auto; }
   .usage li { overflow-wrap: anywhere; }
+  .danger-icon:hover { color: var(--danger); }
+  @media (max-width: 960px) {
+    .entry-grid { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+    .entry-side { position: static; }
+  }
+  @media (max-width: 760px) {
+    .entry-head { margin: -1.25rem -1rem .9rem; padding: .4rem .75rem; min-height: 2.6rem; }
+    .eh-col, .eh-ai-lbl { display: none; }
+    .eh-title { font-size: 1rem; }
+    .entry-main :global(.toolbar) { top: calc(var(--bar) + 2.6rem); }
+  }
 </style>
 
 <PreviewDialog open={previewing} fields={c.fields} data={cleanData()} titleField={c.titleField} onclose={() => (previewing = false)} />
