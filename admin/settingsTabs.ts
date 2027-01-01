@@ -6,7 +6,8 @@ export const settingsTabs = (owner: boolean, setup = false): SettingsTab[] => [
   { id: "profile", label: "Profile", group: "You", desc: "Your name, email and picture." },
   { id: "security", label: "Security", group: "You", desc: "Two-factor sign-in: a code from your app beside your password." },
   ...(owner ? [
-    { id: "publishing", label: "Publishing", group: "Publishing", desc: "Where your live and preview sites get their content, and how." },
+    { id: "publishing", label: "Publishing", group: "Publishing", desc: "Where your live site gets its content, and how." },
+    { id: "preview", label: "Preview", group: "Publishing", desc: "Upload a sandboxed preview bundle or configure an external /preview page." },
     { id: "languages", label: "Languages", group: "Publishing", desc: "Turn languages on and choose the default." },
     { id: "content-api", label: "Content API", group: "Publishing", desc: "Read-only tokens and public keys for pulling published content into a site." },
     { id: "webhooks", label: "Webhooks", group: "Publishing", desc: "Send a message to another service when content changes." },

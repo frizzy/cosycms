@@ -219,14 +219,6 @@
   };
   const siteLink = $derived(published ? pageAt(store.siteUrl, liveSlug) : null);
   let previewUntil = $state<string | null | undefined>();
-  const onSite = $derived(!!previewUntil && new Date(previewUntil) > new Date()); // the draft is on the preview site (the in-app "preview" dialog is `previewing`)
-  const previewLink = $derived(published || sched || onSite ? pageAt(store.previewUrl, onSite ? snap?.slug : liveSlug ?? snap?.slug) : null); // the preview has what is published, what is scheduled and drafts put there on purpose
-  async function toSite(on: boolean) {
-    if (!id) return;
-    if (on && dirty) { error = "Save the draft first: the preview shows what is saved."; return; }
-    try { ({ previewUntil } = await (on ? api.previewOnSite(id) : api.stopPreviewOnSite(id))); toast(on ? "On the preview site in about a minute. It follows your saved changes for a week, or until you publish." : "Taken off the preview site"); }
-    catch (e) { error = (e as Error).message; }
-  }
   const collLabel = (key: string) => store.collections.find((x) => x.key === key)?.label ?? key;
 
   // Saving only ever changes the draft. Returns the entry's id when it saved.
@@ -551,11 +543,8 @@
       <span class="status">{#if error}<span class="error">{error}</span>{:else if dirty}<span class="dirty">Unsaved changes</span>{/if}</span>
       <span class="grp more">
       <button type="button" class="ghost" onclick={() => (previewing = true)}>Preview</button>
-      {#if id && store.preview && !onSite}<button type="button" class="ghost" onclick={() => toSite(true)} title="Show this draft on the preview site, built like the real one">Preview on site</button>{/if}
-      {#if previewLink}<button type="button" class="ghost" onclick={() => window.open(previewLink, "_blank", "noopener")}>View on preview</button>{/if}
-      {#if onSite}<button type="button" class="ghost" onclick={() => toSite(false)}>Stop previewing</button>{/if}
       {#if siteLink}<button type="button" class="ghost" onclick={() => window.open(siteLink, "_blank", "noopener")}>{pending ? "View live version" : "View on site"}</button>{/if}
-      {#if id && !c.single}<button type="button" class="icon-btn" aria-label="Duplicate" title="Duplicate" onclick={duplicate}><CopyIcon /></button>{/if}
+      {#if id && !c.single}<button type="button" class="icon-btn" aria-label="Copy" title="Copy" onclick={duplicate}><CopyIcon /></button>{/if}
       {#if id}<button type="button" class="icon-btn danger-icon" aria-label="Delete" title="Delete" onclick={remove}><TrashIcon /></button>{/if}
       </span>
     </div>

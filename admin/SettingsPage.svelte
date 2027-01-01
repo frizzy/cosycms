@@ -1,6 +1,7 @@
 <script lang="ts">
   import { store } from "./store.svelte";
   import PublishSettings from "./PublishSettings.svelte";
+  import PreviewSettings from "./PreviewSettings.svelte";
   import SignInSettings from "./SignInSettings.svelte";
   import PeopleSettings from "./PeopleSettings.svelte";
   import AppsSettings from "./AppsSettings.svelte";
@@ -37,6 +38,7 @@
 {:else if current === "profile"}<ProfileSettings />
 {:else if current === "security"}<TwoFactorSettings />
 {:else if current === "publishing"}<PublishSettings />
+{:else if current === "preview"}<PreviewSettings />
 {:else if current === "signin"}<SignInSettings />
 {:else if current === "people"}<PeopleSettings />
 {:else if current === "notifications"}<NotifySettings />
