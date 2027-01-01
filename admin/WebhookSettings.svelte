@@ -32,8 +32,9 @@
   }
   async function toggle(h: Webhook) {
     if (shown === h.id) { shown = ""; return; }
-    shown = h.id; log = [];
-    try { log = await api.webhookLog(h.id); } catch (e) { error = (e as Error).message; }
+    const target = h.id;
+    shown = target; log = [];
+    try { const rows = await api.webhookLog(target); if (shown === target) log = rows; } catch (e) { if (shown === target) error = (e as Error).message; }
   }
   const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
   const outcome = (d: (typeof log)[number]) => (d.status === "ok" ? "Delivered" : d.status === "retrying" && !d.attempts ? "Waiting to be sent" : d.status === "retrying" ? `Failed, trying again (try ${d.attempts} of 3)` : "Failed after 3 tries");

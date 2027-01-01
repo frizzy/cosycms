@@ -30,6 +30,7 @@
   // A test is queued here and run by the server's every-minute job, so it can take a minute; this asks again until there is an answer.
   let polling = $state(false);
   async function test() {
+    if (polling) return;
     saveError = "";
     try { adopt(await api.testBackup()); } catch (e) { saveError = (e as Error).message; return; }
     polling = true;

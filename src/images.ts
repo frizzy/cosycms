@@ -19,7 +19,13 @@ export function sniffImage(b: Uint8Array): ImageMime | undefined {
   if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
   if (at(b, 0, "GIF87a") || at(b, 0, "GIF89a")) return "image/gif";
   if (at(b, 0, "RIFF") && at(b, 8, "WEBP")) return "image/webp";
-  if (at(b, 4, "ftyp") && (at(b, 8, "avif") || at(b, 8, "avis"))) return "image/avif";
+  if (at(b, 4, "ftyp")) {
+    if (at(b, 8, "avif") || at(b, 8, "avis")) return "image/avif";
+    if (at(b, 8, "mif1")) {
+      const boxLen = Math.min(b.length, ((b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]) >>> 0 || b.length);
+      for (let i = 16; i + 4 <= boxLen; i += 4) if (at(b, i, "avif") || at(b, i, "avis")) return "image/avif";
+    }
+  }
 }
 
 // Optimisation runs in the browser when a file is chosen (so it works hosted and local, with no server CPU).

@@ -31,7 +31,7 @@
           <strong>{n.title}</strong>
           {#if n.body}<span class="muted"> {n.body}</span>{/if}
           <div class="meta"><time datetime={n.at}>{when(n.at)}</time>
-            {#if n.link}<a href={n.link} target={ext(n.link) ? "_blank" : undefined} rel={ext(n.link) ? "noopener" : undefined} onclick={() => !n.readAt && act(() => api.readNotices(n.id))}>{ext(n.link) ? "Open on GitHub" : "Open"}</a>{/if}
+            {#if n.link && /^(#\/|https?:\/\/)/.test(n.link)}<a href={n.link} target={ext(n.link) ? "_blank" : undefined} rel={ext(n.link) ? "noopener" : undefined} onclick={() => !n.readAt && act(() => api.readNotices(n.id))}>{ext(n.link) ? "Open on GitHub" : "Open"}</a>{/if}
             {#if !n.readAt}<button type="button" class="link" onclick={() => act(() => api.readNotices(n.id))}>Mark as read</button>{/if}
             <button type="button" class="link" onclick={() => act(() => api.dismissNotice(n.id))}>Dismiss</button>
           </div>

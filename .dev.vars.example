@@ -2,6 +2,9 @@
 # Losing or changing it means re-entering the token.
 SETTINGS_KEY=
 
+# Docker/Podman only: used by scripts/tick.sh and scripts/backup.sh to call /api/tick and /api/backup/*. Generate with `openssl rand -base64 32`.
+# TICK_TOKEN=
+
 # Production only: required to create the first (owner) account on a deployed site. `wrangler secret put SETUP_TOKEN`. Not needed on localhost.
 # SETUP_TOKEN=
 

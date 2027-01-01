@@ -150,10 +150,10 @@
     {#if usageError}<p class="error">{usageError}</p>{:else}<p class="muted" aria-busy="true">Loading…</p>{/if}
   {:else if !usage.rows.length}<p class="muted">Nothing has been sent to a model yet.</p>
   {:else}
-    <table class="usage">
+    <div class="table-wrap"><table class="usage">
       <thead><tr><th>Person</th><th>Model</th><th class="num">Calls</th><th class="num">Tokens in</th><th class="num">Tokens out</th></tr></thead>
       <tbody>{#each usage.rows as r}<tr><td>{person(r.email).name}</td><td>{r.connection} · {r.model}</td><td class="num">{n(r.calls)}</td><td class="num">{n(r.tokensIn)}</td><td class="num">{n(r.tokensOut)}</td></tr>{/each}</tbody>
-    </table>
+    </table></div>
     <p class="muted">Counts are what the provider reported; where it said nothing they are estimated at about four characters to a token. Prices differ by model, so check them with the provider.</p>
   {/if}
 </section>
@@ -163,6 +163,7 @@
   .conn legend { font-weight:600; padding:0 .3rem; }
   .job small { display:block; font-weight:400; }
   .mpick { display:flex; gap:.5rem; width:100%; } .mpick > * { flex:1; min-width:0; }
+  .table-wrap { overflow-x:auto; }
   .usage { width:100%; border-collapse:collapse; } .usage th, .usage td { text-align:left; padding:.45rem .6rem; border-bottom:1px solid var(--line); } .usage .num { text-align:right; font-variant-numeric:tabular-nums; }
   .builtin { margin:0; padding-left:1.1rem; display:grid; gap:.25rem; }
 </style>
