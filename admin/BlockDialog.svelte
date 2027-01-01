@@ -53,7 +53,7 @@
               {#each items(p) as it, i (it.entry)}
                 <figure class="tile">
                   <img src={it.src} alt={it.alt} />
-                  <button type="button" class="x" aria-label="Remove {it.alt}" onclick={() => (props[p.key] = items(p).filter((x) => x.entry !== it.entry))}>×</button>
+                  <button type="button" class="x" aria-label="Remove {it.alt}" onclick={() => (props[p.key] = items(p).filter((x) => x.entry !== it.entry))}><CloseIcon size={14} /></button>
                   <OpenLink href="#/{p.library}/{it.entry}" label="Open {it.alt}" />
                   <span class="reorder">
                     <button type="button" class="ghost" disabled={i === 0} aria-label="Move earlier" onclick={() => move(p, i, -1)}><ChevronIcon dir="left" size={16} /></button>

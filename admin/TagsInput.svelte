@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CloseIcon from "./CloseIcon.svelte";
   let { value = $bindable(), suggestions = [], label }: { value?: string[]; suggestions?: string[]; label?: (s: string) => string } = $props();
   const list = $derived(value ?? []); // undefined on a new entry
   let draft = $state("");
@@ -19,7 +20,7 @@
 
 <div class="tags">
   {#each list as t (t)}
-    <span class="chip">{t}<button type="button" aria-label="Remove {t}" onclick={() => (value = list.filter((x) => x !== t))}>×</button></span>
+    <span class="chip">{t}<button type="button" aria-label="Remove {t}" onclick={() => (value = list.filter((x) => x !== t))}><CloseIcon size={12} /></button></span>
   {/each}
   <input list={listId} bind:value={draft} {onkeydown} {oninput} onblur={() => add(draft)} placeholder="Add…" />
   <datalist id={listId}>{#each suggestions.filter((s) => !list.includes(s)) as s}<option value={s} label={label?.(s)}></option>{/each}</datalist>

@@ -2,10 +2,7 @@
   import { api, type DeployStatus } from "./api";
   import { store, resetSession, refreshCollections, refreshCounts, refreshUnread, poll, alertsOn, refreshPeople, refreshSetup, isDeployBusy, deployLabel, deployTargetText } from "./store.svelte";
   import EntryList from "./EntryList.svelte";
-  import EntryEditor from "./EntryEditor.svelte";
-  import CollectionBuilder from "./CollectionBuilder.svelte";
   import BlockList from "./BlockList.svelte";
-  import BlockBuilder from "./BlockBuilder.svelte";
   import BlocksIcon from "./BlocksIcon.svelte";
   import Logo from "./Logo.svelte";
   import Lightbox from "./Lightbox.svelte";
@@ -14,8 +11,6 @@
   import { typing } from "./keys";
   import TemplatesIcon from "./TemplatesIcon.svelte";
   import TemplateList from "./TemplateList.svelte";
-  import TemplateBuilder from "./TemplateBuilder.svelte";
-  import SettingsPage from "./SettingsPage.svelte";
   import ActivityPage from "./ActivityPage.svelte";
   import TrashPage from "./TrashPage.svelte";
   import TrashIcon from "./TrashIcon.svelte";
@@ -30,11 +25,11 @@
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { ask } from "./confirm.svelte";
   import ThemeToggle from "./ThemeToggle.svelte";
-  import SchedulePage from "./SchedulePage.svelte";
   import ClockIcon from "./ClockIcon.svelte";
   import UserIcon from "./UserIcon.svelte";
   import Avatar from "./Avatar.svelte";
   import BackIcon from "./BackIcon.svelte";
+  import ChevronIcon from "./ChevronIcon.svelte";
   import { settingsGroups, settingsHome, settingsTabs } from "./settingsTabs";
   import GearIcon from "./GearIcon.svelte";
   import HelpIcon from "./HelpIcon.svelte";
@@ -43,10 +38,18 @@
   import LogoutIcon from "./LogoutIcon.svelte";
   import PlusIcon from "./PlusIcon.svelte";
   import OrderIcon from "./OrderIcon.svelte";
+
+  // Lazy-loaded heavy views keep the initial admin bundle small.
+  const lazyEntryEditor = () => import("./EntryEditor.svelte");
+  const lazyCollectionBuilder = () => import("./CollectionBuilder.svelte");
+  const lazyBlockBuilder = () => import("./BlockBuilder.svelte");
+  const lazyTemplateBuilder = () => import("./TemplateBuilder.svelte");
+  const lazySettingsPage = () => import("./SettingsPage.svelte");
+  const lazyHealthPage = () => import("./HealthPage.svelte");
+  const lazyFindReplacePage = () => import("./FindReplacePage.svelte");
+  const lazySchedulePage = () => import("./SchedulePage.svelte");
   import HealthIcon from "./HealthIcon.svelte";
   import ReplaceIcon from "./ReplaceIcon.svelte";
-  import HealthPage from "./HealthPage.svelte";
-  import FindReplacePage from "./FindReplacePage.svelte";
   import { toast } from "./toast.svelte";
   import "./app.css";
 
@@ -199,8 +202,8 @@
           {@const n = (store.counts[c.key]?.drafts ?? 0) + (store.counts[c.key]?.edited ?? 0)}
         {#if reordering}
           <div class="navrow ordering"><span class="grow">{c.label}</span>
-            <button type="button" class="icon-btn" aria-label="Move {c.label} up" disabled={i === 0} onclick={() => move(i, -1)}>▲</button>
-            <button type="button" class="icon-btn" aria-label="Move {c.label} down" disabled={i === store.collections.length - 1} onclick={() => move(i, 1)}>▼</button>
+            <button type="button" class="icon-btn" aria-label="Move {c.label} up" disabled={i === 0} onclick={() => move(i, -1)}><ChevronIcon dir="up" size={14} /></button>
+            <button type="button" class="icon-btn" aria-label="Move {c.label} down" disabled={i === store.collections.length - 1} onclick={() => move(i, 1)}><ChevronIcon dir="down" size={14} /></button>
           </div>
         {:else}
         <a href="#/{c.key}" class:active={c.key === a}>{c.label}{#if n}<span class="badge" title="{store.counts[c.key].drafts} draft{store.counts[c.key].drafts === 1 ? '' : 's'}, {store.counts[c.key].edited} changed">{n}</span>{/if}</a>
@@ -227,29 +230,29 @@
     {:else if a === "notifications"}
       <NotificationsPage />
     {:else if a === "media-health" || a === "link-check" || a === "health"}
-      <HealthPage tab={a === "media-health" ? "media" : a === "link-check" ? "links" : b} />
+      {#await lazyHealthPage()}<div class="skel" style="height:180px"></div>{:then M}<M.default tab={a === "media-health" ? "media" : a === "link-check" ? "links" : b} />{/await}
     {:else if a === "replace" && owner}
-      <FindReplacePage />
+      {#await lazyFindReplacePage()}<div class="skel" style="height:180px"></div>{:then M}<M.default />{/await}
     {:else if a === "schedule"}
-      <SchedulePage start={b} />
+      {#await lazySchedulePage()}<div class="skel" style="height:180px"></div>{:then M}<M.default start={b} />{/await}
     {:else if a === "trash"}
       <TrashPage />
     {:else if a === "activity"}
       {#key hash}<ActivityPage entry={b} />{/key}
     {:else if a === "settings"}
-      <SettingsPage section={b} />
+      {#await lazySettingsPage()}<div class="skel" style="height:180px"></div>{:then M}<M.default section={b} />{/await}
     {:else if a === "help"}
       <HelpPage page={b} />
     {:else if a === "templates"}
-      {#if b}{#key hash}<TemplateBuilder tkey={b !== "new" ? b : undefined} />{/key}{:else}<TemplateList />{/if}
+      {#if b}{#key hash}{#await lazyTemplateBuilder()}<div class="skel" style="height:180px"></div>{:then M}<M.default tkey={b !== "new" ? b : undefined} />{/await}{/key}{:else}<TemplateList />{/if}
     {:else if a === "blocks"}
-      {#if b}{#key hash}<BlockBuilder bkey={b !== "new" ? b : undefined} />{/key}{:else}<BlockList />{/if}
+      {#if b}{#key hash}{#await lazyBlockBuilder()}<div class="skel" style="height:180px"></div>{:then M}<M.default bkey={b !== "new" ? b : undefined} />{/await}{/key}{:else}<BlockList />{/if}
     {:else if a === "collections"}
-      {#key hash}<CollectionBuilder ckey={b && b !== "new" ? b : undefined} />{/key}
+      {#key hash}{#await lazyCollectionBuilder()}<div class="skel" style="height:180px"></div>{:then M}<M.default ckey={b && b !== "new" ? b : undefined} />{/await}{/key}
     {:else if !a}
       <HomePage onSearch={(q) => palette.show(q)} />
     {:else if col}
-      {#if b}{#key hash}<EntryEditor collection={col.key} id={b === "new" ? undefined : b} />{/key}
+      {#if b}{#key hash}{#await lazyEntryEditor()}<div class="skel" style="height:180px"></div>{:then M}<M.default collection={col.key} id={b === "new" ? undefined : b} />{/await}{/key}
       {:else}{#key col.key}<EntryList collection={col.key} onSearch={(q) => palette.show(q)} />{/key}{/if}
     {:else}
       <p class="muted">{store.collections.length ? "Pick a collection." : "No collections yet."}{#if owner} <a href="#/collections/new">Create one</a>{/if}</p>

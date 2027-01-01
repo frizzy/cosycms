@@ -12,7 +12,6 @@
   import ContentApiSettings from "./ContentApiSettings.svelte";
   import ProfileSettings from "./ProfileSettings.svelte";
   import TwoFactorSettings from "./TwoFactorSettings.svelte";
-  import AppearanceSettings from "./AppearanceSettings.svelte";
   import ModelSettings from "./ModelSettings.svelte";
   import { settingsHome, settingsTabs } from "./settingsTabs";
   import SetupChecklist from "./SetupChecklist.svelte";
@@ -50,5 +49,4 @@
 {:else if current === "webhooks"}<WebhookSettings />
 {:else if current === "backups"}<BackupSettings />
 {:else if current === "transfer"}<ImportExportSettings />
-{:else if current === "appearance"}<AppearanceSettings />
 {:else}<AppsSettings />{/if}

@@ -6,6 +6,7 @@
   import PickerDialog from "./PickerDialog.svelte";
   import PlusIcon from "./PlusIcon.svelte";
   import OpenLink from "./OpenLink.svelte";
+  import CloseIcon from "./CloseIcon.svelte";
 
   type RefField = Extract<Field, { type: "reference" }>;
   let { field, value = $bindable() }: { field: RefField; value?: string | string[] } = $props();
@@ -36,12 +37,12 @@
     {#if fileField}
       <figure class="tile">
         {#if e && thumb(e)}<button type="button" class="zoom" title="View larger" aria-label="View {name} larger" onclick={() => (store.zoom = { src: thumb(e)!, alt: name })}><img src={thumb(e)} alt="" /></button>{:else}<div class="noimg" aria-hidden="true">{(name.trim()[0] ?? "?").toUpperCase()}</div>{/if}
-        <button type="button" class="x" aria-label="Remove {name}" onclick={() => unselect(id)}>×</button>
+        <button type="button" class="x" aria-label="Remove {name}" onclick={() => unselect(id)}><CloseIcon size={14} /></button>
         {#if e}<OpenLink href="#/{field.collection}/{id}" label="Open {name}" />{/if}
         <figcaption title={name}>{name}</figcaption>
       </figure>
     {:else}
-      <span class="chip">{name}{#if e}<OpenLink href="#/{field.collection}/{id}" label="Open {name}" />{/if}<button type="button" aria-label="Remove {name}" onclick={() => unselect(id)}>×</button></span>
+      <span class="chip">{name}{#if e}<OpenLink href="#/{field.collection}/{id}" label="Open {name}" />{/if}<button type="button" aria-label="Remove {name}" onclick={() => unselect(id)}><CloseIcon size={12} /></button></span>
     {/if}
   {/each}
   {#if field.multiple}

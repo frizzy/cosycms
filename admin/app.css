@@ -6,7 +6,7 @@
   color-scheme: light dark; /* follows the system until a theme is chosen */
   --bg:light-dark(#f1f6f7, #1e2629); --nav:light-dark(#e5eef0, #192124); --surface:light-dark(#fff, #263237); --raised:light-dark(#fff, #2e3c42);
   --ink:light-dark(#1b2a2f, #d4d4d4); --muted:light-dark(#566f78, #8ea4ac);
-  --line:light-dark(#d9e5e8, #2c3a40); --line-strong:light-dark(#bfd1d6, #3d5057); --control:light-dark(#7b949d, #6a838d); /* control = stronger outlines still used by toolbars and the retro style */
+  --line:light-dark(#d9e5e8, #2c3a40); --line-strong:light-dark(#bfd1d6, #3d5057); --control:light-dark(#7b949d, #6a838d); /* control = stronger outlines used by toolbars */
   --hairline:light-dark(rgba(18,42,52,.08), rgba(255,255,255,.06)); --row-hover:light-dark(rgba(18,42,52,.035), rgba(255,255,255,.03)); --hover:light-dark(rgba(18,42,52,.06), rgba(255,255,255,.07)); --field-hover:light-dark(#f7fafb, #2b383e);
   --shadow-pop:0 10px 28px light-dark(rgba(20,40,50,.14), rgba(0,0,0,.45)), 0 1px 2px light-dark(rgba(20,40,50,.08), rgba(0,0,0,.3));
   --accent:light-dark(#0b6f8b, #2eadd7); --accent-ink:light-dark(#fff, #0e1d22); --accent-soft:light-dark(#e0f0f5, #1c3842); --nav-on:light-dark(#d2e8ef, #1c3842); --accent-text:light-dark(#075770, #2eadd7);
@@ -421,48 +421,10 @@ table.list thead th { position:sticky; top:var(--stick, 0px); z-index:5; backgro
 .gauge-loaded { position:absolute; left:0; top:0; bottom:0; background:color-mix(in srgb, var(--accent) 30%, var(--bg)); }
 .gauge-view { position:absolute; top:0; bottom:0; min-width:6px; background:var(--accent); }
 
-/* --edge: a soft outline; --block: the offset shadow, a tint of the accent so it differs from the outline. */
-:root { --edge:color-mix(in srgb, var(--ink) 40%, var(--bg)); --block:color-mix(in srgb, var(--accent) 35%, var(--bg)); }
-/* Retro controls (a per-browser choice in Settings > Appearance): flat blocks, hard edges, a hard offset shadow, mono labels. */
-:root[data-style=retro] {
-  input[type=checkbox], .pick:is(input) { appearance:none; flex:none; width:1.05rem; height:1.05rem; margin:0; border:1px solid var(--edge); border-radius:0; background:var(--surface); display:inline-grid; place-content:center; cursor:pointer; box-shadow:none; }
-  input[type=checkbox]::after { content:""; width:.5rem; height:.5rem; background:var(--accent); transform:scale(0); }
-  input[type=checkbox]:checked { border-color:var(--accent); }
-  input[type=checkbox]:checked::after { transform:scale(1); }
-  input[type=checkbox]:disabled { opacity:.5; cursor:not-allowed; }
-  input[type=checkbox]:focus-visible { outline:2px solid var(--accent); outline-offset:2px; box-shadow:none; }
-  .bulkbar { border:1px solid var(--line); border-radius:0; box-shadow:3px 3px 0 var(--block); font-family:var(--mono); font-size:.85rem; } .bulkbar button { border-radius:0; font-family:var(--mono); }
-  .dt-trigger { border:1px solid transparent; border-radius:0; } .dt-trigger[aria-expanded=true] { border-color:var(--accent); }
-  .dt-pop { border:1px solid var(--line); border-radius:0; box-shadow:4px 4px 0 var(--block); font-family:var(--mono); } .dt-pop button, .dt-pop input { border-radius:0; font-family:var(--mono); }
-  .dt-head strong { font-weight:700; } .dt-dow { font-size:.7rem; }
-  .dt-grid { gap:0; } .dt-day { border-radius:0; border:1px solid transparent; font-family:var(--mono); } .dt-day:hover { border-color:var(--edge); background:transparent; }
-  .dt-day.now { outline:0; border-color:var(--control); } .dt-day.sel { border-color:var(--accent); }
-}
 .dt-pop { box-sizing:border-box; } .dt-grid { grid-template-columns:repeat(7, minmax(0, 1fr)); } .dt-foot { flex-wrap:wrap; } .dt-foot input { min-width:0; }
 @media (max-width:600px) { .listbar .search { flex:1 1 100%; } } /* its own row, instead of squeezed to nothing beside the filter */
 @media (max-width:600px) { .bulkbar { gap:.35rem; padding:.4rem .5rem; margin-bottom:.5rem; font-size:.8rem; } .bulkbar button { padding:.35rem .6rem; font-size:.8rem; } .listbar { margin-bottom:.6rem; } }
-/* Retro, everywhere else: square corners, a soft hard-edge outline, offset shadows on what floats, mono on buttons and tabs. */
-:root[data-style=retro] {
-  --radius:0;
-  button, .button, .tabs a, nav .badge, .chip, .warn, .chg .chip, .st { font-family:var(--mono); }
-  button, .button, .tabs a, nav a, nav .navrow, .tb-pop, .tb-pop .navrow, .tb-search, .icon-btn, .seg button, .chip, .warn, .chg .chip, nav .badge, .thumb, .tile img, .noimg, .tile .open, .tile .x, .pick, .pick img, .gtile img, .gtile img, .fieldrow, .file, .file img, .notice, .notices li, .notices .mark, .hits a, dialog, dialog.palette li, .menu-pop, .gacts, .toast, .editor .ProseMirror, .editor .block, .editor .ProseMirror img, .editor .ProseMirror pre:not(.raw), .editor .raw, .dot, .dirty::before, mark { border-radius:0; }
-  nav a, nav .navrow, .tb-pop .navrow, .tb-pop .who { font-family:var(--mono); } .tb-search { font-family:var(--sans); }
-  dialog, .menu-pop, .gacts, .toast, dialog.palette { border-color:var(--line); box-shadow:5px 5px 0 var(--block); }
-  .tabs a.active { box-shadow:inset 0 -2px 0 var(--accent); }
-  /* The open menu item is marked like a terminal prompt: a lighter colour and a blinking block cursor straight after the label. */
-  nav a.active, nav a.active svg { color:light-dark(var(--accent-text), var(--accent)); } nav a.active { font-weight:400; }
-  nav a.active::after { content:""; flex:none; width:.55em; height:1.05em; margin-left:.35rem; background:currentColor; animation:blink 1.05s steps(1) infinite; }
-  nav a.active .badge { order:1; }
-  input:focus-visible, select:focus-visible, textarea:focus-visible, .tags:focus-within, .editor .ProseMirror:focus { border-color:var(--accent); box-shadow:2px 2px 0 var(--block); }
-  table.list tbody tr td { transition:none; }
-}
 .navhead { display:flex; align-items:center; justify-content:space-between; margin:.7rem .6rem .15rem; color:var(--muted); font-size:.85rem; font-weight:600; } nav .navhead .icon-btn { margin:0; }
-:root[data-style=retro] {
-  .icon-btn { width:2rem; height:2rem; } .icon-btn:hover { background:var(--accent-soft); }
-  .icon-btn.burger, .icon-btn.theme, .topbar .icon-btn { border-color:transparent; box-shadow:none; } .topbar .icon-btn:hover { background:var(--accent-soft); } .tb-pop { box-shadow:3px 3px 0 var(--block); }
-  .icon-btn .ring { display:none; } .icon-btn svg path { stroke-linecap:square; }
-  .navhead { font-family:var(--mono); font-weight:700; } .titlebar .icon-btn { margin-left:.5rem; }
-}
 table.list th.c-updated, table.list td.c-updated { text-align:right; }
 .cd-note { margin:0 0 .8rem; padding:.45rem .7rem; background:var(--accent-soft); color:var(--accent-text); border-radius:var(--radius); font-size:.9rem; }
 .chg h3 .cd-opt { display:inline-flex; margin-left:.8rem; font-weight:400; font-size:.85rem; }
@@ -478,13 +440,11 @@ dialog.preview { width:min(46rem, 94vw); } .pv { display:grid; gap:1.4rem; } .pv
 .avatars { display:flex; flex-wrap:wrap; gap:.5rem; }
 .av { width:3.1rem; height:3.1rem; padding:0; display:grid; place-items:center; background:var(--surface); border:2px solid transparent; border-radius:50%; cursor:pointer; filter:none; }
 .av .avatar { width:2.75rem; height:2.75rem; } .av .avatar.sprite { width:2.1rem; height:2.1rem; } .av:hover:not(:disabled) { border-color:var(--line-strong); filter:none; } .av.on { border-color:var(--accent); }
-:root[data-style=retro] { .avatar, .av { border-radius:0; } }
 .av { color:var(--muted); }
 .mh { list-style:none; margin:0; padding:0; display:grid; gap:.6rem; } .mh li { display:flex; gap:.8rem; align-items:center; }
 .mh-pic img { display:block; width:56px; height:56px; aspect-ratio:1; object-fit:cover; border-radius:6px; background:var(--line); } .mh-alt { flex:1; min-width:0; display:grid; gap:.2rem; }
 .mh-alt > a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; } .mh-alt .inline { flex-wrap:nowrap; gap:.5rem; } .mh-alt .inline input { min-width:0; }
 @media (max-width:600px) { .mh-alt .inline { flex-wrap:wrap; } .mh-alt .inline input { flex-basis:100%; } .mh .mh-alt > small { overflow-wrap:anywhere; } }
-:root[data-style=retro] { .mh-pic img { border-radius:0; } }
 .dt-day:disabled { opacity:.35; cursor:default; } .dt-day:disabled:hover { background:transparent; border-color:transparent; }
 .actor { display:inline-flex; align-items:center; gap:.4rem; vertical-align:middle; } .actor .avatar { width:1.15rem; height:1.15rem; } .actor > small { font-weight:400; }
 .toast { display:flex; align-items:center; gap:.9rem; } .toast button { padding:.15rem .7rem; font-size:.85rem; }
@@ -527,7 +487,6 @@ button.withicon { display:inline-flex; align-items:center; gap:.4rem; }
 .cal-chip:hover { filter:brightness(.95); } .cal-chip.done { background:transparent; color:var(--muted); border:1px solid var(--line); } .cal-chip.failed { background:color-mix(in srgb, var(--danger) 18%, transparent); color:var(--danger); }
 .cal-t { font-variant-numeric:tabular-nums; opacity:.75; }
 @media (max-width:760px) { .cal-day { height:5.6rem; } .cal-t { display:none; } }
-:root[data-style=retro] { .cal-chip { border-radius:0; } }
 .cal-show { position:relative; } .cal-show .menu-pop { right:0; left:auto; min-width:12rem; max-height:50vh; overflow:auto; } .cal-show .menu-pop label { display:flex; gap:.5rem; padding:.3rem .5rem; font-weight:400; margin:0; }
 .cal-chip.live { background:transparent; color:var(--ink); border:1px solid var(--accent); }
 .cal-more { align-self:flex-start; padding:.05rem .3rem; border:0; background:transparent; color:var(--accent-text); font-size:.78rem; font-weight:600; cursor:pointer; text-align:left; } .cal-more:hover { text-decoration:underline; background:transparent; }
