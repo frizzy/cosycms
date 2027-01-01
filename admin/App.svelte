@@ -25,6 +25,7 @@
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import { ask } from "./confirm.svelte";
   import ThemeToggle from "./ThemeToggle.svelte";
+  import PalettePicker from "./PalettePicker.svelte";
   import ClockIcon from "./ClockIcon.svelte";
   import UserIcon from "./UserIcon.svelte";
   import Avatar from "./Avatar.svelte";
@@ -229,6 +230,7 @@
         <a href="#/settings" class="navrow" role="menuitem"><GearIcon />Settings</a>
         <a href="#/help" class="navrow" role="menuitem"><HelpIcon />Help</a>
         <button type="button" class="navrow" role="menuitem" onclick={signOut}><LogoutIcon />Sign out</button>
+        <PalettePicker compact />
       </div>
     {/if}
   </div>

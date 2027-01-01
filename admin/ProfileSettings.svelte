@@ -4,6 +4,7 @@
   import { store, refreshPeople } from "./store.svelte";
   import { toast } from "./toast.svelte";
   import Avatar from "./Avatar.svelte";
+  import PalettePicker from "./PalettePicker.svelte";
 
   let name = $state(store.me?.name ?? ""), avatar = $state<string | null>(store.me?.avatar ?? null), busy = $state(false), error = $state("");
   const dirty = $derived(name.trim() !== (store.me?.name ?? "") || avatar !== (store.me?.avatar ?? null));
@@ -33,6 +34,7 @@
   }
 </script>
 
+<div class="stack" style="gap:2rem">
 <form onsubmit={save}>
   <label>Name
     <input bind:value={name} maxlength="60" placeholder={store.me?.email} autocomplete="name" />
@@ -52,3 +54,10 @@
   </div>
   <div class="inline"><button type="submit" disabled={busy || !dirty}>Save</button><span class="hint" aria-live="polite">{#if error}<span class="error">{error}</span>{/if}</span></div>
 </form>
+
+<section class="stack">
+  <h2>Color theme</h2>
+  <p class="muted" style="margin:0">Choose a color palette for this browser, or upload a custom <code>.json</code> theme. Works with both light and dark mode.</p>
+  <PalettePicker />
+</section>
+</div>
