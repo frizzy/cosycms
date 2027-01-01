@@ -2,21 +2,70 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Hub } from "./hub.ts";
 
-test("hub: every open stream gets one 'changed' for a burst of pings, and a closed stream is dropped", async () => {
-  const hub = new Hub(), dec = new TextDecoder();
-  const a = (await hub.fetch(new Request("https://hub/stream"))), b = (await hub.fetch(new Request("https://hub/stream")));
-  assert.equal(a.headers.get("content-type"), "text/event-stream");
-  const ra = a.body!.getReader(), rb = b.body!.getReader();
-  assert.match(dec.decode((await ra.read()).value), /connected/);
-  await rb.read();
-  for (let i = 0; i < 3; i++) assert.equal((await hub.fetch(new Request("https://hub/ping", { method: "POST" }))).status, 204);
-  assert.equal(dec.decode((await ra.read()).value), "event: changed\ndata: 1\n\n");
-  assert.equal(dec.decode((await rb.read()).value), "event: changed\ndata: 1\n\n");
-  await rb.cancel(); // the tab closes
-  await hub.fetch(new Request("https://hub/ping", { method: "POST" }));
-  assert.equal(dec.decode((await ra.read()).value), "event: changed\ndata: 1\n\n", "the other tab still gets it; the burst was one message");
-  await ra.cancel();
-  await new Promise((r) => setTimeout(r, 200)); // let the stopped timers settle
-  assert.equal((hub as any).streams.size, 0);
-  (hub as any).beat && clearInterval((hub as any).beat); // the keep-alive stops by itself on the next send; don't hold the test open
+test("hub: accepts hibernatable WebSockets, configures ping auto-response, and coalesces bursts", async () => {
+  const realPair = (globalThis as any).WebSocketPair;
+  const realAuto = (globalThis as any).WebSocketRequestResponsePair;
+  const realResponse = globalThis.Response;
+
+  const sockets = new Set<any>();
+  let autoPair: [string, string] | undefined;
+  const state = {
+    acceptWebSocket: (ws: any) => sockets.add(ws),
+    getWebSockets: () => [...sockets],
+    setWebSocketAutoResponse: (pair: any) => { autoPair = [pair.request, pair.response]; },
+  };
+
+  class FakeSocket {
+    sent: string[] = [];
+    closed = false;
+    send(m: string) { if (this.closed) throw new Error("closed"); this.sent.push(m); }
+    close() { this.closed = true; sockets.delete(this); }
+  }
+  (globalThis as any).WebSocketPair = class {
+    0 = new FakeSocket();
+    1 = new FakeSocket();
+  };
+  (globalThis as any).WebSocketRequestResponsePair = class {
+    request: string;
+    response: string;
+    constructor(request: string, response: string) { this.request = request; this.response = response; }
+  };
+  // Node's Response rejects status 101; workerd allows it with `webSocket`.
+  (globalThis as any).Response = class {
+    status: number;
+    webSocket?: any;
+    constructor(_body: unknown, init?: any) { this.status = init?.status ?? 200; this.webSocket = init?.webSocket; }
+  };
+
+  try {
+    const hub = new Hub(state as any);
+    assert.deepEqual(autoPair, ["ping", "pong"]);
+
+    const nonWs = await hub.fetch(new Request("https://hub/stream"));
+    assert.equal(nonWs.status, 426);
+
+    const req = () => new Request("https://hub/stream", { headers: { upgrade: "websocket" } });
+    const a = await hub.fetch(req());
+    const b = await hub.fetch(req());
+    assert.equal(a.status, 101);
+    assert.equal(b.status, 101);
+    assert.equal(sockets.size, 2);
+
+    const [sa, sb] = [...sockets];
+    for (let i = 0; i < 3; i++) assert.equal((await hub.fetch(new Request("https://hub/ping", { method: "POST" }))).status, 204);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual(sa.sent, ["changed"]);
+    assert.deepEqual(sb.sent, ["changed"]);
+
+    hub.webSocketClose(sb, 1000, "bye");
+    assert.equal(sockets.size, 1);
+
+    await hub.fetch(new Request("https://hub/ping", { method: "POST" }));
+    await new Promise((r) => setTimeout(r, 200));
+    assert.deepEqual(sa.sent, ["changed", "changed"]);
+  } finally {
+    (globalThis as any).WebSocketPair = realPair;
+    (globalThis as any).WebSocketRequestResponsePair = realAuto;
+    globalThis.Response = realResponse;
+  }
 });

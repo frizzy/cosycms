@@ -1576,7 +1576,7 @@ app.get("/notifications", humanOnly, async (c) => {
   return c.json({ items, unread: n });
 });
 // Live push (src/hub.ts): the admin keeps one event stream open and looks again when told. 404 without a hub, so the admin just polls.
-app.get("/live", humanOnly, (c) => stream(c.env, c.req.raw.signal) ?? c.json({ error: "not available" }, 404));
+app.get("/live", humanOnly, (c) => stream(c.env, c.req.raw) ?? c.json({ error: "not available" }, 404));
 // What the open admin polls for: the unread count, and a marker that changes whenever a review is asked, answered or approved or an entry is saved, added or deleted (so panels reload only then).
 app.get("/pulse", humanOnly, async (c) => {
   const [{ n }] = await db(c).select({ n: count() }).from(notifications).where(and(isNull(notifications.readAt), mine(c)));

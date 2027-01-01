@@ -80,22 +80,37 @@
   });
   const meId = $derived(store.me?.id ?? null);
   $effect(() => { if (meId) { refreshCollections(); refreshCounts(); refreshUnread(); refreshPeople(); refreshSetup(); } });
-  // Builds finish and jobs fail while nobody is looking. The server says when something changed (an event stream, src/hub.ts) and we look again;
-  // polling stays as the fallback, and a slow safety net while the stream is up. Hidden tabs only listen when desktop alerts are on.
+  // Builds finish and jobs fail while nobody is looking. The server says when something changed (WebSocket via Hub, src/hub.ts) and we look again;
+  // polling stays as the fallback, and a slow safety net while the socket is up. Hidden tabs only listen when desktop alerts are on.
   $effect(() => {
     if (!meId) return;
-    let es: EventSource | undefined, retry: ReturnType<typeof setTimeout> | undefined, up = false, n = 0, fails = 0, closed = false;
+    let ws: WebSocket | undefined, retry: ReturnType<typeof setTimeout> | undefined, pingTimer: ReturnType<typeof setInterval> | undefined, up = false, n = 0, fails = 0, closed = false;
     const want = () => !closed && (!document.hidden || alertsOn());
+    const drop = () => { clearInterval(pingTimer); pingTimer = undefined; up = false; ws?.close(); ws = undefined; };
     const open = () => {
-      if (closed || es || typeof EventSource === "undefined") return;
-      es = new EventSource("/api/live");
-      es.onopen = () => { up = true; fails = 0; }; es.onerror = () => { up = false; if (es?.readyState === EventSource.CLOSED) { es = undefined; if (!closed && ++fails < 3) retry = setTimeout(sync, 5000 * fails); } }; // an error answer (a deploy, a 404 without a hub) closes it for good: try again a few times, polling carries on
-      es.addEventListener("changed", () => { if (want()) poll(); });
+      if (closed || ws || typeof WebSocket === "undefined") return;
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const sock = new WebSocket(`${proto}//${location.host}/api/live`);
+      ws = sock;
+      sock.onopen = () => {
+        if (ws !== sock) return;
+        up = true; fails = 0;
+        clearInterval(pingTimer);
+        pingTimer = setInterval(() => { if (sock.readyState === WebSocket.OPEN) sock.send("ping"); }, 25_000);
+      };
+      sock.onmessage = (ev) => { if (ev.data === "changed" && want()) poll(); };
+      sock.onclose = () => {
+        if (ws !== sock) return;
+        clearInterval(pingTimer); pingTimer = undefined;
+        up = false; ws = undefined;
+        if (!closed && ++fails < 3) retry = setTimeout(sync, 5000 * fails);
+      };
+      sock.onerror = () => { sock.close(); };
     };
-    const sync = () => { if (closed) return; if (want()) { open(); poll(); } else { es?.close(); es = undefined; up = false; } };
+    const sync = () => { if (closed) return; if (want()) { open(); poll(); } else drop(); };
     const tick = () => { if (want() && (!up || ++n % 3 === 0)) poll(); };
     const t = setInterval(tick, 20_000); document.addEventListener("visibilitychange", sync); sync();
-    return () => { closed = true; clearInterval(t); clearTimeout(retry); document.removeEventListener("visibilitychange", sync); es?.close(); };
+    return () => { closed = true; clearInterval(t); clearTimeout(retry); document.removeEventListener("visibilitychange", sync); drop(); };
   });
   // Whether social sign-in is set up: until it is, the Sign-in section of Settings carries a red dot.
   $effect(() => {

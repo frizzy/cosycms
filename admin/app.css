@@ -1,4 +1,4 @@
-/* Tokens. Dark is the Glowpotion Dark Flat editor theme (teal slate, cyan accent, coral/mint/gold signals); light is the same hues
+/* Tokens. Dark is a flat teal-slate editor theme (cyan accent, coral/mint/gold signals); light is the same hues
    lifted onto pale teal paper. light-dark() keeps both values side by side. Three surface levels: background (--bg), sidebar and
    cards/fields (--nav, --surface), and raised popovers (--raised) with a soft shadow. */
 :root {

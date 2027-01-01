@@ -179,16 +179,16 @@ async function cloudflare(o, report) {
     report.error = r.status === 0 ? `Created the database. Put its id in wrangler.jsonc, then run this again:\n${out(r)}` : `D1 create failed: ${out(r)}`; return;
   }
   if (checks.r2 === "bucket missing" && !step(`Creating bucket ${bucket}`, wr(["r2", "bucket", "create", bucket]))) return;
+  if (!step("Building the admin", spawnSync("node_modules/.bin/vite", ["build"], { encoding: "utf8" }))) return;
+  if (!step("Applying migrations", wr(["d1", "migrations", "apply", db.database_name, "--env", o.env, "--remote"], "y\n"))) return;
+  const dep = wr(["deploy", "--env", o.env]);
+  if (!step("Deploying", dep)) return;
   for (const k of ["SETTINGS_KEY", "SETUP_TOKEN"]) {
     if (have.includes(k)) continue;
     const v = (k === "SETTINGS_KEY" ? o.settingsKey ?? newKey() : o.setupToken ?? secret());
     if (!step(`Setting ${k}`, wr(["secret", "put", k, "--env", o.env], v))) return;
     if (k === "SETUP_TOKEN") report.setupToken = v;
   }
-  if (!step("Building the admin", spawnSync("node_modules/.bin/vite", ["build"], { encoding: "utf8" }))) return;
-  if (!step("Applying migrations", wr(["d1", "migrations", "apply", db.database_name, "--env", o.env, "--remote"], "y\n"))) return;
-  const dep = wr(["deploy", "--env", o.env]);
-  if (!step("Deploying", dep)) return;
   report.ok = true;
   report.deployedAt = out(dep).match(/https:\/\/\S+/g)?.pop();
 }

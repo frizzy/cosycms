@@ -193,3 +193,10 @@ export const webhookLog = sqliteTable("webhook_log", {
 
 // An owner's approval of one saved version of an entry's draft: it holds while the draft's updatedAt is still draftAt, and ends with the next save.
 export const approvals = sqliteTable("approvals", { entryId: text().primaryKey(), approvedBy: text().notNull(), draftAt: integer({ mode: "timestamp_ms" }).notNull(), at: integer({ mode: "timestamp_ms" }).notNull() });
+
+// Who has an entry open in the editor right now (heartbeat rows swept once stale).
+export const presence = sqliteTable("presence", {
+  entry: text().notNull(),
+  email: text().notNull(),
+  at: integer({ mode: "timestamp_ms" }).notNull(),
+}, (t) => [primaryKey({ columns: [t.entry, t.email] })]);

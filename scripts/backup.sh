@@ -10,6 +10,10 @@ APP=${APP:-$(cd "$(dirname "$0")/.." && pwd)}
 DEST=${BACKUP_DIR:-$APP/../cosycms-backups}; KEEP=${KEEP:-14}
 umask 077 # the archive contains secrets
 mkdir -p "$DEST"; cd "$APP"
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$DEST/.backup.lock"
+  flock -n 9 || { echo "another backup is already running" >&2; exit 0; }
+fi
 FILE="$DEST/cosycms-$(date +%Y%m%d-%H%M%S).tar.gz"
 SNAP="$DEST/.snapshot" # the same path every night, so restic can tell what changed
 STEP="stopping the app"; STOPPED=0; DETAIL=""
@@ -46,7 +50,7 @@ tar -czf "$FILE.part" data .dev.vars && mv "$FILE.part" "$FILE"
 OFFSITE=0; [ "$COSY_DEST" != none ] && OFFSITE=1
 if [ $OFFSITE = 1 ]; then STEP="copying the data for the off-box upload"; rm -rf "$SNAP"; mkdir "$SNAP"; cp -a data .dev.vars "$SNAP"/; fi
 STEP="restarting the app"; compose start >/dev/null; STOPPED=0
-ls -1t "$DEST"/cosycms-*.tar.gz | tail -n +$((KEEP + 1)) | xargs -r rm -f --
+ls -1t "$DEST"/cosycms-*.tar.gz 2>/dev/null | tail -n +$((KEEP + 1)) | while IFS= read -r old; do [ -n "$old" ] && rm -f -- "$old"; done
 DETAIL="$(du -h "$FILE" | cut -f1) archive on this machine"
 
 if [ $OFFSITE = 1 ]; then

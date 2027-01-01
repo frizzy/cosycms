@@ -4,5 +4,5 @@ export default defineConfig({
   root: "admin",
   plugins: [svelte()],
   build: { outDir: "dist", emptyOutDir: true },
-  server: { proxy: { "/api/": "http://localhost:8787" } }, // wrangler dev port
+  server: { proxy: { "/api/": { target: "http://localhost:8787", ws: true } } }, // wrangler dev port
 });

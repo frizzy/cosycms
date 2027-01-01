@@ -23,7 +23,7 @@ wrote() { mkdir -p "$TMP/in"; echo "cosycms connection test $(date -Iseconds)" >
 readback() { rc restore latest --tag connection-test --host cosycms-test --target "$TMP/out" && cmp "$TMP/in/test.txt" "$TMP/out$TMP/in/test.txt"; }
 removed() {
   IDS=$(rc snapshots --compact --tag connection-test --host cosycms-test | awk 'length($1)==8 && $1 ~ /^[0-9a-f]+$/ {print $1}')
-  [ -z "$IDS" ] || rc forget --prune $IDS
+  [ -z "$IDS" ] || printf '%s\n' "$IDS" | while IFS= read -r id; do [ -n "$id" ] && rc forget --prune "$id"; done
 }
 
 step "setting up restic" use_destination

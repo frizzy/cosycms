@@ -6,6 +6,10 @@ if [ -z "${PORT:-}" ] && [ -f "$APP/.env" ]; then PORT=$(sed -n 's/^COSY_PORT=//
 PORT=${PORT:-8787}
 TOKEN=$(sed -n 's/^TICK_TOKEN=//p' "$APP/.dev.vars" 2>/dev/null)
 [ -n "$TOKEN" ] || exit 0
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$APP/.tick.lock"
+  flock -n 9 || exit 0
+fi
 printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | curl -K - -fsSk -m 55 -X POST "https://localhost:$PORT/api/tick"; RC=$?
 echo
 sh "$APP/scripts/backup-test.sh" >/dev/null 2>&1 || true # a destination test the owner asked for in Settings
