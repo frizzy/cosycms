@@ -7,7 +7,7 @@
   import { store } from "./store.svelte";
   import RichText from "./RichText.svelte";
 
-  // Styled preview via an uploaded sandboxed bundle (preferred), else site /preview URL iframe, plus a field-by-field preview.
+  // Styled preview via an uploaded sandboxed bundle (preferred), optional external /preview page, and field-by-field preview.
   let { open, fields, data, titleField, entryId, dirty = false, rev = "", onclose }: {
     open: boolean;
     fields: Field[];
@@ -23,10 +23,17 @@
   $effect(() => { if (open && dlg && !dlg.open) dlg.showModal(); else if (!open && dlg?.open) dlg.close(); });
 
   const hasBundle = $derived(!!entryId && !!store.previewBundle);
-  const canUrl = $derived(!!entryId && !!store.siteUrl && !hasBundle);
-  const canSite = $derived(hasBundle || canUrl);
-  let mode = $state<"site" | "fields">("site");
-  $effect(() => { if (!canSite) mode = "fields"; });
+  const hasUrl = $derived(!!entryId && !!store.siteUrl && store.sitePreviewEnabled !== false);
+  type Mode = "bundle" | "site" | "fields";
+  const defaultMode = (): Mode => (hasBundle ? "bundle" : hasUrl ? "site" : "fields");
+  let mode = $state<Mode>("fields");
+  $effect(() => {
+    if (mode === "bundle" && !hasBundle) mode = defaultMode();
+    if (mode === "site" && !hasUrl) mode = defaultMode();
+  });
+  $effect(() => { if (open) mode = defaultMode(); });
+
+  const modeLabel = $derived(mode === "bundle" ? "Bundle" : mode === "site" ? "Site /preview" : "Fields");
 
   // Bundle mode: opaque-origin iframe (`sandbox="allow-scripts"` only — NEVER `allow-same-origin`).
   let bundleFrame = $state<HTMLIFrameElement>();
@@ -50,7 +57,7 @@
   }
 
   $effect(() => {
-    if (!open || !hasBundle || mode !== "site") { bundleReady = false; return; }
+    if (!open || mode !== "bundle") { bundleReady = false; return; }
     const onMsg = (e: MessageEvent) => {
       if (e.source !== bundleFrame?.contentWindow) return;
       if (e.data?.type === "cosy-preview-ready") { bundleReady = true; sendBundleData(); }
@@ -73,9 +80,9 @@
   // Refresh whenever `rev` (saved revision) changes while open.
   $effect(() => {
     void rev;
-    if (!open || mode !== "site") return;
-    if (hasBundle) { if (bundleReady) sendBundleData(); }
-    else if (canUrl) loadUrlFrame();
+    if (!open) return;
+    if (mode === "bundle" && bundleReady) sendBundleData();
+    else if (mode === "site" && hasUrl) loadUrlFrame();
   });
 
   // Referenced entries are looked up for the field-by-field preview.
@@ -91,27 +98,31 @@
 </script>
 
 {#if open}
-  <dialog bind:this={dlg} use:portal class="preview" class:wide-pv={mode === "site" && canSite} aria-labelledby="pv-title" oncancel={(e) => { e.preventDefault(); onclose(); }} onclick={(e) => { if (e.target === dlg) onclose(); }}>
+  <dialog bind:this={dlg} use:portal class="preview" class:wide-pv={mode !== "fields"} aria-labelledby="pv-title" oncancel={(e) => { e.preventDefault(); onclose(); }} onclick={(e) => { if (e.target === dlg) onclose(); }}>
     <header>
       <h1 id="pv-title">Preview</h1>
-      {#if canSite}
-        <div class="inline" style="margin-left:auto;margin-right:.5rem">
-          <button type="button" class={mode === "site" ? "" : "ghost"} onclick={() => (mode = "site")}>Site preview</button>
+      <span class="chip pv-badge">{modeLabel}</span>
+      <div class="inline" style="margin-left:auto;margin-right:.5rem">
+        {#if hasBundle || hasUrl}
+          {#if hasBundle}<button type="button" class={mode === "bundle" ? "" : "ghost"} onclick={() => (mode = "bundle")}>Bundle</button>{/if}
+          {#if hasUrl}<button type="button" class={mode === "site" ? "" : "ghost"} onclick={() => (mode = "site")}>Site /preview</button>{/if}
           <button type="button" class={mode === "fields" ? "" : "ghost"} onclick={() => (mode = "fields")}>Fields</button>
-          {#if mode === "site"}
-            <button type="button" class="ghost" disabled={pvLoading} onclick={() => (hasBundle ? sendBundleData() : loadUrlFrame())}>{pvLoading ? "Refreshing…" : "Refresh"}</button>
-            {#if canUrl && iframeUrl}<a class="ghost" href={iframeUrl} target="_blank" rel="noopener noreferrer">Open</a>{/if}
-          {/if}
-        </div>
-      {/if}
+        {/if}
+        {#if mode === "bundle"}
+          <button type="button" class="ghost" disabled={pvLoading} onclick={sendBundleData}>{pvLoading ? "Refreshing…" : "Refresh"}</button>
+        {:else if mode === "site"}
+          <button type="button" class="ghost" disabled={pvLoading} onclick={loadUrlFrame}>{pvLoading ? "Refreshing…" : "Refresh"}</button>
+          {#if iframeUrl}<a class="ghost" href={iframeUrl} target="_blank" rel="noopener noreferrer">Open</a>{/if}
+        {/if}
+      </div>
       <button type="button" class="icon-btn close" aria-label="Close preview" onclick={onclose}><CloseIcon /></button>
     </header>
 
-    {#if mode === "site" && canSite}
+    {#if mode === "bundle" || mode === "site"}
       {#if dirty}<p class="notice" style="margin:0 0 .5rem">Showing the last saved version — save to update the preview.</p>{/if}
       {#if pvError}<p class="error">{pvError}</p>{/if}
-      {#if hasBundle}
-        <iframe bind:this={bundleFrame} class="pv-frame" src="/api/preview-frame" title="Site preview" sandbox="allow-scripts"></iframe>
+      {#if mode === "bundle"}
+        <iframe bind:this={bundleFrame} class="pv-frame" src="/api/preview-frame" title="Bundle preview" sandbox="allow-scripts"></iframe>
       {:else if pvLoading && !iframeUrl}
         <p class="shimmer" style="padding:2rem 0">Loading preview…</p>
       {:else if iframeUrl}
@@ -150,4 +161,5 @@
 <style>
   dialog.wide-pv { width: min(72rem, 96vw); height: min(88vh, 60rem); display: flex; flex-direction: column; }
   .pv-frame { flex: 1; width: 100%; min-height: 28rem; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
+  .pv-badge { margin-left: .5rem; font-size: .75rem; }
 </style>

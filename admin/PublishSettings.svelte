@@ -43,11 +43,11 @@
   }, (e) => { error = e.message; loading = false; });
   $effect(() => { load(); });
 
-  let siteUrl = $state(""), previewUrl = $state("");
-  $effect(() => { api.siteUrl().then((r) => { siteUrl = r.url; previewUrl = r.previewUrl; }, () => {}); });
+  let siteUrl = $state(""), sitePreviewEnabled = $state(true);
+  $effect(() => { api.siteUrl().then((r) => { siteUrl = r.url; sitePreviewEnabled = r.sitePreviewEnabled !== false; }, () => {}); });
   async function saveSite(ev: SubmitEvent) {
     ev.preventDefault(); error = "";
-    try { await api.saveSiteUrl(siteUrl.trim(), previewUrl.trim()); await refreshCollections(); toast("Saved"); }
+    try { await api.saveSiteUrl(siteUrl.trim(), "", sitePreviewEnabled); await refreshCollections(); toast("Saved"); }
     catch (e) { error = (e as Error).message; }
   }
 
@@ -72,11 +72,9 @@
     <label>Site address <input type="url" bind:value={siteUrl} placeholder="https://example.com" />
       <small class="muted">Used for "View on site" on published entries, together with each collection's page address.</small>
     </label>
-    <label>Preview site address <input type="url" bind:value={previewUrl} placeholder="https://preview.example.com" />
-      <small class="muted">Where the preview branch is built, for "View on preview". Only needed if you use a preview branch or build hook.</small>
-    </label>
+    <label class="check"><input type="checkbox" bind:checked={sitePreviewEnabled} />Enable external <code>/preview</code> page preview</label>
     <div class="actions here"><button type="submit">Save</button></div>
-    {#if siteUrl.trim()}
+    {#if siteUrl.trim() && sitePreviewEnabled}
       <div class="pv-guide">
         <strong>Site preview setup</strong>
         <small class="muted">Add a static <code>/preview</code> page on your site to render saved drafts inside the editor preview iframe. Serve it with <code>Content-Security-Policy: frame-ancestors {location.origin}</code> and <code>Referrer-Policy: no-referrer</code>.</small>
@@ -110,7 +108,7 @@
   <form onsubmit={save} use:saveShortcut>
     <h2>How your site gets its content</h2>
     <p class="muted">Publishing an entry makes it available from the <a href="#/settings/content-api">Content API</a>, which needs nothing set up here. Pick a method only if you also want the CMS to send the content somewhere. <a href="#/help/publishing">Which one to choose</a></p>
-    {#each [{ ch: "live", title: "Live site" }, { ch: "preview", title: "Preview" }] as { ch, title } (ch)}
+    {#each [{ ch: "live", title: "Live site" }] as { ch, title } (ch)}
       {@const live = ch === "live"}
       <fieldset class="method">
         <legend>{title}</legend>

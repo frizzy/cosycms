@@ -189,8 +189,8 @@ export const api = {
   updateCollection: (key: string, c: CollectionInput) => call<Collection>(`/collections/${key}`, { method: "PUT", body: JSON.stringify(c) }),
   orderCollections: (keys: string[]) => call<void>("/collections/order", { method: "POST", body: JSON.stringify({ keys }) }),
   deleteCollection: (key: string) => call<void>(`/collections/${key}`, { method: "DELETE" }),
-  siteUrl: () => call<{ url: string; previewUrl: string; preview: boolean; previewBundle?: boolean; deploy: boolean; auto: boolean; targets: { live: TargetInfo; preview: TargetInfo } }>("/settings/site"),
-  saveSiteUrl: (url: string, previewUrl: string) => call<void>("/settings/site", { method: "PUT", body: JSON.stringify({ url, previewUrl }) }),
+  siteUrl: () => call<{ url: string; previewUrl: string; preview: boolean; previewBundle?: boolean; sitePreviewEnabled?: boolean; deploy: boolean; auto: boolean; targets: { live: TargetInfo; preview: TargetInfo } }>("/settings/site"),
+  saveSiteUrl: (url: string, previewUrl: string, sitePreviewEnabled?: boolean) => call<void>("/settings/site", { method: "PUT", body: JSON.stringify({ url, previewUrl, ...(sitePreviewEnabled === undefined ? {} : { sitePreviewEnabled }) }) }),
   settings: () => call<Settings>("/settings"),
   saveSettings: (s: SettingsInput) => call<void>("/settings", { method: "PUT", body: JSON.stringify(s) }),
   search: (collection: string, o: { q: string; sort: string; dir: "asc" | "desc"; limit: number; offset: number; filter?: string; locale?: string; grouped?: boolean }) =>

@@ -1390,18 +1390,22 @@ app.delete("/settings/preview-bundle", humanOnly, ownerOnly, async (c) => {
   return c.body(null, 204);
 });
 app.get("/settings/site", async (c) => {
-  const s = Object.fromEntries((await db(c).select().from(settings).where(inArray(settings.key, ["site.url", "site.preview"]))).map((r) => [r.key, r.value]));
+  const s = Object.fromEntries((await db(c).select().from(settings).where(inArray(settings.key, ["site.url", "site.preview", "preview.siteEnabled"]))).map((r) => [r.key, r.value]));
   const [live, preview, liveTarget, previewTarget, bundle] = await Promise.all([loadDeploy(c.env.DB, c.env, "live"), loadDeploy(c.env.DB, c.env, "preview"), loadTargetInfo(c.env.DB, c.env, "live"), loadTargetInfo(c.env.DB, c.env, "preview"), getPreviewBundleMeta(c.env.DB)]);
-  return c.json({ url: s["site.url"] ?? "", previewUrl: s["site.preview"] ?? "", preview: preview.method !== "none", deploy: live.method !== "none", auto: live.auto, previewBundle: bundle.exists, targets: { live: liveTarget, preview: previewTarget } });
+  return c.json({ url: s["site.url"] ?? "", previewUrl: s["site.preview"] ?? "", preview: preview.method !== "none", deploy: live.method !== "none", auto: live.auto, previewBundle: bundle.exists, sitePreviewEnabled: s["preview.siteEnabled"] !== "0", targets: { live: liveTarget, preview: previewTarget } });
 });
 app.put("/settings/site", ownerOnly, humanOnly, async (c) => {
   const addr = z.url({ protocol: /^https?$/ }).or(z.literal(""));
-  const input = z.object({ url: addr, previewUrl: addr.optional() }).safeParse(await c.req.json().catch(() => ({})));
+  const input = z.object({ url: addr, previewUrl: addr.optional(), sitePreviewEnabled: z.boolean().optional() }).safeParse(await c.req.json().catch(() => ({})));
   if (!input.success) return c.json({ error: "Use a full address like https://example.com" }, 400);
   for (const [key, v] of [["site.url", input.data.url], ["site.preview", input.data.previewUrl]] as const) {
     const url = v?.replace(/\/+$/, "");
     if (url === undefined) continue;
     await (url ? db(c).insert(settings).values({ key, value: url }).onConflictDoUpdate({ target: settings.key, set: { value: url } }) : db(c).delete(settings).where(eq(settings.key, key)));
+  }
+  if (input.data.sitePreviewEnabled !== undefined) {
+    const val = input.data.sitePreviewEnabled ? "1" : "0";
+    await db(c).insert(settings).values({ key: "preview.siteEnabled", value: val }).onConflictDoUpdate({ target: settings.key, set: { value: val } });
   }
   await log(c, { action: "settings.save", label: "Site address" });
   return c.body(null, 204);
