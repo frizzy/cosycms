@@ -9,6 +9,7 @@ export const PROVIDERS = {
   anthropic: { label: "Anthropic", base: "https://api.anthropic.com", needsKey: true },
   openai: { label: "OpenAI", base: "https://api.openai.com/v1", needsKey: true },
   ollama: { label: "Ollama", base: "http://localhost:11434", needsKey: false },
+  "ollama-cloud": { label: "Ollama Cloud", base: "https://ollama.com/v1", needsKey: true },
   compatible: { label: "Other (OpenAI-compatible)", base: "", needsKey: false }, // LM Studio, vLLM, OpenRouter, ...: anything that speaks OpenAI's API at its own address
 } as const;
 export type ProviderKey = keyof typeof PROVIDERS;
@@ -113,7 +114,7 @@ export async function listModels(c: { provider: ProviderKey; baseUrl: string; ap
   if (!base) throw new Error("Give the address of the server.");
   assertModelUrl(base);
   const [path, headers] = c.provider === "anthropic" ? ["/v1/models", { "x-api-key": c.apiKey ?? "", "anthropic-version": "2023-06-01" }]
-    : c.provider === "ollama" ? ["/api/tags", {}] : ["/models", c.apiKey ? { authorization: `Bearer ${c.apiKey}` } : {}];
+    : c.provider === "ollama" ? ["/api/tags", c.apiKey ? { authorization: `Bearer ${c.apiKey}` } : {}] : ["/models", c.apiKey ? { authorization: `Bearer ${c.apiKey}` } : {}];
   let res: Response;
   try { res = await fetch(base + path, { headers, redirect: "manual", signal: AbortSignal.timeout(10_000) }); }
   catch (e) { throw new Error(`Couldn't reach ${base} from the server (${(e as Error).message}).${c.provider === "ollama" ? " The address has to work from where cosycms runs, not from your computer." : ""}`); }

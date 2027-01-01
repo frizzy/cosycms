@@ -62,7 +62,7 @@ async function open(conn: Using, apiKey: string | undefined, system: string, use
   const json = (body: unknown, headers: Record<string, string>) => ({ method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), redirect: "manual" as const, signal: AbortSignal.timeout(stream ? 120_000 : 25_000) });
   const msgs = [{ role: "system", content: system }, ...history, image && conn.provider === "ollama" ? { role: "user", content: user, images: [image.base64] } : { role: "user", content: image ? [{ type: "text", text: user }, { type: "image_url", image_url: { url: `data:${image.mime};base64,${image.base64}` } }] : user }];
   const [url, init] = conn.provider === "anthropic" ? [`${base}/v1/messages`, json({ model: conn.model, max_tokens: 4096, stream, system, messages: [...history, { role: "user", content: image ? [{ type: "image", source: { type: "base64", media_type: image.mime, data: image.base64 } }, { type: "text", text: user }] : user }] }, { "x-api-key": apiKey ?? "", "anthropic-version": "2023-06-01" })]
-    : conn.provider === "ollama" ? [`${base}/api/chat`, json({ model: conn.model, stream, think: false, messages: msgs }, {})]
+    : conn.provider === "ollama" ? [`${base}/api/chat`, json({ model: conn.model, stream, think: false, messages: msgs }, apiKey ? { authorization: `Bearer ${apiKey}` } : {})]
     : [`${base}/chat/completions`, json({ model: conn.model, stream, messages: msgs }, apiKey ? { authorization: `Bearer ${apiKey}` } : {})];
   let res: Response;
   try { res = await fetch(url, init); } catch (e) { throw new Error(`Couldn't reach ${conn.name} (${(e as Error).name === "TimeoutError" ? "it took too long" : (e as Error).message}).`); }

@@ -81,7 +81,7 @@
         <label>Address{#if r.provider !== "compatible"} <small class="muted">(leave empty for {base(r)})</small>{/if}
           <input bind:value={r.baseUrl} placeholder={base(r) || "https://…/v1"} inputmode="url" />
         </label>
-        {#if r.provider === "ollama"}<p class="muted">The address has to work from where cosycms runs. In Docker, <code>localhost</code> is the container itself: use the machine's address, like <code>http://192.168.1.20:11434</code>, or <code>http://host.docker.internal:11434</code>.</p>{/if}
+        {#if r.provider === "ollama"}<p class="muted">The address has to work from where cosycms runs. In Docker or Podman, <code>localhost</code> is the container itself: use <code>http://host.docker.internal:11434</code> (Docker), <code>http://host.containers.internal:11434</code> (Podman), or the machine's LAN address.</p>{/if}
         <label>API key{#if !info.providers[r.provider]?.needsKey} <small class="muted">(optional)</small>{/if}
           <input type="password" bind:value={r.apiKey} autocomplete="off" placeholder={r.hasKey ? "Saved. Type a new one to replace it." : ""} />
         </label>
