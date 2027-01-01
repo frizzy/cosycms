@@ -171,7 +171,8 @@ export async function chatStream(d1: D1Database, env: { SETTINGS_KEY?: string; B
   if (!using) throw new Error("Choose a model for rewriting and tidying text in Settings > Language models.");
   const ctx = [a.field && `field "${a.field}"`, a.collection && `in the "${a.collection}" collection`].filter(Boolean).join(" ");
   const page = a.context?.trim() ? `\n\nThe page this text belongs to (background only; the person is working on the text below, not on this):\n<<<\n${a.context.trim()}\n>>>` : "";
-  const system = `${CHAT_RULES}${voice(using.persona)}${page}\n\nThe text${ctx ? ` (${ctx})` : ""}:\n<<<\n${a.text}\n>>>`;
+  const current = a.text.trim() ? `\n\nThe text${ctx ? ` (${ctx})` : ""}:\n<<<\n${a.text}\n>>>` : `\n\nThe field${ctx ? ` (${ctx})` : ""} is currently empty — help the person write new text for it from scratch.`;
+  const system = `${CHAT_RULES}${voice(using.persona)}${page}${current}`;
   const pic = a.image ? await readImage(env.BLOBS, a.image) : undefined;
   return { by: `${using.conn.name} · ${using.conn.model}`, pieces: await completeStream(using.conn, using.key, system + (pic ? "\n\n(The entry's picture is attached to the person's latest message.)" : ""), a.messages.at(-1)!.content, a.messages.slice(0, -1), pic) };
 }

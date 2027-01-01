@@ -1439,7 +1439,7 @@ const answerStream = (d1: D1Database, who: Parameters<typeof logActivity>[1], op
   }, cancel() { cancelled = true; } }), { headers: { "content-type": "application/x-ndjson", "cache-control": "no-store" } });
 };
 app.post("/ai/chat", humanOnly, async (c) => {
-  const b = z.object({ text: z.string().trim().min(1).max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), context: z.string().max(6000).optional(), image: PictureIn.optional(), messages: Turns }).safeParse(await c.req.json().catch(() => null));
+  const b = z.object({ text: z.string().trim().max(MAX_TEXT), field: z.string().max(100).default(""), collection: z.string().max(100).optional(), context: z.string().max(6000).optional(), image: PictureIn.optional(), messages: Turns }).safeParse(await c.req.json().catch(() => null));
   if (!b.success || !talkOk(b.data.messages)) return c.json({ error: "That conversation is too long to continue. Start a new one." }, 400);
   let opened;
   try { opened = await chatStream(c.env.DB, c.env, b.data); } catch (e) { return c.json({ error: (e as Error).message }, 502); }

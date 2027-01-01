@@ -26,7 +26,7 @@
       return;
     }
     const before = get();
-    if (a.id === CHAT.id) { if (before.trim()) { context = store.pageContext?.() ?? ""; talk = before; } else { job = { label: a.label, before, after: "", by: "", error: "There is no text to talk about yet.", working: false }; } return; }
+    if (a.id === CHAT.id) { context = store.pageContext?.() ?? ""; talk = before; return; }
     job = { label: a.label, before, after: "", by: "", error: "", working: true };
     if (!a.picture && !before.trim()) { job.error = "There is no text to work on yet."; job.working = false; return; }
     const pic = a.picture ? image ?? store.pageImage?.() : undefined;
