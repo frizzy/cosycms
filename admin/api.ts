@@ -189,7 +189,7 @@ export const api = {
   updateCollection: (key: string, c: CollectionInput) => call<Collection>(`/collections/${key}`, { method: "PUT", body: JSON.stringify(c) }),
   orderCollections: (keys: string[]) => call<void>("/collections/order", { method: "POST", body: JSON.stringify({ keys }) }),
   deleteCollection: (key: string) => call<void>(`/collections/${key}`, { method: "DELETE" }),
-  siteUrl: () => call<{ url: string; previewUrl: string; preview: boolean; deploy: boolean; auto: boolean; targets: { live: TargetInfo; preview: TargetInfo } }>("/settings/site"),
+  siteUrl: () => call<{ url: string; previewUrl: string; preview: boolean; previewBundle?: boolean; deploy: boolean; auto: boolean; targets: { live: TargetInfo; preview: TargetInfo } }>("/settings/site"),
   saveSiteUrl: (url: string, previewUrl: string) => call<void>("/settings/site", { method: "PUT", body: JSON.stringify({ url, previewUrl }) }),
   settings: () => call<Settings>("/settings"),
   saveSettings: (s: SettingsInput) => call<void>("/settings", { method: "PUT", body: JSON.stringify(s) }),
@@ -268,6 +268,17 @@ export const api = {
   previewOnSite: (id: string) => call<Entry>(`/entries/${id}/preview`, { method: "POST" }),
   stopPreviewOnSite: (id: string) => call<Entry>(`/entries/${id}/preview`, { method: "DELETE" }),
   previewToken: (id: string) => call<{ token: string; expiresAt: string; dataUrl: string; iframeUrl: string | null; siteOrigin: string | null }>(`/entries/${id}/preview-token`, { method: "POST" }),
+  previewBundle: () => call<{ exists: boolean; jsSize: number; cssSize: number; updatedAt: string | null }>("/settings/preview-bundle"),
+  uploadPreviewBundle: async (js: File, css: File) => {
+    const fd = new FormData();
+    fd.append("js", js);
+    fd.append("css", css);
+    const res = await fetch("/api/settings/preview-bundle", { method: "PUT", body: fd });
+    if (res.status === 401) hooks.unauthorized();
+    if (!res.ok) { const e = (await res.json().catch(() => ({}))) as { error?: string }; throw new Error(e.error ?? res.statusText); }
+    return (await res.json()) as { exists: boolean; jsSize: number; cssSize: number; updatedAt: string | null };
+  },
+  deletePreviewBundle: () => call<void>("/settings/preview-bundle", { method: "DELETE" }),
   sitePreviewSpec: async () => { const r = await fetch("/api/preview-spec"); if (!r.ok) throw new Error("Failed to load preview spec."); return r.text(); },
   publishEntry: (id: string) => call<Entry>(`/entries/${id}/publish`, { method: "POST" }),
   unpublishEntry: (id: string) => call<Entry>(`/entries/${id}/unpublish`, { method: "POST" }),

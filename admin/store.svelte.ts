@@ -5,7 +5,7 @@ import type { BlockDef } from "../src/blocks";
 import type { TemplateDef } from "../src/templates";
 
 // `dirty` is set by whichever editor is open; the router asks before navigating away from unsaved work.
-export const store = $state<{ collections: Collection[]; blocks: BlockDef[]; templates: TemplateDef[]; loaded: boolean; error: string; dirty: boolean; zoom?: { src: string; alt: string }; me?: Me | null; signIn?: number; setup?: SetupInfo; unread?: number; pulse?: string; siteUrl?: string; previewUrl?: string; preview?: boolean; deploy?: boolean; auto?: boolean; deployStatus?: DeployStatus; targets?: { live: TargetInfo; preview: TargetInfo }; locales?: Locales; listLocale?: string; listFilter?: { collection: string; filter: string }; counts: Counts; recipes: TemplateAction[]; aiActions: { id: string; label: string; collections: string[]; page: boolean; picture: boolean }[]; aiTranslate: string | null; aiChat: boolean; aiImageSize: number; pageContext?: () => string; pageImage?: () => string | undefined; pageSlug?: () => string; pageVars?: () => Record<string, unknown>; people: Record<string, { name?: string | null; avatar?: string | null }>; discardDraft?: () => void }>({ collections: [], blocks: [], templates: [], loaded: false, error: "", dirty: false, counts: {}, recipes: [], aiActions: [], aiTranslate: null, aiChat: false, aiImageSize: 1024, people: {} });
+export const store = $state<{ collections: Collection[]; blocks: BlockDef[]; templates: TemplateDef[]; loaded: boolean; error: string; dirty: boolean; zoom?: { src: string; alt: string }; me?: Me | null; signIn?: number; setup?: SetupInfo; unread?: number; pulse?: string; siteUrl?: string; previewUrl?: string; preview?: boolean; previewBundle?: boolean; deploy?: boolean; auto?: boolean; deployStatus?: DeployStatus; targets?: { live: TargetInfo; preview: TargetInfo }; locales?: Locales; listLocale?: string; listFilter?: { collection: string; filter: string }; counts: Counts; recipes: TemplateAction[]; aiActions: { id: string; label: string; collections: string[]; page: boolean; picture: boolean }[]; aiTranslate: string | null; aiChat: boolean; aiImageSize: number; pageContext?: () => string; pageImage?: () => string | undefined; pageSlug?: () => string; pageVars?: () => Record<string, unknown>; people: Record<string, { name?: string | null; avatar?: string | null }>; discardDraft?: () => void }>({ collections: [], blocks: [], templates: [], loaded: false, error: "", dirty: false, counts: {}, recipes: [], aiActions: [], aiTranslate: null, aiChat: false, aiImageSize: 1024, people: {} });
 export function resetSession() {
   store.me = null;
   store.collections = [];
@@ -31,7 +31,7 @@ export async function refreshCollections() {
   catch (e) { store.error = (e as Error).message; }
   api.aiActions().then((a) => ({ recipes: store.recipes, actions: store.aiActions, translate: store.aiTranslate, chat: store.aiChat, imageSize: store.aiImageSize } = a), () => {});
   api.locales().then((l) => (store.locales = l), () => {});
-  api.siteUrl().then((r) => { ({ url: store.siteUrl, previewUrl: store.previewUrl, preview: store.preview, deploy: store.deploy, auto: store.auto, targets: store.targets } = r); refreshDeployStatus(); }, () => {});
+  api.siteUrl().then((r) => { ({ url: store.siteUrl, previewUrl: store.previewUrl, preview: store.preview, previewBundle: store.previewBundle, deploy: store.deploy, auto: store.auto, targets: store.targets } = r); refreshDeployStatus(); }, () => {});
   store.loaded = true;
 }
 

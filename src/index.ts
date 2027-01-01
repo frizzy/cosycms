@@ -24,7 +24,7 @@ import { CollectionCreate, CollectionDef, dataSchema, entryLabel, fileFieldOf, f
 import { bodyLimit } from "hono/body-limit";
 import { githubCheck, githubFailedStep, githubRuns, githubTarget } from "./github.ts";
 import { r2Store } from "./blobs.ts";
-import { getSiteOrigin, issuePreviewToken, servePreview, servePreviewBlob, sitePreviewSpec } from "./preview.ts";
+import { PREVIEW_BUNDLE_MAX_BYTES, deletePreviewBundle, getPreviewBundleMeta, getSiteOrigin, issuePreviewToken, savePreviewBundle, servePreview, servePreviewBlob, servePreviewBootstrap, servePreviewBundleAsset, servePreviewFrame, sitePreviewSpec } from "./preview.ts";
 import { IMAGE_TYPES, KEY_RE, MAX_IMAGE_BYTES, blobKey, blobUrl, sniffImage, type FileValue, type ImageMime } from "./images.ts";
 import { weakAlt } from "./alt.ts";
 import { Destination, getPassword, getPubkey, getTest, jobScript, loadDest, publicView, saveDest, setPubkey, setTest } from "./backup.ts";
@@ -1373,10 +1373,26 @@ app.post("/settings/check", ownerOnly, humanOnly, async (c) => {
 });
 
 // The site's address (https://example.com), so "View on site" can turn a collection's page address into a link.
+app.get("/settings/preview-bundle", humanOnly, ownerOnly, async (c) => c.json(await getPreviewBundleMeta(c.env.DB)));
+app.put("/settings/preview-bundle", humanOnly, ownerOnly, async (c) => {
+  const form = await c.req.formData().catch(() => null);
+  const js = form?.get("js"), css = form?.get("css");
+  if (!(js instanceof File) || !(css instanceof File)) return c.json({ error: "Upload both preview.js and preview.css." }, 400);
+  if (js.size + css.size > PREVIEW_BUNDLE_MAX_BYTES) return c.json({ error: "The combined preview.js and preview.css size must be at most 5 MB." }, 413);
+  const [jsBuf, cssBuf] = await Promise.all([js.arrayBuffer(), css.arrayBuffer()]);
+  const meta = await savePreviewBundle(c.env, new Uint8Array(jsBuf), new Uint8Array(cssBuf));
+  await log(c, { action: "settings.save", label: "Preview bundle", detail: `js ${js.size} B, css ${css.size} B` });
+  return c.json(meta);
+});
+app.delete("/settings/preview-bundle", humanOnly, ownerOnly, async (c) => {
+  await deletePreviewBundle(c.env);
+  await log(c, { action: "settings.save", label: "Preview bundle", detail: "removed" });
+  return c.body(null, 204);
+});
 app.get("/settings/site", async (c) => {
   const s = Object.fromEntries((await db(c).select().from(settings).where(inArray(settings.key, ["site.url", "site.preview"]))).map((r) => [r.key, r.value]));
-  const [live, preview, liveTarget, previewTarget] = await Promise.all([loadDeploy(c.env.DB, c.env, "live"), loadDeploy(c.env.DB, c.env, "preview"), loadTargetInfo(c.env.DB, c.env, "live"), loadTargetInfo(c.env.DB, c.env, "preview")]);
-  return c.json({ url: s["site.url"] ?? "", previewUrl: s["site.preview"] ?? "", preview: preview.method !== "none", deploy: live.method !== "none", auto: live.auto, targets: { live: liveTarget, preview: previewTarget } });
+  const [live, preview, liveTarget, previewTarget, bundle] = await Promise.all([loadDeploy(c.env.DB, c.env, "live"), loadDeploy(c.env.DB, c.env, "preview"), loadTargetInfo(c.env.DB, c.env, "live"), loadTargetInfo(c.env.DB, c.env, "preview"), getPreviewBundleMeta(c.env.DB)]);
+  return c.json({ url: s["site.url"] ?? "", previewUrl: s["site.preview"] ?? "", preview: preview.method !== "none", deploy: live.method !== "none", auto: live.auto, previewBundle: bundle.exists, targets: { live: liveTarget, preview: previewTarget } });
 });
 app.put("/settings/site", ownerOnly, humanOnly, async (c) => {
   const addr = z.url({ protocol: /^https?$/ }).or(z.literal(""));
@@ -1974,6 +1990,10 @@ root.post("/api/backup/pubkey", async (c) => {
   return c.body(null, 204);
 });
 root.all("/api/v1/*", (c) => serveContent(c.env, c.req.raw));
+root.get("/api/preview-frame", () => servePreviewFrame());
+root.get("/api/preview-frame/bootstrap.js", () => servePreviewBootstrap());
+root.get("/api/preview-frame/preview.js", (c) => servePreviewBundleAsset(c.env, "js"));
+root.get("/api/preview-frame/preview.css", (c) => servePreviewBundleAsset(c.env, "css"));
 root.on(["GET", "OPTIONS"], "/api/preview/:id", (c) => servePreview(c.env, c.req.raw, c.req.param("id")));
 root.get("/api/preview/:id/blob/:file", (c) => servePreviewBlob(c.env, c.req.raw, c.req.param("id"), c.req.param("file")));
 root.get("/api/content", (c) => contentResponse(c.env, c.req.raw));
@@ -1999,7 +2019,7 @@ const limitDefault = jsonLimit(2 * 1024 * 1024);
 const limitAi = jsonLimit(8 * 1024 * 1024);
 const limitImport = jsonLimit(10 * 1024 * 1024);
 root.use("/api/*", async (c, next) => {
-  if (c.req.path === "/api/uploads" || c.req.method === "GET" || c.req.method === "HEAD" || c.req.method === "OPTIONS") return next();
+  if (c.req.path === "/api/uploads" || c.req.path === "/api/settings/preview-bundle" || c.req.method === "GET" || c.req.method === "HEAD" || c.req.method === "OPTIONS") return next();
   if (c.req.path.startsWith("/api/ai/")) return limitAi(c, next);
   if (c.req.path === "/api/import") return limitImport(c, next);
   return limitDefault(c, next);

@@ -215,6 +215,11 @@ An entry is one of: **draft** (never published), **published** (live equals draf
 
 An entry's saved draft can be put on the preview channel for a week (or until published or stopped), kept current as it is saved, and marked as a draft preview in its file. It never reaches the live channel. Requires a preview target.
 
+In addition, two instant preview mechanisms render saved drafts using the shared preview contract v1 (`GET /api/preview/:id?token=…`, 15-minute single-entry scoped tokens):
+
+- **Uploaded preview bundle** (preferred when installed): a human owner uploads a self-contained `preview.js` (IIFE setting `window.CosyPreview = { version: 1, render(el, data) }`) and `preview.css` (combined max 5 MB) in Settings → Publishing. Stored under `preview-bundle/` in R2 (never touched by `media/` orphan cleanup). Served unauthenticated from `/api/preview-frame` with `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src data:; media-src https:; frame-src https:; frame-ancestors 'self'`, `Cache-Control: no-store`, and no `X-Frame-Options: DENY`. Embedded with `sandbox="allow-scripts"` only (never `allow-same-origin`). The admin fetches draft data with a short-lived token and posts it via `postMessage`. Custom blocks render as `<div data-cosy-block="…" data-cosy-props="…">…</div>` with resolved image URLs inside props.
+- **External site `/preview` page** (fallback when no bundle is uploaded and a site address is configured): embeds `{SITE_ORIGIN}/preview#url=…` in the editor preview dialog.
+
 ### 5.6 Review and approval
 
 - Any person can **ask for a review** of an entry: to a named person with an account, or to any owner, with a note up to 1000 characters. One open request per entry. The reviewer receives a notification and answers **approved** or **changes wanted** (an owner can always answer). The requester gets a notification. A request can be withdrawn. Nothing is blocked by a request on its own.

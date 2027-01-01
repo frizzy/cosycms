@@ -109,3 +109,104 @@ test("preview: site spec download returns markdown with configured origins", asy
   assert.ok(md.includes("https://site.example.com"));
   assert.ok(md.includes("frame-ancestors http://localhost"));
 });
+
+test("preview bundle: upload permissions, frame headers, and removal", async () => {
+  const { t } = await seedSite();
+  const form = () => {
+    const fd = new FormData();
+    fd.append("js", new File(["window.CosyPreview={version:1,render(){}};"], "preview.js", { type: "application/javascript" }));
+    fd.append("css", new File(["body{color:black}"], "preview.css", { type: "text/css" }));
+    return fd;
+  };
+
+  // Unauthenticated -> 401
+  const rUnauth = await t.raw("/api/settings/preview-bundle", { method: "PUT", body: form() });
+  assert.equal(rUnauth.status, 401);
+
+  // Member -> 403
+  const rMember = await t.raw("/api/settings/preview-bundle", { method: "PUT", headers: { cookie: `cosy_session=${t.member}`, origin: "http://localhost" }, body: form() });
+  assert.equal(rMember.status, 403);
+
+  // Owner -> 200
+  const rOwner = await t.raw("/api/settings/preview-bundle", { method: "PUT", headers: { cookie: `cosy_session=${t.owner}`, origin: "http://localhost" }, body: form() });
+  assert.equal(rOwner.status, 200);
+  const meta = (await rOwner.json()) as { exists: boolean; jsSize: number; cssSize: number };
+  assert.equal(meta.exists, true);
+  assert.ok(meta.jsSize > 0 && meta.cssSize > 0);
+
+  // /api/preview-frame headers (no cookies required)
+  const rFrame = await t.raw("/api/preview-frame");
+  assert.equal(rFrame.status, 200);
+  assert.equal(rFrame.headers.get("cache-control"), "no-store");
+  assert.equal(rFrame.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(rFrame.headers.get("x-frame-options"), null);
+  const csp = rFrame.headers.get("content-security-policy") ?? "";
+  assert.ok(csp.includes("sandbox allow-scripts;"));
+  assert.ok(csp.includes("frame-ancestors 'self'"));
+
+  // Bundle files served with no-store
+  const rJs = await t.raw("/api/preview-frame/preview.js");
+  assert.equal(rJs.status, 200);
+  assert.equal(rJs.headers.get("cache-control"), "no-store");
+  assert.ok((await rJs.text()).includes("CosyPreview"));
+
+  const rCss = await t.raw("/api/preview-frame/preview.css");
+  assert.equal(rCss.status, 200);
+  assert.equal(rCss.headers.get("cache-control"), "no-store");
+
+  // Delete removes both assets
+  const rDel = await t.raw("/api/settings/preview-bundle", { method: "DELETE", headers: { cookie: `cosy_session=${t.owner}`, origin: "http://localhost" } });
+  assert.equal(rDel.status, 204);
+  assert.equal((await t.raw("/api/preview-frame/preview.js")).status, 404);
+});
+
+test("preview: custom blocks render as data-cosy-block divs with escaped props", async () => {
+  const t = testEnv();
+  const blk = await t.call("PUT", "/blocks/Callout", {
+    label: "Callout",
+    content: "blocks",
+    props: [{ key: "tone", label: "Tone", type: "text" }],
+  });
+  assert.equal(blk.status, 201);
+  const col = await t.call("POST", "/collections", {
+    key: "articles",
+    label: "Articles",
+    titleField: "title",
+    bodyField: "body",
+    format: "mdx",
+    fields: [
+      { key: "title", label: "Title", type: "text", required: true },
+      { key: "body", label: "Body", type: "richtext", blocks: ["Callout"] },
+    ],
+  });
+  assert.equal(col.status, 201);
+  await t.call("PUT", "/settings/site", { url: "https://site.example.com" });
+  const created = await t.call("POST", "/entries", {
+    collection: "articles",
+    slug: "block-post",
+    data: {
+      title: "Block Post",
+      body: {
+        type: "doc",
+        content: [
+          {
+            type: "blockWrap",
+            attrs: { name: "Callout", props: { tone: 'info "quoted"' } },
+            content: [{ type: "paragraph", content: [{ type: "text", text: "Inside block" }] }],
+          },
+        ],
+      },
+    },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const entryId = created.body.id as string;
+  const tokRes = await t.call("POST", `/entries/${entryId}/preview-token`, {});
+  const dataUrl = tokRes.body.dataUrl as string;
+  const pv = await t.raw(new URL(dataUrl).pathname + new URL(dataUrl).search);
+  assert.equal(pv.status, 200);
+  const body = (await pv.json()) as { html: string };
+  assert.ok(body.html.includes('data-cosy-block="Callout"'), `expected data-cosy-block, got: ${body.html}`);
+  assert.ok(body.html.includes("data-cosy-props="), `expected data-cosy-props, got: ${body.html}`);
+  assert.ok(body.html.includes("Inside block"), `expected inner HTML, got: ${body.html}`);
+  assert.ok(body.html.includes("\\&quot;quoted\\&quot;"), `expected escaped quotes, got: ${body.html}`);
+});

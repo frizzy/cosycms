@@ -1,5 +1,6 @@
 <script lang="ts">
   import { api, type Method } from "./api";
+  import { ask } from "./confirm.svelte";
   import { toast } from "./toast.svelte";
   import { saveShortcut } from "./keys";
   import { refreshCollections } from "./store.svelte";
@@ -7,6 +8,34 @@
   let liveMethod = $state<Method>("none"), previewMethod = $state<Method>("none"), liveAuto = $state(false), previewAuto = $state(false);
   let hasToken = $state(false), tokenError = $state(""), loading = $state(true), error = $state("");
   let checks = $state<Awaited<ReturnType<typeof api.checkAccess>>["checks"]>(), checking = $state(false);
+  let bundle = $state<{ exists: boolean; jsSize: number; cssSize: number; updatedAt: string | null } | null>(null);
+  let jsFile = $state<File | null>(null), cssFile = $state<File | null>(null), bundleBusy = $state(false), bundleError = $state("");
+  const fmtBytes = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+  const loadBundle = () => api.previewBundle().then((b) => (bundle = b), () => {});
+  $effect(() => { loadBundle(); });
+  async function uploadBundle(ev: SubmitEvent) {
+    ev.preventDefault();
+    if (!jsFile || !cssFile) { bundleError = "Choose both preview.js and preview.css."; return; }
+    bundleBusy = true; bundleError = "";
+    try {
+      bundle = await api.uploadPreviewBundle(jsFile, cssFile);
+      jsFile = null; cssFile = null;
+      await refreshCollections();
+      toast("Preview bundle uploaded");
+    } catch (e) { bundleError = (e as Error).message; }
+    bundleBusy = false;
+  }
+  async function removeBundle() {
+    if (!(await ask({ title: "Remove the preview bundle?", message: "Site preview will fall back to your site URL or field preview.", confirm: "Remove", danger: true }))) return;
+    bundleBusy = true; bundleError = "";
+    try {
+      await api.deletePreviewBundle();
+      bundle = { exists: false, jsSize: 0, cssSize: 0, updatedAt: null };
+      await refreshCollections();
+      toast("Preview bundle removed");
+    } catch (e) { bundleError = (e as Error).message; }
+    bundleBusy = false;
+  }
 
   const usesGithub = $derived(liveMethod === "github" || previewMethod === "github");
   const load = () => api.settings().then((s) => {
@@ -57,6 +86,26 @@
         </div>
       </div>
     {/if}
+  </form>
+  <form onsubmit={uploadBundle}>
+    <h2>Preview bundle</h2>
+    <p class="muted">Upload a self-contained <code>preview.js</code> and <code>preview.css</code> (up to 5 MB combined) to render drafts right inside the CMS in a sandboxed iframe — no <code>/preview</code> page required on your deployed site.</p>
+    {#if bundle?.exists}
+      <p class="muted">Installed: <code>preview.js</code> ({fmtBytes(bundle.jsSize)}) and <code>preview.css</code> ({fmtBytes(bundle.cssSize)}){#if bundle.updatedAt} · updated {new Date(bundle.updatedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{/if}</p>
+    {/if}
+    <div class="inline" style="flex-wrap:wrap;gap:.75rem">
+      <label style="flex:1;min-width:12rem">preview.js
+        <input type="file" accept=".js,application/javascript,text/javascript" onchange={(e) => { jsFile = e.currentTarget.files?.[0] ?? null; }} />
+      </label>
+      <label style="flex:1;min-width:12rem">preview.css
+        <input type="file" accept=".css,text/css" onchange={(e) => { cssFile = e.currentTarget.files?.[0] ?? null; }} />
+      </label>
+    </div>
+    {#if bundleError}<p class="error">{bundleError}</p>{/if}
+    <div class="actions here">
+      <button type="submit" disabled={bundleBusy || !jsFile || !cssFile}>{bundleBusy ? "Uploading…" : bundle?.exists ? "Replace bundle" : "Upload bundle"}</button>
+      {#if bundle?.exists}<button type="button" class="danger" disabled={bundleBusy} onclick={removeBundle}>Remove bundle</button>{/if}
+    </div>
   </form>
   <form onsubmit={save} use:saveShortcut>
     <h2>How your site gets its content</h2>

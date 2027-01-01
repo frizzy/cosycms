@@ -3,13 +3,117 @@
 import { and, eq, lt } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/d1";
 import { marked } from "marked";
-import { collections, entries, settings, tokens } from "./schema.ts";
+import { blocks, collections, entries, settings, tokens } from "./schema.ts";
+import { isBlockNode, type BlockDef } from "./blocks.ts";
 import { entryLabel, fileFieldOf, type Collection } from "./fields.ts";
 import { KEY_RE, type FileValue } from "./images.ts";
 import { resolveLinks, toMarkdown, type ImageResolver, type Node } from "./markdown.ts";
 import { r2Store } from "./blobs.ts";
 
 export const PREVIEW_TOKEN_TTL_MS = 15 * 60_000;
+export const PREVIEW_BUNDLE_MAX_BYTES = 5 * 1024 * 1024;
+export const BUNDLE_JS_KEY = "preview-bundle/preview.js";
+export const BUNDLE_CSS_KEY = "preview-bundle/preview.css";
+const BUNDLE_META_KEY = "preview.bundle";
+
+export type PreviewBundleMeta = { exists: boolean; jsSize: number; cssSize: number; updatedAt: string | null };
+
+export async function getPreviewBundleMeta(d1: D1Database): Promise<PreviewBundleMeta> {
+  const [r] = await drizzle(d1).select({ value: settings.value }).from(settings).where(eq(settings.key, BUNDLE_META_KEY));
+  if (!r) return { exists: false, jsSize: 0, cssSize: 0, updatedAt: null };
+  try {
+    const p = JSON.parse(r.value) as { jsSize?: number; cssSize?: number; updatedAt?: string };
+    return { exists: true, jsSize: Number(p.jsSize ?? 0), cssSize: Number(p.cssSize ?? 0), updatedAt: p.updatedAt ?? null };
+  } catch {
+    return { exists: false, jsSize: 0, cssSize: 0, updatedAt: null };
+  }
+}
+
+export async function savePreviewBundle(env: { DB: D1Database; BLOBS: R2Bucket }, js: Uint8Array, css: Uint8Array): Promise<PreviewBundleMeta> {
+  if (js.byteLength + css.byteLength > PREVIEW_BUNDLE_MAX_BYTES) {
+    throw new Error("The combined preview.js and preview.css size must be at most 5 MB.");
+  }
+  const store = r2Store(env.BLOBS);
+  await Promise.all([
+    store.put(BUNDLE_JS_KEY, js, "application/javascript; charset=utf-8"),
+    store.put(BUNDLE_CSS_KEY, css, "text/css; charset=utf-8"),
+  ]);
+  const meta: PreviewBundleMeta = { exists: true, jsSize: js.byteLength, cssSize: css.byteLength, updatedAt: new Date().toISOString() };
+  const value = JSON.stringify({ jsSize: meta.jsSize, cssSize: meta.cssSize, updatedAt: meta.updatedAt });
+  await drizzle(env.DB).insert(settings).values({ key: BUNDLE_META_KEY, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
+  return meta;
+}
+
+export async function deletePreviewBundle(env: { DB: D1Database; BLOBS: R2Bucket }) {
+  await r2Store(env.BLOBS).delete([BUNDLE_JS_KEY, BUNDLE_CSS_KEY]);
+  await drizzle(env.DB).delete(settings).where(eq(settings.key, BUNDLE_META_KEY));
+}
+
+const FRAME_CSP = "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src data:; media-src https:; frame-src https:; frame-ancestors 'self'";
+
+export function servePreviewFrame(): Response {
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Preview</title>
+<link rel="stylesheet" href="/api/preview-frame/preview.css" />
+</head>
+<body>
+<div id="cosy-preview-root"></div>
+<script src="/api/preview-frame/preview.js"></script>
+<script src="/api/preview-frame/bootstrap.js"></script>
+</body>
+</html>`;
+  return new Response(html, {
+    status: 200,
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "content-security-policy": FRAME_CSP,
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+    },
+  });
+}
+
+export function servePreviewBootstrap(): Response {
+  const js = `(function () {
+  var root = document.getElementById("cosy-preview-root");
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent) return;
+    var msg = event.data;
+    if (!msg || msg.type !== "cosy-preview-data") return;
+    if (window.CosyPreview && typeof window.CosyPreview.render === "function") {
+      window.CosyPreview.render(root, msg.data);
+    }
+  });
+  window.parent.postMessage({ type: "cosy-preview-ready" }, "*");
+})();\n`;
+  return new Response(js, {
+    status: 200,
+    headers: {
+      "content-type": "application/javascript; charset=utf-8",
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+    },
+  });
+}
+
+export async function servePreviewBundleAsset(env: { BLOBS: R2Bucket }, kind: "js" | "css"): Promise<Response> {
+  const key = kind === "js" ? BUNDLE_JS_KEY : BUNDLE_CSS_KEY;
+  const o = await r2Store(env.BLOBS).get(key);
+  if (!o) return new Response("Not found", { status: 404, headers: { "x-content-type-options": "nosniff", "cache-control": "no-store" } });
+  return new Response(o.body, {
+    status: 200,
+    headers: {
+      "content-type": kind === "js" ? "application/javascript; charset=utf-8" : "text/css; charset=utf-8",
+      "content-length": String(o.size),
+      "x-content-type-options": "nosniff",
+      "cache-control": "no-store",
+    },
+  });
+}
 
 export type PreviewContract = {
   version: 1;
@@ -83,6 +187,49 @@ const absoluteUrl = (u: string, base: string | null): string => {
 function makeBlobUrl(cmsOrigin: string, entryId: string, key: string, token: string) {
   const file = key.slice("media/".length);
   return `${cmsOrigin}/api/preview/${encodeURIComponent(entryId)}/blob/${encodeURIComponent(file)}?token=${encodeURIComponent(token)}`;
+}
+
+const escAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+async function renderNodesWithBlocks(
+  nodes: Node[] | undefined,
+  resolveImage: ImageResolver,
+  resolveHref: (id: string) => string | undefined,
+  siteOrigin: string | null,
+  blockDefs: Map<string, BlockDef>,
+): Promise<string> {
+  if (!nodes?.length) return "";
+  const out: string[] = [];
+  const flushPlain = async (buf: Node[]) => {
+    if (!buf.length) return;
+    const doc = resolveLinks({ type: "doc", content: buf }, resolveHref);
+    const md = toMarkdown(doc, resolveImage);
+    const rendered = await marked.parse(md, { async: true });
+    out.push(rendered.replace(/\b(href|src)="(\/[^"]*)"/g, (_, attr: string, p: string) => `${attr}="${absoluteUrl(p, siteOrigin)}"`));
+    buf.length = 0;
+  };
+  const plain: Node[] = [];
+  for (const n of nodes) {
+    if (!isBlockNode(n.type)) { plain.push(n); continue; }
+    await flushPlain(plain);
+    const name = String(n.attrs?.name ?? "");
+    const rawProps = (n.attrs?.props ?? {}) as Record<string, unknown>;
+    const resolvedProps: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(rawProps)) {
+      if (Array.isArray(v)) {
+        resolvedProps[k] = v.map((it: any) => {
+          const r = it && typeof it === "object" && typeof it.entry === "string" ? resolveImage(it.entry, it) : undefined;
+          return r ? { src: r.src, alt: r.alt } : it;
+        });
+      } else {
+        resolvedProps[k] = v;
+      }
+    }
+    const inner = n.type === "blockLeaf" ? "" : await renderNodesWithBlocks(n.content, resolveImage, resolveHref, siteOrigin, blockDefs);
+    out.push(`<div data-cosy-block="${escAttr(name)}" data-cosy-props="${escAttr(JSON.stringify(resolvedProps))}">${inner}</div>`);
+  }
+  await flushPlain(plain);
+  return out.join("\n");
 }
 
 /** Handles GET /api/preview/:id?token=... — authorized strictly by the scoped preview token, never cookies. */
@@ -171,11 +318,9 @@ export async function servePreview(env: { DB: D1Database; BLOBS: R2Bucket }, req
       const path = rc.urlTemplate.replace(/\{slug\}/g, ref.slug).replace(/\{locale\}/g, ref.locale || "");
       return absoluteUrl(path, siteOrigin);
     };
-    const doc = resolveLinks(data[bodyField.key] as Node, resolveHref);
-    const md = toMarkdown(doc, resolveImage);
-    const rendered = await marked.parse(md, { async: true });
-    // Ensure any remaining root-relative href/src attributes in rendered HTML become absolute.
-    html = rendered.replace(/\b(href|src)="(\/[^"]*)"/g, (_, attr: string, p: string) => `${attr}="${absoluteUrl(p, siteOrigin)}"`);
+    const blockDefs = new Map((await db.select().from(blocks)).map((b) => [b.key, b as unknown as BlockDef]));
+    const doc = data[bodyField.key] as Node;
+    html = await renderNodesWithBlocks(doc.content, resolveImage, resolveHref, siteOrigin, blockDefs);
   }
 
   const publishedAt = (row.publishedAt ?? row.publishAt)?.toISOString() ?? null;

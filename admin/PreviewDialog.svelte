@@ -7,7 +7,7 @@
   import { store } from "./store.svelte";
   import RichText from "./RichText.svelte";
 
-  // Styled site preview (iframe backed by a 15-minute scoped token) when the site address is set, plus a field-by-field preview.
+  // Styled preview via an uploaded sandboxed bundle (preferred), else site /preview URL iframe, plus a field-by-field preview.
   let { open, fields, data, titleField, entryId, dirty = false, rev = "", onclose }: {
     open: boolean;
     fields: Field[];
@@ -22,12 +22,44 @@
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
   $effect(() => { if (open && dlg && !dlg.open) dlg.showModal(); else if (!open && dlg?.open) dlg.close(); });
 
-  const canSite = $derived(!!entryId && !!store.siteUrl);
+  const hasBundle = $derived(!!entryId && !!store.previewBundle);
+  const canUrl = $derived(!!entryId && !!store.siteUrl && !hasBundle);
+  const canSite = $derived(hasBundle || canUrl);
   let mode = $state<"site" | "fields">("site");
   $effect(() => { if (!canSite) mode = "fields"; });
 
-  let iframeUrl = $state(""), pvLoading = $state(false), pvError = $state(""), frameKey = $state(0);
-  async function loadFrame() {
+  // Bundle mode: opaque-origin iframe (`sandbox="allow-scripts"` only — NEVER `allow-same-origin`).
+  let bundleFrame = $state<HTMLIFrameElement>();
+  let bundleReady = $state(false);
+  let pvLoading = $state(false), pvError = $state(""), iframeUrl = $state(""), frameKey = $state(0);
+
+  async function sendBundleData() {
+    if (!entryId || !bundleFrame?.contentWindow) return;
+    pvLoading = true; pvError = "";
+    try {
+      const { dataUrl } = await api.previewToken(entryId);
+      const res = await fetch(dataUrl, { credentials: "omit" });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error ?? `Preview failed (${res.status})`);
+      }
+      const payload = await res.json();
+      bundleFrame.contentWindow?.postMessage({ type: "cosy-preview-data", data: payload }, "*");
+    } catch (e) { pvError = (e as Error).message; }
+    pvLoading = false;
+  }
+
+  $effect(() => {
+    if (!open || !hasBundle || mode !== "site") { bundleReady = false; return; }
+    const onMsg = (e: MessageEvent) => {
+      if (e.source !== bundleFrame?.contentWindow) return;
+      if (e.data?.type === "cosy-preview-ready") { bundleReady = true; sendBundleData(); }
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  });
+
+  async function loadUrlFrame() {
     if (!entryId || !store.siteUrl) return;
     pvLoading = true; pvError = "";
     try {
@@ -37,10 +69,13 @@
     } catch (e) { pvError = (e as Error).message; iframeUrl = ""; }
     pvLoading = false;
   }
-  // Fetch a fresh token when opened, or whenever the saved revision (`rev`) changes while open.
+
+  // Refresh whenever `rev` (saved revision) changes while open.
   $effect(() => {
     void rev;
-    if (open && canSite && mode === "site") loadFrame();
+    if (!open || mode !== "site") return;
+    if (hasBundle) { if (bundleReady) sendBundleData(); }
+    else if (canUrl) loadUrlFrame();
   });
 
   // Referenced entries are looked up for the field-by-field preview.
@@ -63,7 +98,10 @@
         <div class="inline" style="margin-left:auto;margin-right:.5rem">
           <button type="button" class={mode === "site" ? "" : "ghost"} onclick={() => (mode = "site")}>Site preview</button>
           <button type="button" class={mode === "fields" ? "" : "ghost"} onclick={() => (mode = "fields")}>Fields</button>
-          {#if mode === "site"}<button type="button" class="ghost" disabled={pvLoading} onclick={loadFrame}>{pvLoading ? "Refreshing…" : "Refresh"}</button>{#if iframeUrl}<a class="ghost" href={iframeUrl} target="_blank" rel="noopener noreferrer">Open</a>{/if}{/if}
+          {#if mode === "site"}
+            <button type="button" class="ghost" disabled={pvLoading} onclick={() => (hasBundle ? sendBundleData() : loadUrlFrame())}>{pvLoading ? "Refreshing…" : "Refresh"}</button>
+            {#if canUrl && iframeUrl}<a class="ghost" href={iframeUrl} target="_blank" rel="noopener noreferrer">Open</a>{/if}
+          {/if}
         </div>
       {/if}
       <button type="button" class="icon-btn close" aria-label="Close preview" onclick={onclose}><CloseIcon /></button>
@@ -71,8 +109,9 @@
 
     {#if mode === "site" && canSite}
       {#if dirty}<p class="notice" style="margin:0 0 .5rem">Showing the last saved version — save to update the preview.</p>{/if}
-      {#if pvError}
-        <p class="error">{pvError}</p>
+      {#if pvError}<p class="error">{pvError}</p>{/if}
+      {#if hasBundle}
+        <iframe bind:this={bundleFrame} class="pv-frame" src="/api/preview-frame" title="Site preview" sandbox="allow-scripts"></iframe>
       {:else if pvLoading && !iframeUrl}
         <p class="shimmer" style="padding:2rem 0">Loading preview…</p>
       {:else if iframeUrl}
