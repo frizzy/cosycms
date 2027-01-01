@@ -5,7 +5,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { getTableColumns } from "drizzle-orm";
 import { and, asc, count, desc, eq, gt, gte, inArray, lt, isNull, like, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { activity, approvals, blocks, collections, entries, notifications, reviews, schedule, settings, slugHistory, templates, users } from "./schema.ts";
+import { activity, approvals, blocks, collections, entries, notifications, reviews, schedule, settings, slugHistory, templates, users, webhookLog } from "./schema.ts";
 import { AVATAR_IDS } from "./avatars.ts";
 import { notify, successWanted } from "./notifications.ts";
 import { unitsOf } from "./casing.ts";
@@ -536,6 +536,18 @@ app.get("/entries/counts", async (c) => {
 });
 
 // The history: newest first, everyone signed in can read it. ?entry=<id> narrows it to one entry.
+app.get("/activity/export", humanOnly, ownerOnly, async (c) => {
+  const entry = c.req.query("entry"), fmt = c.req.query("format") === "csv" ? "csv" : "json";
+  const cols = { id: activity.id, at: activity.at, actor: activity.actor, via: activity.via, action: activity.action, collection: activity.collection, entryId: activity.entryId, label: activity.label, detail: activity.detail };
+  const rows = await db(c).select(cols).from(activity).where(entry ? eq(activity.entryId, entry) : undefined).orderBy(desc(activity.at), desc(activity.id)).limit(10_000);
+  if (fmt === "csv") {
+    const esc = (v: unknown) => { const s = String(v ?? ""); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const head = "id,at,actor,via,action,collection,entryId,label,detail";
+    const body = rows.map((r) => [r.id, r.at.toISOString(), r.actor, r.via, r.action, r.collection, r.entryId, r.label, r.detail].map(esc).join(",")).join("\n");
+    return new Response(`${head}\n${body}\n`, { headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="activity.csv"', "x-content-type-options": "nosniff" } });
+  }
+  return new Response(JSON.stringify(rows.map((r) => ({ ...r, at: r.at.toISOString() })), null, 2), { headers: { "content-type": "application/json; charset=utf-8", "content-disposition": 'attachment; filename="activity.json"', "x-content-type-options": "nosniff" } });
+});
 app.get("/activity", async (c) => {
   const entry = c.req.query("entry"), limit = Math.min(Math.max(parseInt(c.req.query("limit") ?? "") || 50, 1), 100), offset = Math.max(parseInt(c.req.query("offset") ?? "") || 0, 0);
   const where = entry ? eq(activity.entryId, entry) : c.req.query("scheduled") ? like(activity.detail, "%(scheduled)%") : undefined; // scheduled: only what the scheduler did
@@ -1379,17 +1391,18 @@ app.post("/settings/webhooks", humanOnly, ownerOnly, async (c) => {
   await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Webhooks", detail: "added" });
   return c.json(hookView(hook), 201);
 });
-// Change a hook's own message (empty goes back to the standard one) and/or its secret (left out or empty keeps the current one: it can't be shown, only replaced).
+// Change a hook's own message (empty goes back to the standard one) and/or its secret (left out or empty keeps the current one; clearSecret removes it).
 app.put("/settings/webhooks/:id", humanOnly, ownerOnly, async (c) => {
-  const b = z.object({ body: z.string().trim().max(2000).optional(), secret: z.string().trim().max(200).optional() }).safeParse(await c.req.json().catch(() => null));
+  const b = z.object({ body: z.string().trim().max(2000).optional(), secret: z.string().trim().max(200).optional(), clearSecret: z.boolean().optional() }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: "That is too long." }, 400);
   if (b.data.body && bodyError(b.data.body)) return c.json({ error: bodyError(b.data.body) }, 400);
   const list = await loadHooks(c.env.DB, c.env), h = list.find((x) => x.id === c.req.param("id"));
   if (!h) return c.json({ error: "not found" }, 404);
-  const { body: oldBody, ...rest } = h, body = b.data.body === undefined ? oldBody : b.data.body, secret = b.data.secret || h.secret;
+  const { body: oldBody, secret: oldSecret, ...rest } = h, body = b.data.body === undefined ? oldBody : b.data.body;
+  const secret = b.data.secret || (b.data.clearSecret ? undefined : oldSecret);
   const next = { ...rest, ...(secret ? { secret } : {}), ...(body ? { body } : {}) };
   try { await saveHooks(c.env.DB, c.env, list.map((x) => (x === h ? next : x))); } catch (e) { return c.json({ error: (e as Error).message }, 400); }
-  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Webhooks", detail: [b.data.body !== undefined && "message changed", b.data.secret && "secret changed"].filter(Boolean).join(", ") || "saved" });
+  await logActivity(c.env.DB, { email: c.get("user").email, via: c.get("user").via }, { action: "settings.save", label: "Webhooks", detail: [b.data.body !== undefined && "message changed", b.data.secret && "secret changed", !b.data.secret && b.data.clearSecret && "secret removed"].filter(Boolean).join(", ") || "saved" });
   return c.json(hookView(next));
 });
 app.delete("/settings/webhooks/:id", humanOnly, ownerOnly, async (c) => {
@@ -1406,6 +1419,15 @@ app.post("/settings/webhooks/:id/test", humanOnly, ownerOnly, async (c) => {
   return c.json({ ok: !why, error: why || undefined });
 });
 app.post("/settings/webhooks/:id/send-now", humanOnly, ownerOnly, async (c) => c.json({ sent: await retryHooks(c.env.DB, c.env, Date.now(), c.req.param("id")) }));
+app.post("/settings/webhooks/:id/log/:logId/replay", humanOnly, ownerOnly, async (c) => {
+  const hookId = c.req.param("id"), logId = c.req.param("logId");
+  const [row] = await db(c).select().from(webhookLog).where(and(eq(webhookLog.id, logId), eq(webhookLog.hookId, hookId)));
+  if (!row) return c.json({ error: "not found" }, 404);
+  await db(c).update(webhookLog).set({ status: "retrying", attempts: 0, error: null, nextAt: new Date() }).where(eq(webhookLog.id, logId));
+  await retryHooks(c.env.DB, c.env, Date.now(), hookId);
+  const [after] = await db(c).select({ status: webhookLog.status, error: webhookLog.error, attempts: webhookLog.attempts }).from(webhookLog).where(eq(webhookLog.id, logId));
+  return c.json(after ?? { status: "retrying", error: null, attempts: 0 });
+});
 // Who used which model, the last 30 days (calls and tokens; a provider that doesn't report counts is estimated).
 app.get("/settings/models/usage", humanOnly, ownerOnly, async (c) => {
   const since = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);

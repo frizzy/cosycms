@@ -75,7 +75,16 @@
   const when = (at: string) => new Date(at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 </script>
 
-<header><h1>Activity</h1>{#if entry}<a href="#/activity">All activity</a>{/if}</header>
+<header>
+  <h1>Activity</h1>
+  {#if entry}<a href="#/activity">All activity</a>{/if}
+  {#if store.me?.role === "owner"}
+    <span class="inline" style="margin-left:auto">
+      <a class="ghost" href="/api/activity/export?format=csv{entry ? `&entry=${encodeURIComponent(entry)}` : ''}" download>Export CSV</a>
+      <a class="ghost" href="/api/activity/export?format=json{entry ? `&entry=${encodeURIComponent(entry)}` : ''}" download>Export JSON</a>
+    </span>
+  {/if}
+</header>
 {#if error}<p class="error">{error}</p>
 {:else if loading}<p class="muted" aria-busy="true">Loading…</p>
 {:else if !items.length}<p class="muted">Nothing has happened yet.</p>

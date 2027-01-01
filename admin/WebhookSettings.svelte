@@ -16,7 +16,8 @@
 
   let list = $state<Webhook[]>(), error = $state(""), testing = $state(""), shown = $state(""), log = $state<Awaited<ReturnType<typeof api.webhookLog>>>([]);
   let addDlg = $state<HTMLDialogElement>(), url = $state(""), secret = $state(""), message = $state(EXAMPLE), events = $state<string[]>(["entry.publish"]), addError = $state(""), busy = $state(false);
-  let editDlg = $state<HTMLDialogElement>(), editing = $state<Webhook | null>(null), draft = $state(""), newSecret = $state(""), editError = $state(""), editBusy = $state(false);
+  let editDlg = $state<HTMLDialogElement>(), editing = $state<Webhook | null>(null), draft = $state(""), newSecret = $state(""), clearSecret = $state(false), editError = $state(""), editBusy = $state(false);
+  let replaying = $state("");
 
   const load = () => api.webhooks().then((l) => (list = l), (e) => (error = e.message));
   $effect(() => { load(); });
@@ -36,7 +37,7 @@
     busy = false;
   }
   function openEdit(h: Webhook) {
-    editing = h; draft = h.body || EXAMPLE; newSecret = ""; editError = "";
+    editing = h; draft = h.body || EXAMPLE; newSecret = ""; clearSecret = false; editError = "";
     editDlg?.showModal();
   }
   async function saveEdit(ev: SubmitEvent) {
@@ -44,9 +45,9 @@
     if (!editing) return;
     editBusy = true; editError = "";
     try {
-      await api.editWebhook(editing.id, { body: draft.trim() === EXAMPLE.trim() ? "" : draft, ...(newSecret.trim() ? { secret: newSecret } : {}) });
+      await api.editWebhook(editing.id, { body: draft.trim() === EXAMPLE.trim() ? "" : draft, ...(newSecret.trim() ? { secret: newSecret } : clearSecret ? { clearSecret: true } : {}) });
       await load(); editDlg?.close();
-      toast(newSecret.trim() ? "Saved, with the new secret" : draft.trim() && draft.trim() !== EXAMPLE.trim() ? "Message saved" : "Back to the standard message");
+      toast(newSecret.trim() ? "Saved, with the new secret" : clearSecret ? "Saved, secret removed" : draft.trim() && draft.trim() !== EXAMPLE.trim() ? "Message saved" : "Back to the standard message");
     } catch (e) { editError = (e as Error).message; }
     editBusy = false;
   }
@@ -64,6 +65,15 @@
   const outcome = (d: (typeof log)[number]) => (d.status === "ok" ? "Delivered" : d.status === "retrying" && !d.attempts ? "Waiting to be sent" : d.status === "retrying" ? `Failed, trying again (try ${d.attempts} of 3)` : "Failed after 3 tries");
   async function sendNow(h: Webhook) {
     try { const r = await api.sendWebhooksNow(h.id); toast(r.sent ? `Sent ${r.sent} waiting to ${h.host}` : "Nothing is waiting", "ok"); log = await api.webhookLog(h.id); } catch (e) { error = (e as Error).message; }
+  }
+  async function replay(h: Webhook, d: (typeof log)[number]) {
+    replaying = d.id;
+    try {
+      const r = await api.replayWebhookDelivery(h.id, d.id);
+      toast(r.status === "ok" ? `Replayed to ${h.host}` : `${h.host}: ${r.error ?? r.status}`, r.status === "ok" ? "ok" : "error");
+      log = await api.webhookLog(h.id);
+    } catch (e) { error = (e as Error).message; }
+    replaying = "";
   }
   async function test(h: Webhook) {
     testing = h.id;
@@ -103,7 +113,7 @@
             <div class="deliveries">
               {#if log.some((d) => d.status === "retrying")}<button type="button" class="ghost" onclick={() => sendNow(h)}>Send waiting now</button>{/if}
               {#if !log.length}<span class="muted">Nothing sent yet.</span>
-              {:else}<ul>{#each log as d (d.id)}<li class:bad={d.status === "failed" || (d.status === "retrying" && d.attempts > 0)}><span class="muted">{when(d.at)}</span> {labelOf(d.event)} <strong>{outcome(d)}</strong>{#if d.error && d.status !== "ok"} <span class="muted">({d.error})</span>{/if}</li>{/each}</ul>{/if}
+              {:else}<ul>{#each log as d (d.id)}<li class:bad={d.status === "failed" || (d.status === "retrying" && d.attempts > 0)}><span class="muted">{when(d.at)}</span> {labelOf(d.event)} <strong>{outcome(d)}</strong>{#if d.error && d.status !== "ok"} <span class="muted">({d.error})</span>{/if}{#if d.status === "failed"} <button type="button" class="ghost" disabled={replaying === d.id} onclick={() => replay(h, d)}>{replaying === d.id ? "Replaying…" : "Replay"}</button>{/if}</li>{/each}</ul>{/if}
             </div>
           {/if}
         </li>
@@ -143,7 +153,8 @@
     <form class="stack" onsubmit={saveEdit}>
       <label>Message sent <small class="muted">{editing.body ? "your own" : "the standard one"}</small><CodeBox mode="json" names={BODY_VARS} rows={8} label="Message" bind:value={draft} oninput={() => (editError = "")} /></label>
       <small class="muted">{MSG_HELP}</small>
-      <label>New secret <small class="muted">{editing.signed ? "leave empty to keep the current secret" : "optional, to start signing"}</small><input bind:value={newSecret} autocomplete="off" /></label>
+      <label>New secret <small class="muted">{editing.signed ? "leave empty to keep the current secret" : "optional, to start signing"}</small><input bind:value={newSecret} autocomplete="off" oninput={() => { if (newSecret.trim()) clearSecret = false; }} /></label>
+      {#if editing.signed}<label class="check"><input type="checkbox" bind:checked={clearSecret} disabled={!!newSecret.trim()} />Remove current secret (stop signing)</label>{/if}
       {#if editError}<p class="error">{editError}</p>{/if}
       <div class="inline">
         <span style="flex:1"></span>
