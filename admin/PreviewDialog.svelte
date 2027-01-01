@@ -63,7 +63,7 @@
         <div class="inline" style="margin-left:auto;margin-right:.5rem">
           <button type="button" class={mode === "site" ? "" : "ghost"} onclick={() => (mode = "site")}>Site preview</button>
           <button type="button" class={mode === "fields" ? "" : "ghost"} onclick={() => (mode = "fields")}>Fields</button>
-          {#if mode === "site"}<button type="button" class="ghost" disabled={pvLoading} onclick={loadFrame}>{pvLoading ? "Refreshing…" : "Refresh"}</button>{/if}
+          {#if mode === "site"}<button type="button" class="ghost" disabled={pvLoading} onclick={loadFrame}>{pvLoading ? "Refreshing…" : "Refresh"}</button>{#if iframeUrl}<a class="ghost" href={iframeUrl} target="_blank" rel="noopener noreferrer">Open</a>{/if}{/if}
         </div>
       {/if}
       <button type="button" class="icon-btn close" aria-label="Close preview" onclick={onclose}><CloseIcon /></button>
