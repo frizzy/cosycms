@@ -9,9 +9,9 @@
   // from the models its connection offers. A key is typed once and never shown again: an empty key box on a saved connection keeps the key it has.
   type Row = ModelConnection & { apiKey: string; models: string[]; tested: string; testing: boolean };
   let info = $state<Pick<ModelSettings, "providers" | "taskList" | "builtinActions"> | null>(null), rows = $state<Row[]>([]), tasks = $state<Record<string, ModelRef>>({}), actions = $state<AiAction[]>([]), persona = $state(""), imageSize = $state(1024), error = $state(""), saving = $state(false);
-  let usage = $state<Awaited<ReturnType<typeof api.modelUsage>>>();
+  let usage = $state<Awaited<ReturnType<typeof api.modelUsage>>>(), usageError = $state("");
   let limit = $state(0);
-  $effect(() => { api.modelUsage().then((u) => { usage = u; limit = u.limit; }, () => {}); });
+  $effect(() => { api.modelUsage().then((u) => { usage = u; limit = u.limit; }, (e) => { usageError = (e as Error).message || "Couldn't load usage."; }); });
   async function saveLimit() {
     try { await api.saveModelLimit(Math.max(0, Math.floor(Number(limit) || 0))); toast(limit ? "Limit saved" : "No limit", "ok"); } catch (e) { error = (e as Error).message; }
   }
@@ -146,7 +146,8 @@
     <div class="inline"><label>Most tokens a person can use per day <small class="muted">members only, 0 for no limit; owners are never stopped; counted per UTC day</small><input type="number" min="0" step="1000" bind:value={limit} /></label>
       <button type="button" class="ghost" onclick={saveLimit}>Save limit</button></div>
   {/if}
-  {#if !usage}<p class="muted" aria-busy="true">Loading…</p>
+  {#if !usage}
+    {#if usageError}<p class="error">{usageError}</p>{:else}<p class="muted" aria-busy="true">Loading…</p>{/if}
   {:else if !usage.rows.length}<p class="muted">Nothing has been sent to a model yet.</p>
   {:else}
     <table class="usage">

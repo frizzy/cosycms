@@ -65,7 +65,7 @@
           <label>{title} build hook
             <input type="password" bind:value={() => (live ? liveHook : previewHook), (v) => (live ? (liveHook = v) : (previewHook = v))} autocomplete="off" placeholder={(live ? hasLiveHook : hasPreviewHook) ? "•••••••• saved — leave blank to keep" : "https://api.netlify.com/build_hooks/…"} />
             <small class="muted">Stored encrypted and never shown again.</small>
-            {#if live ? hasLiveHook : hasPreviewHook}<small><button type="button" class="link" onclick={async () => { await api.saveSettings({ repo, branch, dir, previewBranch, previewDir, ...(live ? { liveHook: "" } : { previewHook: "" }) }); toast("Removed"); await load(); await refreshCollections(); }}>Remove it</button></small>{/if}
+            {#if live ? hasLiveHook : hasPreviewHook}<small><button type="button" class="link" onclick={async () => { try { await api.saveSettings({ repo, branch, dir, previewBranch, previewDir, ...(live ? { liveHook: "" } : { previewHook: "" }) }); toast("Removed"); await load(); await refreshCollections(); } catch (e) { toast((e as Error).message, "error"); } }}>Remove it</button></small>{/if}
           </label>
         {/if}
       </fieldset>

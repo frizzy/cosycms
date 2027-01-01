@@ -65,7 +65,11 @@
       <button type="button" class="ghost" onclick={() => (codes = null)}>Done</button>
     </div>
   {:else if !status}
-    <p class="muted" aria-busy="true">Loading…</p>
+    {#if error}
+      <p class="muted">Couldn't load two-factor settings. <button type="button" class="link" onclick={() => { error = ""; load(); }}>Try again</button></p>
+    {:else}
+      <p class="muted" aria-busy="true">Loading…</p>
+    {/if}
   {:else if status.enabled}
     <p><strong>Two-factor is on.</strong> {status.recoveryLeft} {status.recoveryLeft === 1 ? "recovery code is" : "recovery codes are"} left.</p>
     {#if mode === "view"}

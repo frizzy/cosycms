@@ -196,7 +196,7 @@
   $effect(() => { if (!id) { oldSlugs = []; return; } void liveSlug; api.oldSlugs(id).then((r) => (oldSlugs = r), () => {}); });
   async function dropOld(s: string) { try { await api.dropOldSlug(id!, s); oldSlugs = oldSlugs.filter((x) => x !== s); } catch (e) { error = (e as Error).message; } }
   const pageAt = (base: string | undefined, slug: string | undefined) => {
-    const t = slug && c.urlTemplate?.replace("{slug}", slug).replace(/\{locale\}/g, locale);
+    const t = slug && c.urlTemplate?.replace(/\{slug\}/g, slug).replace(/\{locale\}/g, locale);
     return !t ? null : /^https?:/.test(t) ? t : base ? base + t : null;
   };
   const siteLink = $derived(published ? pageAt(store.siteUrl, liveSlug) : null);

@@ -165,7 +165,8 @@
     return asMarkdown(aiRange ? { type: "doc", content: sel.content().content.toJSON() } : editor!.getJSON());
   }
   async function aiUse(text: string) {
-    const nodes = await nodesFrom(text), ed = editor!, r = aiRange;
+    const nodes = await nodesFrom(text), ed = editor, r = aiRange;
+    if (!ed || ed.isDestroyed) return;
     if (!r) { ed.chain().focus().setContent({ type: "doc", content: nodes.length ? nodes : [{ type: "paragraph" }] }, { emitUpdate: true }).run(); return; }
     // A selection inside one line comes back as one line: put its words in, not a new paragraph.
     const inline = nodes.length === 1 && ed.state.doc.resolve(r.from).sameParent(ed.state.doc.resolve(r.to)) && nodes[0].content;
@@ -173,7 +174,7 @@
   }
 
   // Inserts an image from the library; the entry id is what's stored.
-  let picker: PickerDialog;
+  let picker = $state<PickerDialog>();
   function takeImage(files?: FileList | null) {
     const f = [...(files ?? [])].find((x) => x.type.startsWith("image/"));
     if (!f || !library || readonly) return false;
@@ -192,10 +193,10 @@
   function insertImage(ids: string[], entries: { id: string; slug: string; data: Record<string, unknown> }[]) {
     const e = entries.find((x) => x.id === ids[0]), ff = libCol && fileFieldOf(libCol), f = e && ff && (e.data[ff.key] as FileValue | undefined);
     if (!e || !f || !libCol) return;
-    const attrs = { entry: e.id, src: blobUrl(f.key), alt: entryLabel(libCol.fields, e.data, e.slug) };
+    const attrs = { entry: e.id, src: blobUrl(f.key), alt: entryLabel(libCol.fields, e.data, e.slug, libCol.titleField) };
     const at = replacing, old = at === undefined ? undefined : editor!.state.doc.nodeAt(at);
     replacing = undefined;
-    if (old?.type.name === "libraryImage") editor!.chain().focus().command(({ tr }) => { tr.setNodeMarkup(at!, undefined, attrs); return true; }).run();
+    if (old?.type.name === "libraryImage") editor!.chain().focus().command(({ tr }) => { tr.setNodeMarkup(at!, undefined, { ...old.attrs, ...attrs }); return true; }).run();
     else editor!.chain().focus().insertContent({ type: "libraryImage", attrs }).run();
   }
 
@@ -224,7 +225,7 @@
     {/each}
     <span class="tg" role="group" aria-label="Insert">
       <button type="button" title="Embed a YouTube or Vimeo video" onclick={() => videoDlg.open(undefined, (a) => editor?.chain().focus().insertContent({ type: "video", attrs: a }).run())}>Video</button>
-      {#if library}<button type="button" title="Insert an image from the library" onclick={() => { replacing = undefined; picker.open(); }}>Image</button>{/if}
+      {#if library}<button type="button" title="Insert an image from the library" onclick={() => { replacing = undefined; picker?.open(); }}>Image</button>{/if}
     </span>
     {#if blocks.length}
       <!-- A menu of our own, not a <select>: the toolbar cancels mousedown to keep the editor's selection, which native dropdowns don't survive in every browser. -->

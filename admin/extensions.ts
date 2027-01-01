@@ -131,7 +131,7 @@ export function blockExtensions(defs: BlockDef[], hooks: BlockHooks) {
     content: type === "blockInline" ? "inline*" : type === "blockWrap" ? "block+" : undefined,
     atom: type === "blockLeaf", defining: type !== "blockLeaf",
     addAttributes: () => ({ name: { default: "" }, props: { default: {} } }),
-    parseHTML: () => [{ tag: `div[data-block="${type}"]`, getAttrs: (el) => ({ name: (el as HTMLElement).dataset.name, props: JSON.parse((el as HTMLElement).dataset.props || "{}") }) }],
+    parseHTML: () => [{ tag: `div[data-block="${type}"]`, getAttrs: (el) => { let props = {}; try { props = JSON.parse((el as HTMLElement).dataset.props || "{}"); } catch { /* ignore malformed props */ } return { name: (el as HTMLElement).dataset.name, props }; } }],
     renderHTML: ({ node }) => ["div", { "data-block": type, "data-name": node.attrs.name, "data-props": JSON.stringify(node.attrs.props) }, ...(type === "blockLeaf" ? [] : [0])],
     addNodeView: () => ({ node: initial, getPos }) => {
       let node = initial;
