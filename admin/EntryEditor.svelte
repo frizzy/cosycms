@@ -602,5 +602,5 @@
   }
 </style>
 
-<PreviewDialog open={previewing} fields={c.fields} data={cleanData()} titleField={c.titleField} onclose={() => (previewing = false)} />
+<PreviewDialog open={previewing} fields={c.fields} data={cleanData()} titleField={c.titleField} entryId={id} {dirty} rev={seenAt} onclose={() => (previewing = false)} />
 <ChangeDialog {view} canList={!c.single} onconfirm={onConfirm} onclose={closeView} onlist={toList} />

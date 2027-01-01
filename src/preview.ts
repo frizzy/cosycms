@@ -1,0 +1,262 @@
+// Scoped, short-lived preview tokens and shared contract (v1) renderer for static sites.
+// See site-preview-spec.md (served from Settings > Publishing) for the site-side contract.
+import { and, eq, lt } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import { marked } from "marked";
+import { collections, entries, settings, tokens } from "./schema.ts";
+import { entryLabel, fileFieldOf, type Collection } from "./fields.ts";
+import { KEY_RE, type FileValue } from "./images.ts";
+import { resolveLinks, toMarkdown, type ImageResolver, type Node } from "./markdown.ts";
+import { r2Store } from "./blobs.ts";
+
+export const PREVIEW_TOKEN_TTL_MS = 15 * 60_000;
+
+export type PreviewContract = {
+  version: 1;
+  type: "article";
+  title: string;
+  description: string | null;
+  author: string | null;
+  publishedAt: string | null;
+  heroImage: { url: string; alt: string } | null;
+  html: string;
+};
+
+const b64url = (b: ArrayBuffer | Uint8Array) =>
+  btoa(String.fromCharCode(...(b instanceof Uint8Array ? b : new Uint8Array(b)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+export const hashPreviewToken = async (t: string) =>
+  b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(t)));
+
+export function originOf(url: string | null | undefined): string | null {
+  if (!url?.trim()) return null;
+  try { return new URL(url.trim()).origin; } catch { return null; }
+}
+
+/** Issues a 15-minute read-only preview token scoped to a single entry. */
+export async function issuePreviewToken(d1: D1Database, entryId: string, userId: string, now = Date.now()) {
+  const db = drizzle(d1);
+  // Opportunistically purge expired preview tokens so the table stays small.
+  await db.delete(tokens).where(and(eq(tokens.kind, "preview"), lt(tokens.expiresAt, new Date(now))));
+  const raw = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const expiresAt = new Date(now + PREVIEW_TOKEN_TTL_MS);
+  await db.insert(tokens).values({
+    hash: await hashPreviewToken(raw),
+    kind: "preview",
+    userId,
+    data: { entryId },
+    expiresAt,
+  });
+  return { token: raw, expiresAt: expiresAt.toISOString() };
+}
+
+/** Validates a preview token against the exact entry id. Returns true only if valid, unexpired, and scoped to this entry. */
+export async function verifyPreviewToken(d1: D1Database, entryId: string, rawToken: string | undefined | null, now = Date.now()) {
+  if (!rawToken || rawToken.length < 16 || rawToken.length > 256) return false;
+  const db = drizzle(d1);
+  const [row] = await db.select().from(tokens).where(and(eq(tokens.hash, await hashPreviewToken(rawToken)), eq(tokens.kind, "preview")));
+  if (!row) return false;
+  if (row.expiresAt.getTime() <= now) return false;
+  return row.data?.entryId === entryId;
+}
+
+export async function getSiteOrigin(d1: D1Database): Promise<string | null> {
+  const [r] = await drizzle(d1).select({ value: settings.value }).from(settings).where(eq(settings.key, "site.url"));
+  return originOf(r?.value);
+}
+
+export function previewHeaders(siteOrigin: string | null): Record<string, string> {
+  return {
+    "cache-control": "no-store",
+    "referrer-policy": "no-referrer",
+    "x-content-type-options": "nosniff",
+    ...(siteOrigin ? { "access-control-allow-origin": siteOrigin, vary: "Origin" } : {}),
+  };
+}
+
+const absoluteUrl = (u: string, base: string | null): string => {
+  if (!u || /^https?:\/\//i.test(u) || u.startsWith("mailto:") || u.startsWith("tel:") || u.startsWith("#")) return u;
+  if (!base) return u;
+  try { return new URL(u, base).href; } catch { return u; }
+};
+
+function makeBlobUrl(cmsOrigin: string, entryId: string, key: string, token: string) {
+  const file = key.slice("media/".length);
+  return `${cmsOrigin}/api/preview/${encodeURIComponent(entryId)}/blob/${encodeURIComponent(file)}?token=${encodeURIComponent(token)}`;
+}
+
+/** Handles GET /api/preview/:id?token=... — authorized strictly by the scoped preview token, never cookies. */
+export async function servePreview(env: { DB: D1Database; BLOBS: R2Bucket }, req: Request, entryId: string): Promise<Response> {
+  const url = new URL(req.url);
+  const siteOrigin = await getSiteOrigin(env.DB);
+  const headers = previewHeaders(siteOrigin);
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: { ...headers, "access-control-allow-methods": "GET, OPTIONS", "access-control-allow-headers": "content-type", "access-control-max-age": "600" } });
+  }
+  const token = url.searchParams.get("token");
+  if (!(await verifyPreviewToken(env.DB, entryId, token))) {
+    return new Response(JSON.stringify({ error: "Invalid or expired preview token." }), { status: 401, headers: { ...headers, "content-type": "application/json" } });
+  }
+  const db = drizzle(env.DB);
+  const [row] = await db.select().from(entries).where(eq(entries.id, entryId));
+  if (!row) {
+    return new Response(JSON.stringify({ error: "Content not found." }), { status: 404, headers: { ...headers, "content-type": "application/json" } });
+  }
+  const allCols = await db.select().from(collections);
+  const colMap = new Map(allCols.map((c) => [c.key, c as unknown as Collection]));
+  const col = colMap.get(row.collection);
+  if (!col) {
+    return new Response(JSON.stringify({ error: "Content not found." }), { status: 404, headers: { ...headers, "content-type": "application/json" } });
+  }
+
+  const allEntries = await db.select().from(entries);
+  const byId = new Map(allEntries.map((e) => [e.id, e]));
+  const cmsOrigin = url.origin;
+  const data = row.data as Record<string, unknown>;
+
+  const title = entryLabel(col.fields, data, row.slug, col.titleField);
+  const descField = col.fields.find((f) => (f.type === "text" || f.type === "textarea") && /^(description|summary|excerpt|subtitle|lead)$/i.test(f.key));
+  const description = descField && typeof data[descField.key] === "string" && data[descField.key] ? String(data[descField.key]) : null;
+
+  const authorField = col.fields.find((f) => /^author$/i.test(f.key));
+  let author: string | null = null;
+  if (authorField) {
+    const val = data[authorField.key];
+    if (typeof val === "string" && authorField.type === "reference") {
+      const ref = byId.get(val);
+      const rc = ref && colMap.get(ref.collection);
+      author = ref && rc ? entryLabel(rc.fields, ref.data as Record<string, unknown>, ref.slug, rc.titleField) : null;
+    } else if (typeof val === "string" && val.trim()) {
+      author = val.trim();
+    }
+  }
+
+  // Hero image: thumbField, else first file field, else first reference to an image library.
+  let heroImage: { url: string; alt: string } | null = null;
+  const heroCandidate = (col.thumbField ? col.fields.find((f) => f.key === col.thumbField) : undefined)
+    ?? col.fields.find((f) => f.type === "file")
+    ?? col.fields.find((f) => f.type === "reference" && colMap.get(f.collection) && !!fileFieldOf(colMap.get(f.collection)!));
+  if (heroCandidate) {
+    const raw = data[heroCandidate.key];
+    if (heroCandidate.type === "file" && raw && typeof raw === "object" && "key" in raw) {
+      const fv = raw as FileValue;
+      if (KEY_RE.test(fv.key)) heroImage = { url: makeBlobUrl(cmsOrigin, entryId, fv.key, token!), alt: fv.name || title };
+    } else if (heroCandidate.type === "reference" && typeof raw === "string") {
+      const ref = byId.get(raw);
+      const rc = ref && colMap.get(ref.collection);
+      const ff = rc && fileFieldOf(rc);
+      const fv = ref && ff ? (ref.data as Record<string, unknown>)[ff.key] as FileValue | undefined : undefined;
+      if (fv && KEY_RE.test(fv.key)) heroImage = { url: makeBlobUrl(cmsOrigin, entryId, fv.key, token!), alt: rc ? entryLabel(rc.fields, ref!.data as Record<string, unknown>, ref!.slug, rc.titleField) : fv.name };
+    }
+  }
+
+  // Body HTML: convert using the exact same resolveLinks + toMarkdown pipeline the site build uses, then render with marked.
+  const bodyField = (col.bodyField ? col.fields.find((f) => f.key === col.bodyField) : undefined)
+    ?? col.fields.find((f) => f.type === "richtext");
+  let html = "";
+  if (bodyField && data[bodyField.key] && typeof data[bodyField.key] === "object") {
+    const resolveImage: ImageResolver = (refId) => {
+      const ref = byId.get(refId);
+      const rc = ref && colMap.get(ref.collection);
+      const ff = rc && fileFieldOf(rc);
+      const fv = ref && ff ? (ref.data as Record<string, unknown>)[ff.key] as FileValue | undefined : undefined;
+      if (!fv || !KEY_RE.test(fv.key)) return undefined;
+      const alt = rc ? entryLabel(rc.fields, ref!.data as Record<string, unknown>, ref!.slug, rc.titleField) : fv.name;
+      return { src: makeBlobUrl(cmsOrigin, entryId, fv.key, token!), alt };
+    };
+    const resolveHref = (refId: string) => {
+      const ref = byId.get(refId);
+      const rc = ref && colMap.get(ref.collection);
+      if (!ref || !rc?.urlTemplate) return undefined;
+      const path = rc.urlTemplate.replace(/\{slug\}/g, ref.slug).replace(/\{locale\}/g, ref.locale || "");
+      return absoluteUrl(path, siteOrigin);
+    };
+    const doc = resolveLinks(data[bodyField.key] as Node, resolveHref);
+    const md = toMarkdown(doc, resolveImage);
+    const rendered = await marked.parse(md, { async: true });
+    // Ensure any remaining root-relative href/src attributes in rendered HTML become absolute.
+    html = rendered.replace(/\b(href|src)="(\/[^"]*)"/g, (_, attr: string, p: string) => `${attr}="${absoluteUrl(p, siteOrigin)}"`);
+  }
+
+  const publishedAt = (row.publishedAt ?? row.publishAt)?.toISOString() ?? null;
+  const payload: PreviewContract = { version: 1, type: "article", title, description, author, publishedAt, heroImage, html };
+  return new Response(JSON.stringify(payload), { status: 200, headers: { ...headers, "content-type": "application/json" } });
+}
+
+/** Handles GET /api/preview/:id/blob/:file?token=... — serves draft images inside the preview iframe without requiring cookies. */
+export async function servePreviewBlob(env: { DB: D1Database; BLOBS: R2Bucket }, req: Request, entryId: string, file: string): Promise<Response> {
+  const url = new URL(req.url);
+  const siteOrigin = await getSiteOrigin(env.DB);
+  const headers = previewHeaders(siteOrigin);
+  if (!(await verifyPreviewToken(env.DB, entryId, url.searchParams.get("token")))) {
+    return new Response(JSON.stringify({ error: "Invalid or expired preview token." }), { status: 401, headers: { ...headers, "content-type": "application/json" } });
+  }
+  const key = `media/${file}`;
+  if (!KEY_RE.test(key)) return new Response(JSON.stringify({ error: "Not found." }), { status: 404, headers: { ...headers, "content-type": "application/json" } });
+  const o = await r2Store(env.BLOBS).get(key);
+  if (!o) return new Response(JSON.stringify({ error: "Not found." }), { status: 404, headers: { ...headers, "content-type": "application/json" } });
+  return new Response(o.body, { status: 200, headers: { ...headers, "content-type": o.contentType, "content-length": String(o.size) } });
+}
+
+/** Generates the site-preview-spec.md guide filled in with the live CMS and site origins. */
+export function sitePreviewSpec(cmsOrigin: string, siteOrigin: string): string {
+  return `# Spec: Astro site preview page
+
+## Goal
+Add \`/preview\`, which fetches unbuilt content from the CMS in the browser and renders it in the site's article style. The site stays fully static: no server adapter.
+
+- CMS origin: \`${cmsOrigin}\`
+- Site origin: \`${siteOrigin}\`
+
+## Shared contract (v1)
+
+**Iframe URL**
+
+    ${siteOrigin}/preview#url={encodeURIComponent(DATA_URL)}
+
+**Data URL**
+
+    GET ${cmsOrigin}/api/preview/{id}?token={TOKEN}
+
+**Success: 200, \`application/json\`**
+
+\`\`\`json
+{
+  "version": 1,
+  "type": "article",
+  "title": "string, required",
+  "description": "string or null",
+  "author": "string or null",
+  "publishedAt": "ISO 8601 string or null",
+  "heroImage": { "url": "absolute https URL", "alt": "string" },
+  "html": "string, required, rendered body HTML"
+}
+\`\`\`
+
+\`heroImage\` may be null. All media and link URLs, including those inside \`html\`, are absolute.
+
+**Errors:** 401 (missing, invalid or expired token), 404 (no such content). Body: \`{ "error": "string" }\`.
+
+## Requirements
+1. **Shared component:** move the article markup into one UI framework component (use the framework already in the repo, otherwise Preact). Real article pages render it statically, and \`/preview\` renders it with \`client:only\`.
+2. **Styles:** the component must look the same in both places. Use global CSS or CSS modules, not \`.astro\` scoped styles.
+3. **Input:** read \`url\` from the location fragment and reload on \`hashchange\`.
+4. **Validation:** fetch only if the URL's origin equals \`${cmsOrigin}\` and its path starts with \`/api/preview/\`. Use \`credentials: "omit"\` and \`redirect: "error"\`.
+5. **Safety:** sanitise \`html\` with DOMPurify before rendering. Render all other fields as text.
+6. **States:** show loading, missing URL, disallowed URL, expired token, not found, network error and unsupported \`version\`.
+7. **Indexing:** add \`noindex\`, leave the page out of the sitemap and load no analytics on it.
+8. **Headers:** at the host, for \`/preview\` and \`/preview/\`, send:
+   - \`Content-Security-Policy: frame-ancestors ${cmsOrigin}\`
+   - \`Referrer-Policy: no-referrer\`
+   Remove any conflicting \`X-Frame-Options\`.
+
+## Acceptance
+- A fixture renders the same in \`/preview\` as on a built article page.
+- A URL from another origin is never fetched.
+- Script and event handler attributes in \`html\` do not execute.
+- Existing article pages look unchanged and ship no new client JavaScript.
+
+## Out of scope
+Live preview while typing, server rendering, content types other than articles.
+`;
+}

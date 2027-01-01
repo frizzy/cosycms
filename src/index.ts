@@ -24,6 +24,7 @@ import { CollectionCreate, CollectionDef, dataSchema, entryLabel, fileFieldOf, f
 import { bodyLimit } from "hono/body-limit";
 import { githubCheck, githubFailedStep, githubRuns, githubTarget } from "./github.ts";
 import { r2Store } from "./blobs.ts";
+import { getSiteOrigin, issuePreviewToken, servePreview, servePreviewBlob, sitePreviewSpec } from "./preview.ts";
 import { IMAGE_TYPES, KEY_RE, MAX_IMAGE_BYTES, blobKey, blobUrl, sniffImage, type FileValue, type ImageMime } from "./images.ts";
 import { weakAlt } from "./alt.ts";
 import { Destination, getPassword, getPubkey, getTest, jobScript, loadDest, publicView, saveDest, setPubkey, setTest } from "./backup.ts";
@@ -927,6 +928,24 @@ async function setPreview(c: Ctx, id: string, on: boolean) {
 }
 app.post("/entries/:id/preview", humanOnly, async (c) => { const r = await setPreview(c, c.req.param("id"), true); return "error" in r ? c.json({ error: r.error }, r.code) : c.json(r.entry); });
 app.delete("/entries/:id/preview", humanOnly, async (c) => { const r = await setPreview(c, c.req.param("id"), false); return "error" in r ? c.json({ error: r.error }, r.code) : c.json(r.entry); });
+app.post("/entries/:id/preview-token", async (c) => {
+  const id = c.req.param("id");
+  const [row] = await db(c).select({ id: entries.id }).from(entries).where(eq(entries.id, id));
+  if (!row) return c.json({ error: "not found" }, 404);
+  const { token, expiresAt } = await issuePreviewToken(c.env.DB, id, c.get("user").id);
+  const cmsOrigin = new URL(c.req.url).origin;
+  const siteOrigin = await getSiteOrigin(c.env.DB);
+  const dataUrl = `${cmsOrigin}/api/preview/${encodeURIComponent(id)}?token=${encodeURIComponent(token)}`;
+  const iframeUrl = siteOrigin ? `${siteOrigin}/preview#url=${encodeURIComponent(dataUrl)}` : null;
+  return c.json({ token, expiresAt, dataUrl, iframeUrl, siteOrigin });
+});
+app.get("/preview/site-spec", humanOnly, async (c) => {
+  const cmsOrigin = new URL(c.req.url).origin;
+  const siteOrigin = (await getSiteOrigin(c.env.DB)) ?? "https://your-site.example.com";
+  return new Response(sitePreviewSpec(cmsOrigin, siteOrigin), {
+    headers: { "content-type": "text/markdown; charset=utf-8", "content-disposition": 'attachment; filename="site-preview-spec.md"', "x-content-type-options": "nosniff" },
+  });
+});
 app.post("/entries/:id/publish", publisher, async (c) => {
   const [row] = await db(c).select().from(entries).where(eq(entries.id, c.req.param("id")));
   if (!row) return c.json({ error: "not found" }, 404);
@@ -1917,7 +1936,7 @@ root.onError((err, c) => {
 // CSRF protection for cookie-authenticated mutations on /api/* (requests with Bearer tokens are exempt: browsers never attach them automatically).
 const cookieCsrf = csrf();
 root.use("/api/*", async (c, next) => {
-  if (c.req.header("authorization")?.match(/^Bearer /i) || !c.req.header("cookie") || c.req.path === "/api/v1" || c.req.path.startsWith("/api/v1/")) return next();
+  if (c.req.header("authorization")?.match(/^Bearer /i) || !c.req.header("cookie") || c.req.path === "/api/v1" || c.req.path.startsWith("/api/v1/") || c.req.path.startsWith("/api/preview/")) return next();
   return cookieCsrf(c, next);
 });
 root.route("/", authRoutes);
@@ -1955,6 +1974,8 @@ root.post("/api/backup/pubkey", async (c) => {
   return c.body(null, 204);
 });
 root.all("/api/v1/*", (c) => serveContent(c.env, c.req.raw));
+root.on(["GET", "OPTIONS"], "/api/preview/:id", (c) => servePreview(c.env, c.req.raw, c.req.param("id")));
+root.get("/api/preview/:id/blob/:file", (c) => servePreviewBlob(c.env, c.req.raw, c.req.param("id"), c.req.param("file")));
 root.get("/api/content", (c) => contentResponse(c.env, c.req.raw));
 root.get("/api/content/blob/:file", (c) => contentResponse(c.env, c.req.raw));
 root.post("/api/tick", async (c) => (await automationDenied(c)) ?? c.json(await tick(c.env)));

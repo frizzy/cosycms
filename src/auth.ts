@@ -19,10 +19,10 @@ import { clearProvider, loadProviders, providerStatus, saveProvider } from "./se
 // get OAuth 2.1 tokens (authorization code + PKCE, dynamic client registration) that the same middleware accepts.
 // Every token belongs to a user, so removing a user cuts off everything they signed in or connected.
 export type AuthEnv = { Bindings: { DB: D1Database; SETUP_TOKEN?: string; SETTINGS_KEY?: string } & ProviderEnv; Variables: { user: { id: string; email: string; role: "owner" | "member"; name?: string | null; avatar?: string | null; app?: boolean; via?: string; canPublish?: boolean; totp?: boolean } } };
-type Kind = "session" | "code" | "access" | "refresh" | "invite" | "state" | "mfa";
+type Kind = "session" | "code" | "access" | "refresh" | "invite" | "state" | "mfa" | "preview";
 
 const MIN = 60_000;
-export const TTL: Record<Kind, number> = { session: 14 * 24 * 60 * MIN, code: 10 * MIN, access: 60 * MIN, refresh: 30 * 24 * 60 * MIN, invite: 7 * 24 * 60 * MIN, state: 10 * MIN, mfa: 5 * MIN };
+export const TTL: Record<Kind, number> = { session: 14 * 24 * 60 * MIN, code: 10 * MIN, access: 60 * MIN, refresh: 30 * 24 * 60 * MIN, invite: 7 * 24 * 60 * MIN, state: 10 * MIN, mfa: 5 * MIN, preview: 15 * MIN };
 const COOKIE = "cosy_session";
 const COOKIE_MFA = "cosy_mfa"; // the password is right, the code isn't yet: a short-lived challenge, not a session
 const MAX_CLIENTS = 200; // shortcut: registration is open (the protocol requires it), so cap it; prune old clients when it bites
