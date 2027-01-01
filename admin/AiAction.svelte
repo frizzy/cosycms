@@ -16,7 +16,15 @@
   const portal = (node: HTMLElement) => { document.body.appendChild(node); return { destroy: () => node.remove() }; };
   $effect(() => { if (job && dlg && !dlg.open) dlg.showModal(); });
   const CHAT = { id: "chat", label: "Chat about this…" };
-  let talk = $state<string | null>(null), context = $state(""); // the text a conversation is about, while one is open
+  let talk = $state<string | null>(null), context = $state(""), hasText = $state(false), openUp = $state(false); // the text a conversation is about, while one is open
+  function toggleMenu() {
+    if (!open) {
+      hasText = !!get().trim();
+      const r = root?.getBoundingClientRect();
+      openUp = !!r && r.bottom + 220 > window.innerHeight && r.top > 220;
+    }
+    open = !open;
+  }
   async function run(a: { id: string; label: string; page?: boolean; picture?: boolean; template?: string }) {
     open = false;
     if (a.template !== undefined) { // a template action: no model, worked out here
@@ -37,16 +45,17 @@
   const accept = async () => { const t = job?.after ?? ""; job = null; await use(t); };
   const mine = $derived(store.recipes.filter((r: TemplateAction) => r.target === fieldKey && (!r.collections.length || r.collections.includes(collection))).map((r: TemplateAction) => ({ id: r.id, label: r.label, template: r.template })));
   const items = $derived<{ id: string; label: string; template?: string; page?: boolean; picture?: boolean }[]>(only ? [...store.aiActions.filter((a) => a.id === only), ...mine] : [...store.aiActions.filter((a) => a.id !== "slug" && (!a.collections.length || a.collections.includes(collection))), ...mine, ...(store.aiChat ? [CHAT] : [])]);
+  const visibleItems = $derived(items.filter((a) => hasText || a.id === CHAT.id || a.template !== undefined || a.picture || only === "slug"));
 </script>
 
 <svelte:window onpointerdown={(e) => open && root && !root.contains(e.target as Node) && (open = false)} />
 
 {#if items.length}
-  <span class="ai" bind:this={root}>
-    <button type="button" class="icon-btn quiet" aria-label="Actions for {field}" aria-expanded={open} onclick={() => (open = !open)} onkeydown={(e) => e.key === "Escape" && (open = false)}><SparkleIcon /></button>
+  <span class="ai" class:open bind:this={root}>
+    <button type="button" class="icon-btn quiet" aria-label="Actions for {field}" aria-expanded={open} onclick={toggleMenu} onkeydown={(e) => e.key === "Escape" && (open = false)}><SparkleIcon /></button>
     {#if open}
-      <ul role="menu" class="menu-pop ai-pop">
-        {#each items as a (a.id)}<li role="none"><button type="button" role="menuitem" onclick={() => run(a)}>{a.label}</button></li>{/each}
+      <ul role="menu" class="menu-pop ai-pop" class:up={openUp}>
+        {#each visibleItems as a (a.id)}<li role="none"><button type="button" role="menuitem" onclick={() => run(a)}>{a.label}</button></li>{:else}<li role="none" class="muted" style="padding:.4rem .6rem;font-size:.85rem">Type some text first</li>{/each}
       </ul>
     {/if}
   </span>
@@ -72,12 +81,13 @@
 
 <style>
   .ai { position:relative; display:inline-flex; }
+  .ai.open { z-index:30; }
   :global(.lblrow) .ai { margin-left:auto; }
   :global(.inbox) .ai { position:absolute; right:.3rem; top:50%; transform:translateY(-50%); }
   :global(.inbox) .ai .icon-btn { border-color:transparent; box-shadow:none; }
   .ai .icon-btn { width:1.8rem; height:1.8rem; }
-  :global(.toolbar) .ai-pop { top:100%; bottom:auto; margin:.25rem 0 0; } /* below the sticky toolbar: above it is the top bar */
-  .ai-pop { left:auto; right:0; top:auto; bottom:100%; margin:0 0 .25rem; white-space:nowrap; }
+  .ai-pop { left:auto; right:0; top:100%; bottom:auto; margin:.25rem 0 0; z-index:15; white-space:nowrap; }
+  .ai-pop.up { top:auto; bottom:100%; margin:0 0 .25rem; }
   .ai-pop button { display:block; width:100%; text-align:left; border-color:transparent; background:transparent; color:inherit; font-weight:500; padding:.4rem .6rem; }
   .ai-pop button:hover { background:var(--accent-soft); }
 </style>
