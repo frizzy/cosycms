@@ -13,3 +13,5 @@ certs
 
 # private notes for this machine
 CLAUDE.local.md
+wrangler.local.jsonc
+wrangler.*.local.jsonc

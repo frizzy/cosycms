@@ -17,12 +17,13 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }],
 
   "env": {
-    "staging": {
-      // Deployed as the worker "cosycms-staging". Bindings are NOT inherited, so they are repeated.
-      // Secrets (wrangler secret put <NAME> --env staging): SETUP_TOKEN (needed once, to create the owner), and optionally GITHUB_CLIENT_ID/SECRET, GOOGLE_CLIENT_ID/SECRET.
-      "routes": [{ "pattern": "cosycms.staging.example.com", "custom_domain": true }],
-      "d1_databases": [{ "binding": "DB", "database_name": "cosycms-staging", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
-      "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "cosycms-staging-blobs" }],
+    "production": {
+      // Deployed as the worker "cosycms-production". Bindings are NOT inherited, so they are repeated.
+      // Customize with `pnpm setup` or add additional environments here (e.g. staging, dev).
+      // Secrets (wrangler secret put <NAME> --env production): SETUP_TOKEN (needed once, to create the owner), and optionally GITHUB_CLIENT_ID/SECRET, GOOGLE_CLIENT_ID/SECRET.
+      "routes": [{ "pattern": "cosycms.example.com", "custom_domain": true }],
+      "d1_databases": [{ "binding": "DB", "database_name": "cosycms-production", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }],
+      "r2_buckets": [{ "binding": "BLOBS", "bucket_name": "cosycms-production-blobs" }],
       "durable_objects": { "bindings": [{ "name": "HUB", "class_name": "Hub" }] },
       "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Hub"] }]
     }

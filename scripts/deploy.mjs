@@ -151,42 +151,72 @@ for i in $(seq 1 60); do curl -sk https://localhost:${port}/api/auth && exit 0; 
 
 // ---- Cloudflare target --------------------------------------------------------------------------------------------------
 async function cloudflare(o, report) {
-  const cfg = JSON.parse(stripJsonc(readFileSync("wrangler.jsonc", "utf8")));
+  const { existsSync, writeFileSync } = await import("node:fs");
+  const cfgPath = o.config ?? (existsSync("wrangler.local.jsonc") ? "wrangler.local.jsonc" : "wrangler.jsonc");
+  const cfgFlag = ["-c", cfgPath];
+  const cfg = JSON.parse(stripJsonc(readFileSync(cfgPath, "utf8")));
   const env = cfg.env?.[o.env];
-  if (!env) { report.error = `No environment "${o.env}" in wrangler.jsonc (has: ${Object.keys(cfg.env ?? {}).join(", ") || "none"}). Add one first.`; return; }
+  if (!env) { report.error = `No environment "${o.env}" in ${cfgPath} (has: ${Object.keys(cfg.env ?? {}).join(", ") || "none"}). Add one first.`; return; }
   const db = env.d1_databases[0], bucket = env.r2_buckets[0].bucket_name;
-  const checks = (report.checks = {});
+  const checks = (report.checks = { config: cfgPath });
 
   const whoR = wr(["whoami"]), who = out(whoR);
   checks.login = whoR.status !== 0 || /not authenticated/i.test(who) ? "no: run `wrangler login` or set CLOUDFLARE_API_TOKEN" : "ok";
   if (checks.login !== "ok") { report.error = "Not signed in to Cloudflare."; return; }
   const dbs = wr(["d1", "list", "--json"]);
   let dbRow; try { dbRow = JSON.parse(dbs.stdout).find((d) => d.name === db.database_name); } catch { /* unreadable: reported below */ }
-  checks.d1 = dbs.status !== 0 ? `unavailable: ${out(dbs).slice(0, 200)}` : dbRow ? (dbRow.uuid === db.database_id ? "ok" : `exists with a different id: put ${dbRow.uuid} in wrangler.jsonc`) : "database missing";
+  const isPlaceholder = db.database_id === "00000000-0000-0000-0000-000000000000";
+  checks.d1 = dbs.status !== 0 ? `unavailable: ${out(dbs).slice(0, 200)}` : dbRow ? (dbRow.uuid === db.database_id ? "ok" : isPlaceholder ? `found existing (${dbRow.uuid}) — will write to wrangler.local.jsonc` : `exists with a different id: put ${dbRow.uuid} in ${cfgPath}`) : "database missing";
   const r2 = wr(["r2", "bucket", "list"]);
   const hasBucket = r2.stdout?.split(/\r?\n/).some((l) => l.match(/^\s*name:\s*(\S+)\s*$/)?.[1] === bucket || l.trim() === bucket);
   checks.r2 = r2.status !== 0 ? `unavailable (enable R2 in the dashboard first): ${out(r2).slice(0, 200)}` : hasBucket ? "ok" : "bucket missing";
-  const sec = wr(["secret", "list", "--env", o.env, "--format", "json"]);
+  const placeholderRoute = (env.routes ?? []).find((r) => /(^|\.)example\.(com|org|net)$/i.test(String(r.pattern ?? "").replace(/\/.*$/, "")));
+  if (placeholderRoute) {
+    checks.route = `placeholder domain "${placeholderRoute.pattern}" — set your domain or remove routes in ${cfgPath}`;
+  }
+  const sec = wr(["secret", "list", ...cfgFlag, "--env", o.env, "--format", "json"]);
   const have = (() => { try { return JSON.parse(sec.stdout).map((s) => s.name); } catch { return []; } })();
   checks.secrets = ["SETTINGS_KEY", "SETUP_TOKEN"].filter((k) => !have.includes(k)).join(", ") || "ok";
   if (/unavailable|different id/.test(checks.d1 + checks.r2)) { report.error = "A Cloudflare service isn't ready; see checks."; return; }
+  if (placeholderRoute) { report.error = `Route "${placeholderRoute.pattern}" is a placeholder. Re-run \`pnpm setup\` to set your domain, or edit ${cfgPath}.`; return; }
   report.mode = have.includes("SETTINGS_KEY") ? "update" : "first install";
   if (o.check) return;
 
   const step = (label, r) => { say(label); if (r.status !== 0) { report.error = `${label} failed: ${out(r).slice(-400)}`; return false; } return true; };
-  if (checks.d1 === "database missing") {
+  if (dbRow && isPlaceholder && dbRow.uuid !== db.database_id) {
+    cfg.env[o.env].d1_databases[0].database_id = dbRow.uuid;
+    const targetPath = cfgPath === "wrangler.jsonc" ? "wrangler.local.jsonc" : cfgPath;
+    writeFileSync(targetPath, JSON.stringify(cfg, null, 2) + "\n");
+    say(`Adopted existing D1 database ${db.database_name} (${dbRow.uuid}) into ${targetPath}.`);
+    cfgFlag[1] = targetPath;
+    checks.config = targetPath;
+    checks.d1 = "ok";
+  } else if (checks.d1 === "database missing") {
     const r = wr(["d1", "create", db.database_name]);
-    report.error = r.status === 0 ? `Created the database. Put its id in wrangler.jsonc, then run this again:\n${out(r)}` : `D1 create failed: ${out(r)}`; return;
+    const text = out(r);
+    const id = r.status === 0 ? text.match(/"database_id"\s*:\s*"([0-9a-f-]{36})"/)?.[1] ?? text.match(/database_id\s*=\s*"([0-9a-f-]{36})"/)?.[1] : undefined;
+    if (r.status === 0 && id) {
+      cfg.env[o.env].d1_databases[0].database_id = id;
+      const targetPath = cfgPath === "wrangler.jsonc" ? "wrangler.local.jsonc" : cfgPath;
+      writeFileSync(targetPath, JSON.stringify(cfg, null, 2) + "\n");
+      say(`Created D1 database ${db.database_name} (${id}) and wrote ${targetPath}.`);
+      cfgFlag[1] = targetPath;
+      checks.config = targetPath;
+      checks.d1 = "ok";
+    } else {
+      report.error = r.status === 0 ? `Created the database. Put its id in ${cfgPath}, then run this again:\n${text}` : `D1 create failed: ${text}`;
+      return;
+    }
   }
   if (checks.r2 === "bucket missing" && !step(`Creating bucket ${bucket}`, wr(["r2", "bucket", "create", bucket]))) return;
   if (!step("Building the admin", spawnSync("node_modules/.bin/vite", ["build"], { encoding: "utf8" }))) return;
-  if (!step("Applying migrations", wr(["d1", "migrations", "apply", db.database_name, "--env", o.env, "--remote"], "y\n"))) return;
-  const dep = wr(["deploy", "--env", o.env]);
+  if (!step("Applying migrations", wr(["d1", "migrations", "apply", db.database_name, ...cfgFlag, "--env", o.env, "--remote"], "y\n"))) return;
+  const dep = wr(["deploy", ...cfgFlag, "--env", o.env]);
   if (!step("Deploying", dep)) return;
   for (const k of ["SETTINGS_KEY", "SETUP_TOKEN"]) {
     if (have.includes(k)) continue;
     const v = (k === "SETTINGS_KEY" ? o.settingsKey ?? newKey() : o.setupToken ?? secret());
-    if (!step(`Setting ${k}`, wr(["secret", "put", k, "--env", o.env], v))) return;
+    if (!step(`Setting ${k}`, wr(["secret", "put", k, ...cfgFlag, "--env", o.env], v))) return;
     if (k === "SETUP_TOKEN") report.setupToken = v;
   }
   report.ok = true;
